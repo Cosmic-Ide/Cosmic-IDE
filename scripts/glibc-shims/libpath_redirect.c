@@ -81,6 +81,8 @@ DECLARE_REAL_SYMBOL(chdir)
 DECLARE_REAL_SYMBOL(chmod)
 DECLARE_REAL_SYMBOL(chown)
 DECLARE_REAL_SYMBOL(creat)
+DECLARE_REAL_SYMBOL(eaccess)
+DECLARE_REAL_SYMBOL(euidaccess)
 DECLARE_REAL_SYMBOL(creat64)
 DECLARE_REAL_SYMBOL(faccessat)
 DECLARE_REAL_SYMBOL(faccessat2)
@@ -96,6 +98,7 @@ DECLARE_REAL_SYMBOL(fstatat)
 DECLARE_REAL_SYMBOL(fstatat64)
 DECLARE_REAL_SYMBOL(futimesat)
 DECLARE_REAL_SYMBOL(getauxval)
+DECLARE_REAL_SYMBOL(pathconf)
 DECLARE_REAL_SYMBOL(getxattr)
 DECLARE_REAL_SYMBOL(lgetxattr)
 DECLARE_REAL_SYMBOL(listxattr)
@@ -692,26 +695,28 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
      * Canonicalize /data/user/0/ to /data/data/ to prevent string mismatch
      * issues with physical path checks and prefix evaluations.
      */
-    char canon_path_buf[1024];
     const char* check_path = path;
 
     if (strncmp(path, "/data/user/0/", 13) == 0) {
-        int len = snprintf(canon_path_buf, sizeof(canon_path_buf), "/data/data/%s", path + 13);
-        if (len > 0 && (size_t)len < sizeof(canon_path_buf)) {
-            check_path = canon_path_buf;
+        int len = snprintf(buffer, buffer_size, "/data/data/%s", path + 13);
+        if (len > 0 && (size_t)len < buffer_size) {
+            check_path = buffer;
+        } else {
+            errno = ENAMETOOLONG;
+            return NULL;
         }
     }
 
     /* Never redirect an already-physical app path a second time. */
-    if (path_is_physical_app_path(path)) return path;
+    if (path_is_physical_app_path(check_path)) return check_path;
 
-    if (is_virtual_root_path(path)) {
+    if (is_virtual_root_path(check_path)) {
         int result = snprintf(buffer, buffer_size, "%s", app_files_dir());
         if (result < 0 || (size_t)result >= buffer_size) {
             errno = ENAMETOOLONG;
             return NULL;
         }
-        debug_redirect("root-dir", path, buffer);
+        debug_redirect("root-dir", check_path, buffer);
         return buffer;
     }
 
@@ -722,7 +727,7 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
      */
     for (size_t i = 0; i < ARRAY_LEN(config_redirects); ++i) {
         if (!path_is_config_virtual_alias(
-                path,
+                check_path,
                 config_redirects[i].virtual_path
             )) {
             continue;
@@ -734,7 +739,7 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
             errno = ENAMETOOLONG;
             return NULL;
         }
-        debug_redirect("config", path, buffer);
+        debug_redirect("config", check_path, buffer);
         return buffer;
     }
 
@@ -745,15 +750,15 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
     );
 
     if (active_termux_runtime != NULL &&
-        path_starts_with_component(path, active_termux_runtime)) {
+        path_starts_with_component(check_path, active_termux_runtime)) {
         const char* redirected = redirect_virtual_root(
-            path,
+            check_path,
             active_termux_runtime,
             "/usr",
             buffer,
             buffer_size
         );
-        debug_redirect("termux-runtime", path, redirected);
+        debug_redirect("termux-runtime", check_path, redirected);
         return redirected;
     }
 
@@ -768,75 +773,75 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
      * becomes:
      *   $APP_FILES_DIR/usr/lib/libm.so.6
      */
-    if (path_starts_with_component(path, TERMUX_GLIBC_RUNTIME_PREFIX)) {
+    if (path_starts_with_component(check_path, TERMUX_GLIBC_RUNTIME_PREFIX)) {
         const char* redirected = redirect_virtual_root(
-            path,
+            check_path,
             TERMUX_GLIBC_RUNTIME_PREFIX,
             "/usr",
             buffer,
             buffer_size
         );
-        debug_redirect("termux-glibc-runtime", path, redirected);
+        debug_redirect("termux-glibc-runtime", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, TERMUX_FILES_PREFIX)) {
+    if (path_starts_with_component(check_path, TERMUX_FILES_PREFIX)) {
         const char* redirected = redirect_prefix_path(
-            path,
+            check_path,
             TERMUX_FILES_PREFIX,
             app_files_dir(),
             buffer,
             buffer_size
         );
-        debug_redirect("termux", path, redirected);
+        debug_redirect("termux", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/etc")) {
-        const char* redirected = redirect_virtual_root(path, "/etc", "/etc", buffer, buffer_size);
-        debug_redirect("etc", path, redirected);
+    if (path_starts_with_component(check_path, "/etc")) {
+        const char* redirected = redirect_virtual_root(check_path, "/etc", "/etc", buffer, buffer_size);
+        debug_redirect("etc", check_path, redirected);
         return redirected;
     }
 
     /* Avoid absolute /var/run -> /run and /var/lock -> /run/lock symlinks. */
-    if (path_starts_with_component(path, "/var/run")) {
-        const char* redirected = redirect_virtual_root(path, "/var/run", "/var/run", buffer, buffer_size);
-        debug_redirect("var-run", path, redirected);
+    if (path_starts_with_component(check_path, "/var/run")) {
+        const char* redirected = redirect_virtual_root(check_path, "/var/run", "/var/run", buffer, buffer_size);
+        debug_redirect("var-run", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/var/lock")) {
-        const char* redirected = redirect_virtual_root(path, "/var/lock", "/var/lock", buffer, buffer_size);
-        debug_redirect("var-lock", path, redirected);
+    if (path_starts_with_component(check_path, "/var/lock")) {
+        const char* redirected = redirect_virtual_root(check_path, "/var/lock", "/var/lock", buffer, buffer_size);
+        debug_redirect("var-lock", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/var")) {
-        const char* redirected = redirect_virtual_root(path, "/var", "/var", buffer, buffer_size);
-        debug_redirect("var", path, redirected);
+    if (path_starts_with_component(check_path, "/var")) {
+        const char* redirected = redirect_virtual_root(check_path, "/var", "/var", buffer, buffer_size);
+        debug_redirect("var", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/run")) {
-        const char* redirected = redirect_virtual_root(path, "/run", "/run", buffer, buffer_size);
-        debug_redirect("run", path, redirected);
+    if (path_starts_with_component(check_path, "/run")) {
+        const char* redirected = redirect_virtual_root(check_path, "/run", "/run", buffer, buffer_size);
+        debug_redirect("run", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/usr")) {
-        const char* redirected = redirect_virtual_root(path, "/usr", "/usr", buffer, buffer_size);
-        debug_redirect("usr", path, redirected);
+    if (path_starts_with_component(check_path, "/usr")) {
+        const char* redirected = redirect_virtual_root(check_path, "/usr", "/usr", buffer, buffer_size);
+        debug_redirect("usr", check_path, redirected);
         return redirected;
     }
 
 
-    if (path_starts_with_component(path, "/home")) {
-        const char* redirected = redirect_virtual_root(path, "/home", "/home", buffer, buffer_size);
-        debug_redirect("home", path, redirected);
+    if (path_starts_with_component(check_path, "/home")) {
+        const char* redirected = redirect_virtual_root(check_path, "/home", "/home", buffer, buffer_size);
+        debug_redirect("home", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/bin")) {
+    if (path_starts_with_component(check_path, "/bin")) {
         /*
          * Prefer a genuine entry below /bin. If it is absent, emulate Arch's
          * merged-/usr layout and resolve the same path below /usr/bin instead.
@@ -844,7 +849,7 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
          * recurse through the interposer.
          */
         const char* redirected =
-            redirect_virtual_root(path, "/bin", "/bin", buffer, buffer_size);
+            redirect_virtual_root(check_path, "/bin", "/bin", buffer, buffer_size);
         if (redirected == NULL) return NULL;
 
         int saved_errno = errno;
@@ -855,95 +860,95 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
         errno = saved_errno;
 
         if (primary_exists) {
-            debug_redirect("bin", path, redirected);
+            debug_redirect("bin", check_path, redirected);
             return redirected;
         }
 
         redirected =
-            redirect_virtual_root(path, "/bin", "/usr/bin", buffer, buffer_size);
-        debug_redirect("bin-fallback", path, redirected);
+            redirect_virtual_root(check_path, "/bin", "/usr/bin", buffer, buffer_size);
+        debug_redirect("bin-fallback", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/sbin")) {
-        const char* redirected = redirect_virtual_root(path, "/sbin", "/sbin", buffer, buffer_size);
-        debug_redirect("sbin", path, redirected);
+    if (path_starts_with_component(check_path, "/sbin")) {
+        const char* redirected = redirect_virtual_root(check_path, "/sbin", "/sbin", buffer, buffer_size);
+        debug_redirect("sbin", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/lib64")) {
-        const char* redirected = redirect_virtual_root(path, "/lib64", "/lib64", buffer, buffer_size);
-        debug_redirect("lib64", path, redirected);
+    if (path_starts_with_component(check_path, "/lib64")) {
+        const char* redirected = redirect_virtual_root(check_path, "/lib64", "/lib64", buffer, buffer_size);
+        debug_redirect("lib64", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/lib")) {
-        const char* redirected = redirect_virtual_root(path, "/lib", "/lib", buffer, buffer_size);
-        debug_redirect("lib", path, redirected);
+    if (path_starts_with_component(check_path, "/lib")) {
+        const char* redirected = redirect_virtual_root(check_path, "/lib", "/lib", buffer, buffer_size);
+        debug_redirect("lib", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/tmp")) {
-        const char* redirected = redirect_virtual_root(path, "/tmp", "/tmp", buffer, buffer_size);
-        debug_redirect("tmp", path, redirected);
+    if (path_starts_with_component(check_path, "/tmp")) {
+        const char* redirected = redirect_virtual_root(check_path, "/tmp", "/tmp", buffer, buffer_size);
+        debug_redirect("tmp", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/boot")) {
-        const char* redirected = redirect_virtual_root(path, "/boot", "/boot", buffer, buffer_size);
-        debug_redirect("boot", path, redirected);
+    if (path_starts_with_component(check_path, "/boot")) {
+        const char* redirected = redirect_virtual_root(check_path, "/boot", "/boot", buffer, buffer_size);
+        debug_redirect("boot", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/include32")) {
-        const char* redirected = redirect_virtual_root(path, "/include32", "/include32", buffer, buffer_size);
-        debug_redirect("include32", path, redirected);
+    if (path_starts_with_component(check_path, "/include32")) {
+        const char* redirected = redirect_virtual_root(check_path, "/include32", "/include32", buffer, buffer_size);
+        debug_redirect("include32", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/include")) {
-        const char* redirected = redirect_virtual_root(path, "/include", "/include", buffer, buffer_size);
-        debug_redirect("include", path, redirected);
+    if (path_starts_with_component(check_path, "/include")) {
+        const char* redirected = redirect_virtual_root(check_path, "/include", "/include", buffer, buffer_size);
+        debug_redirect("include", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/local")) {
-        const char* redirected = redirect_virtual_root(path, "/local", "/local", buffer, buffer_size);
-        debug_redirect("local", path, redirected);
+    if (path_starts_with_component(check_path, "/local")) {
+        const char* redirected = redirect_virtual_root(check_path, "/local", "/local", buffer, buffer_size);
+        debug_redirect("local", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/mnt")) {
-        const char* redirected = redirect_virtual_root(path, "/mnt", "/mnt", buffer, buffer_size);
-        debug_redirect("mnt", path, redirected);
+    if (path_starts_with_component(check_path, "/mnt")) {
+        const char* redirected = redirect_virtual_root(check_path, "/mnt", "/mnt", buffer, buffer_size);
+        debug_redirect("mnt", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/opt")) {
-        const char* redirected = redirect_virtual_root(path, "/opt", "/opt", buffer, buffer_size);
-        debug_redirect("opt", path, redirected);
+    if (path_starts_with_component(check_path, "/opt")) {
+        const char* redirected = redirect_virtual_root(check_path, "/opt", "/opt", buffer, buffer_size);
+        debug_redirect("opt", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/root")) {
-        const char* redirected = redirect_virtual_root(path, "/root", "/root", buffer, buffer_size);
-        debug_redirect("root", path, redirected);
+    if (path_starts_with_component(check_path, "/root")) {
+        const char* redirected = redirect_virtual_root(check_path, "/root", "/root", buffer, buffer_size);
+        debug_redirect("root", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/share")) {
-        const char* redirected = redirect_virtual_root(path, "/share", "/share", buffer, buffer_size);
-        debug_redirect("share", path, redirected);
+    if (path_starts_with_component(check_path, "/share")) {
+        const char* redirected = redirect_virtual_root(check_path, "/share", "/share", buffer, buffer_size);
+        debug_redirect("share", check_path, redirected);
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/srv")) {
-        const char* redirected = redirect_virtual_root(path, "/srv", "/srv", buffer, buffer_size);
-        debug_redirect("srv", path, redirected);
+    if (path_starts_with_component(check_path, "/srv")) {
+        const char* redirected = redirect_virtual_root(check_path, "/srv", "/srv", buffer, buffer_size);
+        debug_redirect("srv", check_path, redirected);
         return redirected;
     }
 
-    return path;
+    return check_path;
 }
 
 static int read_dirfd_path(int dirfd, char* buffer, size_t buffer_size) {
@@ -2668,30 +2673,39 @@ int fchmodat(int dirfd, const char* pathname, mode_t mode, int flags) {
 }
 
 int chown(const char* pathname, uid_t owner, gid_t group) {
-    int (*fn)(const char*, uid_t, gid_t) =
-        REAL(chown, int (*)(const char*, uid_t, gid_t));
+    int (*fn)(const char*, uid_t, gid_t) = REAL(chown, int (*)(const char*, uid_t, gid_t));
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    return fn(path, owner, group);
+    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    return fn(path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group);
 }
 
 int lchown(const char* pathname, uid_t owner, gid_t group) {
-    int (*fn)(const char*, uid_t, gid_t) =
-        REAL(lchown, int (*)(const char*, uid_t, gid_t));
+    int (*fn)(const char*, uid_t, gid_t) = REAL(lchown, int (*)(const char*, uid_t, gid_t));
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    return fn(path, owner, group);
+    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    return fn(path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group);
 }
 
 int fchownat(int dirfd, const char* pathname, uid_t owner, gid_t group, int flags) {
-    int (*fn)(int, const char*, uid_t, gid_t, int) =
-        REAL(fchownat, int (*)(int, const char*, uid_t, gid_t, int));
+    int (*fn)(int, const char*, uid_t, gid_t, int) = REAL(fchownat, int (*)(int, const char*, uid_t, gid_t, int));
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_at_path(dirfd, pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    return fn(dirfd, path, owner, group, flags);
+    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    return fn(dirfd, path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, flags);
+}
+
+int fchown(int fd, uid_t owner, gid_t group) {
+    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    return real_syscall_call(SYS_fchown, fd, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, 0, 0, 0);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -4251,7 +4265,11 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_path(original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_chown)", original, path);
-        return real_syscall_call(number, (long)path, argument2, argument3, argument4, argument5, argument6);
+        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t owner = (uid_t)argument2;
+        gid_t group = (gid_t)argument3;
+        return real_syscall_call(number, (long)path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument4, argument5, argument6);
     }
 #endif
 
@@ -4261,7 +4279,11 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_path(original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_lchown)", original, path);
-        return real_syscall_call(number, (long)path, argument2, argument3, argument4, argument5, argument6);
+        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t owner = (uid_t)argument2;
+        gid_t group = (gid_t)argument3;
+        return real_syscall_call(number, (long)path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument4, argument5, argument6);
     }
 #endif
 
@@ -4272,7 +4294,27 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_fchownat)", original, path);
-        return real_syscall_call(number, argument1, (long)path, argument3, argument4, argument5, argument6);
+        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t owner = (uid_t)argument3;
+        gid_t group = (gid_t)argument4;
+        return real_syscall_call(number, argument1, (long)path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument5, argument6);
+    }
+#endif
+
+#ifdef SYS_fchown
+    if (number == SYS_fchown) {
+        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t owner = (uid_t)argument2;
+        gid_t group = (gid_t)argument3;
+        return real_syscall_call(number, argument1, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument4, argument5, argument6);
+    }
+#endif
+
+#ifdef SYS_chroot
+    if (number == SYS_chroot) {
+        return 0;
     }
 #endif
 
@@ -4868,4 +4910,46 @@ int inotify_add_watch(int fd, const char* pathname, uint32_t mask) {
     }
 
     return watch;
+}
+
+int eaccess(const char* pathname, int mode) {
+    int (*fn)(const char*, int) = OPT_REAL(eaccess, int (*)(const char*, int));
+    if (!fn) {
+        errno = ENOSYS;
+        return -1;
+    }
+    char path_buffer[REDIR_BUF_SIZE];
+    const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
+    if (path == NULL) return -1;
+    return fn(path, mode);
+}
+
+int euidaccess(const char* pathname, int mode) {
+    int (*fn)(const char*, int) = OPT_REAL(euidaccess, int (*)(const char*, int));
+    if (!fn) {
+        errno = ENOSYS;
+        return -1;
+    }
+    char path_buffer[REDIR_BUF_SIZE];
+    const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
+    if (path == NULL) return -1;
+    return fn(path, mode);
+}
+
+int chroot(const char* pathname) {
+    (void)pathname;
+    /*
+     * We run inside an Android app sandbox without CAP_SYS_CHROOT.
+     * Return success because our libpath_redirect layer intrinsically 
+     * provides the chroot-like virtual environment pacman hooks expect.
+     */
+    return 0;
+}
+
+long pathconf(const char* pathname, int name) {
+    long (*fn)(const char*, int) = REAL(pathconf, long (*)(const char*, int));
+    char path_buffer[REDIR_BUF_SIZE];
+    const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
+    if (path == NULL) return -1;
+    return fn(path, name);
 }

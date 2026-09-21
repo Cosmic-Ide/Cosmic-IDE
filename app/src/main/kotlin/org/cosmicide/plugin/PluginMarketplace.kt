@@ -8,7 +8,6 @@ package org.cosmicide.plugin
 import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.cosmicide.common.AppDispatchers
 import org.cosmicide.plugin.api.PluginDescriptor
@@ -166,6 +165,7 @@ class PluginMarketplace(
 
         // Refusal must occur outside rollback and before any installed-package mutation.
         manager.unload(descriptor.id)
+        manager.forget(descriptor.id)
         if (replacing && !target.renameTo(backup)) {
             PluginManifestReader.read(target)?.let(manager::load)
             error("Could not preserve the installed plugin")

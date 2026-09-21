@@ -17,7 +17,6 @@ nmcp = "1.6.2"
 
 # Libraries
 gson = "2.14.0"
-zstd-jni = "1.5.7-16"
 core-ktx = "1.19.0"
 documentfile = "1.1.0"
 lifecycle = "2.11.0"
@@ -37,14 +36,13 @@ material-icons = "1.7.8"
 adaptive-navigation = "1.3.0"
 navigation3 = "1.2.0-rc01"
 cascade-compose = "2.3.0"
-ktor = "3.5.2"
+ktor = "3.6.0"
 kotlinx-serialization = "1.11.0"
 junit = "4.13.2"
 json = "20260814"
 
 [libraries]
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
-zstd-jni = { module = "com.github.luben:zstd-jni", version.ref = "zstd-jni" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentfile" }
 lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }

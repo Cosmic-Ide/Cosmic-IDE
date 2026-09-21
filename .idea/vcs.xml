@@ -10,5 +10,10 @@
   <component name="VcsDirectoryMappings">
     <mapping directory="" vcs="Git" />
     <mapping directory="$PROJECT_DIR$" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/plugin-api/src/main/cpp/external/dobby" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/plugin-api/src/main/cpp/lsplant" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/plugin-api/src/main/cpp/lsplant/docs/doxygen-awesome-css" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/plugin-api/src/main/cpp/lsplant/lsplant/src/main/jni/external/dex_builder" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/plugin-api/src/main/cpp/lsplant/lsplant/src/main/jni/external/dex_builder/external/parallel_hashmap" vcs="Git" />
   </component>
 </project>

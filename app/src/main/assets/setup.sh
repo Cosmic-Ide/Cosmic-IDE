@@ -111,11 +111,18 @@ setup_pacman() {
     cp -f "$bootstrap_conf" "$arch_pacman_conf"
     cp -f "$bootstrap_mirrorlist" "$arch_mirrorlist"
 
+    # Prepend the geo-IP mirror to ensure it's preferred
+    {
+        echo 'Server = http://mirror.archlinuxarm.org/$arch/$repo'
+        cat "$bootstrap_mirrorlist"
+    } > "$arch_mirrorlist"
+
     # pacman --root does not chroot. Make Include point at the real host path.
     sed -i \
         -e 's/^[[:space:]]*DownloadUser/#DownloadUser/' \
         -e 's/^[[:space:]]*CheckSpace/#CheckSpace/' \
         -e 's/^[[:space:]]*#[[:space:]]*IgnorePkg[[:space:]]*=/IgnorePkg = glibc/' \
+        -e 's/^[[:space:]]*#[[:space:]]*ParallelDownloads[[:space:]]*=.*/ParallelDownloads = 5/' \
         -e "s|^[[:space:]]*Include[[:space:]]*=[[:space:]]*/etc/pacman.d/mirrorlist|Include = $arch_mirrorlist|" \
         "$arch_pacman_conf"
 

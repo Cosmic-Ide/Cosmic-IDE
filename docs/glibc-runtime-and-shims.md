@@ -22,11 +22,13 @@ and filesystem permissions.
 |-----------------------|------------------------------------------------------------------------------|
 | `glibc.tar.zst`       | Relocated glibc, shells, compilers, and GNU tools deployed to `files/glibc`. |
 | `libld_linux.so`      | Loads a glibc ELF without involving Android's linker.                        |
-| `libpath_redirect.so` | One preload library containing all five shim components below.               |
+| `libstatic_loader.so` | libc-free ELF loader for statically linked Linux binaries on Android arm64.  |
+| `libpath_redirect.so` | One preload library containing all six shim components below.                |
 | `libnss_wrapper.so`   | Makes glibc user/group lookup use app-generated passwd and group files.      |
 
 `scripts/build-glibc.sh` assembles and archives the runtime. `scripts/build-shims.sh` compiles the
-five C sources into `app/src/main/jniLibs/arm64-v8a/libpath_redirect.so`. Neither script builds
+six C sources into `app/src/main/jniLibs/arm64-v8a/libpath_redirect.so` and also builds
+`libstatic_loader.so`. Neither script builds
 `libld_linux.so`; the loader is a separately packaged binary.
 
 ## What each shim is for
@@ -73,7 +75,8 @@ Loading the first JVM correctly is not enough. Gradle, Java, shells, and compile
 in the ELF or Android's process environment.
 
 The exec shim resolves the child, identifies ELF files and supported shell scripts, and rebuilds
-the launch through the sibling `libld_linux.so`. It preserves `LD_LIBRARY_PATH`, `LD_PRELOAD`, and
+the launch through the sibling `libld_linux.so` (or `libstatic_loader.so` for statically linked
+binaries). It preserves `LD_LIBRARY_PATH`, `LD_PRELOAD`, and
 the logical executable identity for every generation.
 
 It also:
@@ -81,6 +84,10 @@ It also:
 - runs `sh`/`bash`-style scripts through a relocated glibc shell;
 - prefers a relocated GNU tool when a child requests an Android system tool of the same name;
 - injects `-Djava.io.tmpdir=$TMPDIR` for Java children when absent;
+- delegates bionic ELF binaries with a `/system/bin/linker` interpreter to the Android linker;
+- fakes UIDs/GIDs in `chown`/`fchown` requests to the app's UID/GID, avoiding failure in the
+  sandbox;
+- provides virtual stubs for `chroot`, `eaccess`, `euidaccess`, and `pathconf`;
 - removes glibc preload/library variables before delegating a genuine Android executable.
 
 The last rule is safety-critical: a bionic executable must never receive the glibc preload or be
@@ -93,8 +100,9 @@ an Android app. The DNS shim always calls the real `getaddrinfo` first and retur
 results unchanged. Only a failed hostname lookup enters the fallback.
 
 The fallback reads the generated hosts, nsswitch, and resolv files. It supports `files`/`dns`
-ordering, A/AAAA queries, search domains, bounded retries, CNAME following, and TCP retry for
-truncated UDP replies.
+ordering, A/AAAA queries, search domains, bounded retries, CNAME following, TCP retry for
+truncated UDP replies, large EDNS0 packets, and correctly handles numeric hosts and services
+before attempting external lookups.
 
 It is deliberately not a complete resolver: there is no DNSSEC, mDNS, LLMNR, arbitrary NSS module,
 full `gai.conf` policy, or textual `/etc/services` fallback.
@@ -117,6 +125,34 @@ to `ENOSYS`, allowing callers to use their existing fallback instead of terminat
 Go retries `faccessat2` with legacy `faccessat`, which avoids Android's blocked `faccessat2` call.
 It emulates `statx` with legacy `fstatat` metadata because systemd uses `statx` to compare
 `/proc/1/root` with `/` when detecting a chroot.
+
+### `net_shim.c`: mock loopback interface on permission failure
+
+Android's sandboxing (netlink sockets) can block `getifaddrs`, causing networking code (like
+Node.js)
+to fail. The net shim intercepts `getifaddrs` and, if it fails with permission denied, supplies a
+mock
+loopback (`lo`) interface to allow applications to bind to localhost successfully.
+
+### `static_loader.c`: libc-free loader for static Linux binaries
+
+Linux binaries statically linked against musl/glibc do not use `libld_linux.so` and bypass
+`LD_PRELOAD`.
+Running them natively would result in them crashing due to hardcoded syscalls and absolute paths
+incompatible with Android. The `static_loader.c` acts as a custom `exec` target for these binaries.
+It parses the static ELF, maps it into memory (supporting both `ET_EXEC` and `ET_DYN` PIE
+executables),
+and jumps to its entry point, forcing the static binary to run under our compatibility layer.
+
+Notable features include:
+
+- A libc-free path redirection mirror for the initial ELF `openat`, ensuring absolute target paths
+  (like `/usr/bin/something`) resolve properly to `$APP_FILES_DIR`.
+- Parsing and skipping dynamic loader flags like `--argv0`, `--library-path`, and `--preload`.
+- Memory protection alignment matching `PT_LOAD` segments, and wiping of `PT_GNU_RELRO` to ensure
+  memory layout compatibility on Android.
+- Populating a clean stack and rewriting auxiliary vectors (`AT_PHDR`, `AT_ENTRY`, `AT_EXECFN`,
+  etc.) to fool the statically linked binary into thinking it was natively spawned.
 
 ## Environment owned by `LinuxProcessRunner`
 
@@ -151,11 +187,12 @@ Changing C sources requires rebuilding the JNI `.so`. Changing runtime packages 
 
 Enable tracing per process through environment overrides:
 
-| Variable                | Shows                                                                           |
-|-------------------------|---------------------------------------------------------------------------------|
-| `PATH_REDIRECT_DEBUG=1` | Path rewrites and related filesystem compatibility decisions.                   |
-| `EXEC_WRAP_TRACE=1`     | Target resolution, child wrapping, Java temp injection, and Android delegation. |
-| `DNS_TRACE=1`           | Resolver fallback configuration, queries, and results.                          |
+| Variable                | Shows                                                                            |
+|-------------------------|----------------------------------------------------------------------------------|
+| `PATH_REDIRECT_DEBUG=1` | Path rewrites and related filesystem compatibility decisions.                    |
+| `EXEC_WRAP_TRACE=1`     | Target resolution, child wrapping, Java temp injection, and Android delegation.  |
+| `DNS_TRACE=1`           | Resolver fallback configuration, queries, and results.                           |
+| `STATIC_LOADER_DEBUG=1` | Static loader initialization, path redirection, ELF parsing, and memory mapping. |
 
 Start diagnosis at the boundary matching the symptom:
 

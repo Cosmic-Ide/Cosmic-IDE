@@ -506,36 +506,47 @@ internal class TerminalController(
                 return getSelectedTextMethod.invoke(selectionController) as? String ?: ""
             }
 
-            HookManager.registerHook(object : Hook(
-                method = "onActionItemClicked",
-                argTypes = arrayOf(ActionMode::class.java, MenuItem::class.java),
-                type = Class.forName(
-                    "com.termux.view.textselection.TextSelectionCursorController$2"
-                )
-            ) {
-                override fun before(param: Pine.CallFrame) {
-                    val selectionController = outerController(param.thisObject)
-                    val view = terminalViewField.get(selectionController) as? TerminalView ?: return
-                    val controller = controllerFor(view) ?: return
-                    val item = param.args[1] as MenuItem
+            val targetClassNames = listOf(
+                "com.termux.view.textselection.TextSelectionCursorController$1",
+                "com.termux.view.textselection.TextSelectionCursorController$2"
+            )
 
-                    when (item.itemId) {
-                        1 -> {
-                            controller.terminalOutput.onCopyTextToClipboard(
-                                selectedText(selectionController)
-                            )
-                            view.stopTextSelectionMode()
-                            param.result = true
-                        }
+            for (className in targetClassNames) {
+                try {
+                    val targetClass = Class.forName(className)
+                    HookManager.registerHook(object : Hook(
+                        method = "onActionItemClicked",
+                        argTypes = arrayOf(ActionMode::class.java, MenuItem::class.java),
+                        type = targetClass
+                    ) {
+                        override fun before(param: Pine.CallFrame) {
+                            val thisObj = param.thisObject ?: return
+                            val selectionController = outerController(thisObj)
+                            val view = terminalViewField.get(selectionController) as? TerminalView
+                                ?: return
+                            val controller = controllerFor(view) ?: return
+                            val item = param.args[1] as MenuItem
 
-                        2 -> {
-                            view.stopTextSelectionMode()
-                            controller.terminalOutput.onPasteTextFromClipboard()
-                            param.result = true
+                            when (item.itemId) {
+                                1 -> {
+                                    controller.terminalOutput.onCopyTextToClipboard(
+                                        selectedText(selectionController)
+                                    )
+                                    view.stopTextSelectionMode()
+                                    param.result = true
+                                }
+
+                                2 -> {
+                                    view.stopTextSelectionMode()
+                                    controller.terminalOutput.onPasteTextFromClipboard()
+                                    param.result = true
+                                }
+                            }
                         }
-                    }
+                    })
+                } catch (_: Throwable) {
                 }
-            })
+            }
         }
     }
 }

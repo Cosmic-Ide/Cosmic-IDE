@@ -6,6 +6,7 @@ OUT="$ROOT/app/src/main/jniLibs/arm64-v8a"
 
 mkdir -p "$OUT"
 
+echo "Compiling libpath_redirect.so..."
 zig cc \
   -target aarch64-linux-gnu \
   -shared \
@@ -23,3 +24,5 @@ zig cc \
   "$ROOT/scripts/glibc-shims/net_shim.c" \
   -ldl \
   -pthread
+
+"$ROOT/scripts/build-static-loader.sh"

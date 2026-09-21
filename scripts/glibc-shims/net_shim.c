@@ -18,20 +18,26 @@
 typedef int (*getifaddrs_func_t)(struct ifaddrs **ifap);
 typedef void (*freeifaddrs_func_t)(struct ifaddrs *ifa);
 
+static getifaddrs_func_t cached_getifaddrs = NULL;
+static freeifaddrs_func_t cached_freeifaddrs = NULL;
+
 int getifaddrs(struct ifaddrs **ifap) {
     if (ifap == NULL) {
         errno = EINVAL;
         return -1;
     }
 
-    getifaddrs_func_t real_getifaddrs = (getifaddrs_func_t)dlsym(RTLD_NEXT, "getifaddrs");
-    if (!real_getifaddrs) {
+    if (!cached_getifaddrs) {
+        cached_getifaddrs = (getifaddrs_func_t)dlsym(RTLD_NEXT, "getifaddrs");
+    }
+
+    if (!cached_getifaddrs) {
         errno = ENOSYS;
         return -1;
     }
 
     // Attempt to execute the system's real getifaddrs call
-    int result = real_getifaddrs(ifap);
+    int result = cached_getifaddrs(ifap);
     if (result == 0) {
         return 0;
     }
@@ -104,8 +110,11 @@ void freeifaddrs(struct ifaddrs *ifa) {
     }
 
     // Otherwise, delegate to the real system freeifaddrs implementation
-    freeifaddrs_func_t real_freeifaddrs = (freeifaddrs_func_t)dlsym(RTLD_NEXT, "freeifaddrs");
-    if (real_freeifaddrs) {
-        real_freeifaddrs(ifa);
+    if (!cached_freeifaddrs) {
+        cached_freeifaddrs = (freeifaddrs_func_t)dlsym(RTLD_NEXT, "freeifaddrs");
+    }
+
+    if (cached_freeifaddrs) {
+        cached_freeifaddrs(ifa);
     }
 }

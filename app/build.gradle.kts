@@ -117,7 +117,7 @@ configurations.all {
 
 dependencies {
     implementation(libs.gson)
-    implementation(libs.zstd.jni)
+    implementation("com.github.luben:zstd-jni:1.5.7-17@aar")
 
     implementation(libs.core.ktx)
     implementation(libs.documentfile)

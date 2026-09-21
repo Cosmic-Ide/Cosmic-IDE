@@ -46,7 +46,7 @@
  *   - no /etc/services database fallback for textual service names
  */
 
-#define DNS_MAX_PACKET_UDP 512
+#define DNS_MAX_PACKET_UDP 4096
 #define DNS_MAX_PACKET_TCP 4096
 #define DNS_MAX_NAME 256
 #define DNS_MAX_SERVERS 4
@@ -162,6 +162,13 @@ static uint32_t read_be32(const unsigned char* p) {
 static void write_be16(unsigned char* p, uint16_t v) {
     p[0] = (unsigned char)(v >> 8);
     p[1] = (unsigned char)(v & 0xff);
+}
+
+static void write_be32(unsigned char* p, uint32_t v) {
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)((v >> 16) & 0xff);
+    p[2] = (unsigned char)((v >> 8) & 0xff);
+    p[3] = (unsigned char)(v & 0xff);
 }
 
 static void trim_ascii(char* s) {
@@ -645,20 +652,34 @@ static int decode_dns_name_at(
 }
 
 static int build_dns_query(const char* name, int qtype, uint16_t id, unsigned char* packet, size_t* packet_len, size_t capacity) {
-    if (!packet || !packet_len || capacity < 12) return 0;
+    if (!packet || !packet_len || capacity < 12 + 11) return 0;
     memset(packet, 0, capacity);
 
     write_be16(packet + 0, id);
     write_be16(packet + 2, 0x0100); /* recursion desired */
     write_be16(packet + 4, 1);      /* qdcount */
+    write_be16(packet + 6, 0);      /* ancount */
+    write_be16(packet + 8, 0);      /* nscount */
+    write_be16(packet + 10, 1);     /* arcount */
 
     size_t offset = 12;
     if (!encode_dns_name(name, packet, &offset, capacity)) return 0;
-    if (offset + 4 > capacity) return 0;
+    if (offset + 4 + 11 > capacity) return 0;
 
     write_be16(packet + offset, (uint16_t)qtype);
     offset += 2;
     write_be16(packet + offset, DNS_CLASS_IN);
+    offset += 2;
+
+    /* EDNS0 OPT record */
+    packet[offset++] = 0; /* root domain */
+    write_be16(packet + offset, 41); /* Type OPT */
+    offset += 2;
+    write_be16(packet + offset, 4096); /* UDP payload size */
+    offset += 2;
+    write_be32(packet + offset, 0); /* EXT RCODE and flags */
+    offset += 4;
+    write_be16(packet + offset, 0); /* RDLEN */
     offset += 2;
 
     *packet_len = offset;
@@ -1190,18 +1211,16 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
     if (!real_getaddrinfo_fn) return EAI_SYSTEM;
     if (res) *res = NULL;
 
-    int rc = real_getaddrinfo_fn(node, service, hints, res);
-    if (rc == 0) return 0;
-
-    if (!node || !*node || is_numeric_address_literal(node)) return rc;
-    if (hints && (hints->ai_flags & AI_NUMERICHOST)) return rc;
+    if (!node || !*node || is_numeric_address_literal(node) ||
+        (hints && (hints->ai_flags & AI_NUMERICHOST)) ||
+        !parse_numeric_service(service, &(int){0})) {
+        return real_getaddrinfo_fn(node, service, hints, res);
+    }
 
     int family = hints ? hints->ai_family : AF_UNSPEC;
-    if (family != AF_UNSPEC && family != AF_INET && family != AF_INET6) return rc;
-
-    if (!parse_numeric_service(service, &(int){0})) return rc;
-
-    dns_debug("real getaddrinfo failed for %s rc=%d; trying app DNS fallback", node, rc);
+    if (family != AF_UNSPEC && family != AF_INET && family != AF_INET6) {
+        return real_getaddrinfo_fn(node, service, hints, res);
+    }
 
     addr_result_list_t results;
     addr_list_init(&results);
@@ -1209,12 +1228,12 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
     int fallback_rc = resolve_by_nss_order(node, family, hints, &results);
     if (fallback_rc != 0 || results.count == 0) {
         dns_debug("app DNS fallback failed for %s rc=%d", node, fallback_rc);
-        return rc;
+        return real_getaddrinfo_fn(node, service, hints, res);
     }
 
     struct addrinfo* synthesized = NULL;
     int synth_rc = synthesize_addrinfo(node, service, hints, &results, &synthesized);
-    if (synth_rc != 0) return rc;
+    if (synth_rc != 0) return synth_rc;
 
     *res = synthesized;
     dns_debug("app DNS fallback succeeded for %s with %zu address(es)", node, results.count);

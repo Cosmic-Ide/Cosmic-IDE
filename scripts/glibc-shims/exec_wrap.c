@@ -170,13 +170,7 @@ static int string_starts_with(const char* value, const char* prefix) {
     return strncmp(value, prefix, prefix_len) == 0;
 }
 
-static int string_ends_with(const char* value, const char* suffix) {
-    if (!value || !suffix) return 0;
-    size_t value_len = strlen(value);
-    size_t suffix_len = strlen(suffix);
-    if (value_len < suffix_len) return 0;
-    return strcmp(value + value_len - suffix_len, suffix) == 0;
-}
+
 
 static int readlink_short_option_requests_canonicalization(const char* argument) {
     if (!argument || argument[0] != '-' || argument[1] == '\0' || argument[1] == '-') {
@@ -331,6 +325,16 @@ static int elf_has_program_interpreter(const char* path) {
         }
 
         if (phdr.p_type == PT_INTERP) {
+            char interp[256];
+            size_t max_read = phdr.p_filesz < (sizeof(interp) - 1) ? (size_t)phdr.p_filesz : (sizeof(interp) - 1);
+            ssize_t interp_n = pread(fd, interp, max_read, (off_t) phdr.p_offset);
+            if (interp_n > 0) {
+                interp[interp_n] = '\0';
+                if (string_starts_with(interp, "/system/bin/linker")) {
+                    close(fd);
+                    return 2;
+                }
+            }
             close(fd);
             return 1;
         }
@@ -636,6 +640,28 @@ static char* absolute_canonical_path(const char* path) {
     char* absolute = join_path2(cwd, path);
     if (absolute) errno = saved_errno;
     return absolute;
+}
+
+static char* resolve_static_loader_path(void) {
+    Dl_info info;
+    memset(&info, 0, sizeof(info));
+
+    if (dladdr((void*) &resolve_static_loader_path, &info) == 0 || !info.dli_fname || !*info.dli_fname) {
+        return NULL;
+    }
+
+    char* dir = directory_of_path(info.dli_fname);
+    if (!dir) return NULL;
+
+    char* static_loader = join_path2(dir, "libstatic_loader.so");
+    free(dir);
+
+    if (!static_loader) return NULL;
+    if (access(static_loader, X_OK) != 0) {
+        free(static_loader);
+        return NULL;
+    }
+    return static_loader;
 }
 
 static char* resolve_ld_linux_path(void) {
@@ -1000,7 +1026,8 @@ static int delegate_android_execve_if_needed(
     char* resolved = resolve_for_exec_lookup(requested_path, envp, search_path);
     if (!resolved) return 0;
 
-    if (!is_android_system_path(resolved) && !is_android_linker_path(resolved)) {
+    int is_bionic = elf_has_program_interpreter(resolved) == 2;
+    if (!is_android_system_path(resolved) && !is_android_linker_path(resolved) && !is_bionic) {
         free(resolved);
         return 0;
     }
@@ -1047,7 +1074,8 @@ static int delegate_android_spawn_if_needed(
     char* resolved = resolve_for_exec_lookup(requested_path, envp, search_path);
     if (!resolved) return 0;
 
-    if (!is_android_system_path(resolved) && !is_android_linker_path(resolved)) {
+    int is_bionic = elf_has_program_interpreter(resolved) == 2;
+    if (!is_android_system_path(resolved) && !is_android_linker_path(resolved) && !is_bionic) {
         free(resolved);
         return 0;
     }
@@ -1160,11 +1188,6 @@ static int should_skip_common(const char* target_path, const char* ld_linux) {
 #endif
 
     return 0;
-}
-
-static int is_java_target(const char* target_path) {
-    const char* base = base_name_const(target_path);
-    return strcmp(base, "java") == 0 || string_ends_with(base, "java.exe");
 }
 
 static int build_wrapped_argv(
@@ -1787,19 +1810,22 @@ static int prepare_wrap(
             kind = KIND_ELF;
             program_path = duplicate_string(resolved);
         } else if (has_interpreter == 0) {
-            /*
-             * Static ELF: never feed it to ld-linux. Let the real exec/spawn
-             * path try it directly. On Android 10+ with targetSdk >= 29 this
-             * may still fail with EACCES for app-writable files because of the
-             * platform W^X policy, but routing it through ld-linux is invalid.
-             */
-            tracef("skip %s -> %s: static ELF has no PT_INTERP", requested_path, resolved);
-            free(resolved);
-            free(ld_linux);
-            return 0;
+            char* static_loader = resolve_static_loader_path();
+            if (static_loader) {
+                tracef("wrap static ELF %s -> %s via %s", requested_path, resolved, static_loader);
+                free(ld_linux);
+                ld_linux = static_loader; // Use static_loader instead of ld-linux
+                kind = KIND_ELF;
+                program_path = duplicate_string(resolved);
+            } else {
+                tracef("skip %s -> %s: static ELF has no PT_INTERP and static_loader missing", requested_path, resolved);
+                *resolved_target_out = resolved;
+                free(ld_linux);
+                return 0;
+            }
         } else {
             tracef("skip %s -> %s: malformed or unsupported ELF", requested_path, resolved);
-            free(resolved);
+            *resolved_target_out = resolved;
             free(ld_linux);
             return 0;
         }
@@ -1843,7 +1869,7 @@ static int prepare_wrap(
     if (kind == KIND_NONE || !program_path) {
         tracef("skip %s -> %s: non-ELF target delegated", requested_path, resolved);
         free(program_path);
-        free(resolved);
+        *resolved_target_out = resolved;
         free(ld_linux);
         return 0;
     }
@@ -1985,9 +2011,17 @@ int execve(const char* pathname, char* const argv[], char* const envp[]) {
     int prep = prepare_wrap(pathname, argv, envp, 0, &resolved, &wrapped_argv, &wrapped_env);
     if (prep < 0) return -1;
     if (prep == 0) {
-        int delegated = delegate_android_execve_if_needed(real_execve, pathname, argv, envp, 0);
-        if (delegated != 0) return delegated;
-        return real_execve(pathname, argv, envp);
+        const char* target = resolved ? resolved : pathname;
+        int delegated = delegate_android_execve_if_needed(real_execve, target, argv, envp, 0);
+        if (delegated != 0) {
+            free(resolved);
+            return delegated;
+        }
+        int rc = real_execve(target, argv, envp);
+        int saved = errno;
+        free(resolved);
+        errno = saved;
+        return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];
@@ -2019,8 +2053,6 @@ int execvp(const char* file, char* const argv[]) {
         errno = saved_errno;
         return rc;
     }
-    execvp_fn_t real_execvp = REAL(execvp, execvp_fn_t);
-
     char* resolved = NULL;
     owned_vec_t wrapped_argv;
     owned_vec_t wrapped_env;
@@ -2028,9 +2060,17 @@ int execvp(const char* file, char* const argv[]) {
     int prep = prepare_wrap(file, argv, environ, !path_has_slash(file), &resolved, &wrapped_argv, &wrapped_env);
     if (prep < 0) return -1;
     if (prep == 0) {
-        int delegated = delegate_android_execve_if_needed(real_execve, file, argv, environ, !path_has_slash(file));
-        if (delegated != 0) return delegated;
-        return real_execvp(file, argv);
+        const char* target = resolved ? resolved : file;
+        int delegated = delegate_android_execve_if_needed(real_execve, target, argv, environ, 0);
+        if (delegated != 0) {
+            free(resolved);
+            return delegated;
+        }
+        int rc = real_execve(target, argv, environ);
+        int saved = errno;
+        free(resolved);
+        errno = saved;
+        return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];
@@ -2058,8 +2098,6 @@ int execvpe(const char* file, char* const argv[], char* const envp[]) {
         errno = saved_errno;
         return rc;
     }
-    execvpe_fn_t real_execvpe = OPT_REAL(execvpe, execvpe_fn_t);
-
     char* resolved = NULL;
     owned_vec_t wrapped_argv;
     owned_vec_t wrapped_env;
@@ -2067,20 +2105,15 @@ int execvpe(const char* file, char* const argv[], char* const envp[]) {
     int prep = prepare_wrap(file, argv, envp, !path_has_slash(file), &resolved, &wrapped_argv, &wrapped_env);
     if (prep < 0) return -1;
     if (prep == 0) {
-        int delegated = delegate_android_execve_if_needed(real_execve, file, argv, envp, !path_has_slash(file));
-        if (delegated != 0) return delegated;
-
-        if (real_execvpe) return real_execvpe(file, argv, envp);
-        if (path_has_slash(file)) return real_execve(file, argv, envp);
-
-        char* fallback = resolve_from_path(file, envp);
-        if (!fallback) {
-            errno = ENOENT;
-            return -1;
+        const char* target = resolved ? resolved : file;
+        int delegated = delegate_android_execve_if_needed(real_execve, target, argv, envp, 0);
+        if (delegated != 0) {
+            free(resolved);
+            return delegated;
         }
-        int rc = real_execve(fallback, argv, envp);
+        int rc = real_execve(target, argv, envp);
         int saved_errno = errno;
-        free(fallback);
+        free(resolved);
         errno = saved_errno;
         return rc;
     }
@@ -2272,9 +2305,15 @@ int posix_spawn(
     int prep = prepare_wrap(path, argv, envp, 0, &resolved, &wrapped_argv, &wrapped_env);
     if (prep < 0) return errno ? errno : ENOMEM;
     if (prep == 0) {
-        int delegated = delegate_android_spawn_if_needed(real_posix_spawn, pid, path, file_actions, attrp, argv, envp, 0);
-        if (delegated != 0) return delegated == 1 ? 0 : delegated;
-        return real_posix_spawn(pid, path, file_actions, attrp, argv, envp);
+        const char* target = resolved ? resolved : path;
+        int delegated = delegate_android_spawn_if_needed(real_posix_spawn, pid, target, file_actions, attrp, argv, envp, 0);
+        if (delegated != 0) {
+            free(resolved);
+            return delegated == 1 ? 0 : delegated;
+        }
+        int rc = real_posix_spawn(pid, target, file_actions, attrp, argv, envp);
+        free(resolved);
+        return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];
@@ -2312,8 +2351,6 @@ int posix_spawnp(
         free(compat_loader);
         return rc;
     }
-    posix_spawn_fn_t real_posix_spawnp = REAL(posix_spawnp, posix_spawn_fn_t);
-
     char* resolved = NULL;
     owned_vec_t wrapped_argv;
     owned_vec_t wrapped_env;
@@ -2321,9 +2358,15 @@ int posix_spawnp(
     int prep = prepare_wrap(file, argv, envp, !path_has_slash(file), &resolved, &wrapped_argv, &wrapped_env);
     if (prep < 0) return errno ? errno : ENOMEM;
     if (prep == 0) {
-        int delegated = delegate_android_spawn_if_needed(real_posix_spawn, pid, file, file_actions, attrp, argv, envp, !path_has_slash(file));
-        if (delegated != 0) return delegated == 1 ? 0 : delegated;
-        return real_posix_spawnp(pid, file, file_actions, attrp, argv, envp);
+        const char* target = resolved ? resolved : file;
+        int delegated = delegate_android_spawn_if_needed(real_posix_spawn, pid, target, file_actions, attrp, argv, envp, 0);
+        if (delegated != 0) {
+            free(resolved);
+            return delegated == 1 ? 0 : delegated;
+        }
+        int rc = real_posix_spawn(pid, target, file_actions, attrp, argv, envp);
+        free(resolved);
+        return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];

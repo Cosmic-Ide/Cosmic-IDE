@@ -1,6 +1,5 @@
 package org.cosmicide.exec.linux
 
-import android.annotation.SuppressLint
 import android.content.Context
 import org.cosmicide.util.repairJdkExecutablePermissions
 import java.io.File
@@ -39,10 +38,6 @@ object LinuxProcessRunner {
         val combinedPreload: String
     )
 
-    private enum class ExecutableKind {
-        ELF, SCRIPT, UNSUPPORTED
-    }
-
     /**
      * Spawns an arbitrary GNU/Linux binary inside the custom glibc environment layer.
      */
@@ -60,12 +55,6 @@ object LinuxProcessRunner {
         }
 
         val runtime = prepareGlibcRuntime(context, config.setup)
-        val shellArguments = runtime.applyShellStartupArguments(
-            binary = config.binary,
-            arguments = config.arguments,
-            interactive = true,
-            enabled = config.loadShellStartupFiles
-        )
         val environment = buildMap {
             putCommonGlibcEnvironment(runtime)
             put("PATH", buildPath(runtime, config.binary, config.pathEntries))
@@ -80,7 +69,7 @@ object LinuxProcessRunner {
         }
         val wrappedCommand = runtime.wrapCommand(
             binary = config.binary,
-            arguments = shellArguments,
+            arguments = config.arguments,
             inheritedLibraryPath = environment.getValue("LD_LIBRARY_PATH")
         )
         val launchEnvironment = environment + mapOf(
@@ -105,11 +94,13 @@ object LinuxProcessRunner {
     fun toolchainPathEntries(
         context: Context, jdkDir: File, setup: Boolean = false
     ): List<File> {
-        return buildList {
-            add(jdkDir.resolve("bin"))
-            add(context.filesDir.resolve("jdtls/bin"))
-            add(runtimeDir(context, setup).resolve("usr/bin"))
-        }
+        val runtimeRoot = runtimeDir(context, setup)
+        return listOf(
+            jdkDir.resolve("bin"),
+            context.filesDir.resolve("jdtls/bin"),
+            runtimeRoot.resolve("bin"),
+            runtimeRoot.resolve("usr/bin")
+        ).filter { it.exists() }
     }
 
     fun toolchainEnvironment(jdkDir: File, runtimeDir: File): Map<String, String> {
@@ -238,12 +229,6 @@ object LinuxProcessRunner {
 
     private fun createProcessBuilder(context: Context, config: Configuration): ProcessBuilder {
         val runtime = prepareGlibcRuntime(context, config.setup)
-        val shellArguments = runtime.applyShellStartupArguments(
-            binary = config.binary,
-            arguments = config.arguments,
-            interactive = false,
-            enabled = config.loadShellStartupFiles
-        )
         val launchEnvironment = buildMap {
             putCommonGlibcEnvironment(runtime)
             put("PATH", buildPath(runtime, config.binary, config.pathEntries))
@@ -255,7 +240,7 @@ object LinuxProcessRunner {
         }
         val wrappedCommand = runtime.wrapCommand(
             binary = config.binary,
-            arguments = shellArguments,
+            arguments = config.arguments,
             inheritedLibraryPath = launchEnvironment.getValue("LD_LIBRARY_PATH")
         )
 
@@ -273,52 +258,18 @@ object LinuxProcessRunner {
         }
     }
 
-    private fun GlibcRuntime.applyShellStartupArguments(
-        binary: File, arguments: List<String>, interactive: Boolean, enabled: Boolean
-    ): List<String> {
-        if (!enabled) return arguments
-
-        val target = resolveInitialGlibcTarget(binary.absoluteFile)
-        if (target.name != "bash") return arguments
-
-        val alreadyLogin = arguments.any { argument ->
-            argument == "--login" || argument == "-l" || (argument.startsWith("-") && !argument.startsWith(
-                "--"
-            ) && argument.drop(1).contains('l'))
-        }
-        val alreadyInteractive = arguments.any { argument ->
-            argument == "-i" || (argument.startsWith("-") && !argument.startsWith("--") && argument.drop(
-                1
-            ).contains('i'))
-        }
-
-        return buildList {
-            if (!alreadyLogin) add("--login")
-            if (interactive && !alreadyInteractive) add("-i")
-            addAll(arguments)
-        }
-    }
-
     private fun GlibcRuntime.wrapCommand(
         binary: File, arguments: List<String>, inheritedLibraryPath: String
     ): WrappedCommand {
-        val target = resolveInitialGlibcTarget(binary.absoluteFile)
-
-        return when (target.executableKind()) {
-            ExecutableKind.ELF -> linkerCommand(target, arguments, inheritedLibraryPath)
-
-            ExecutableKind.SCRIPT -> {
-                val interpreter = resolveInterpreterForScript(target)
-                linkerCommand(
-                    interpreter, listOf(target.absolutePath) + arguments, inheritedLibraryPath
-                )
-            }
-
-            ExecutableKind.UNSUPPORTED -> {
-                throw IllegalArgumentException(
-                    "Unsupported executable: ${target.absolutePath}. " + "Expected a readable ELF binary or a readable script with a valid shebang (e.g. sh, bash, node)."
-                )
-            }
+        val target = binary.absoluteFile
+        return if (target.isElfFile()) {
+            linkerCommand(target, arguments, inheritedLibraryPath)
+        } else {
+            linkerCommand(
+                defaultShell(),
+                listOf(target.absolutePath) + arguments,
+                inheritedLibraryPath
+            )
         }
     }
 
@@ -343,161 +294,37 @@ object LinuxProcessRunner {
         )
     }
 
-    private fun GlibcRuntime.resolveInitialGlibcTarget(binary: File): File {
-        if (!binary.isAndroidSystemPath()) return binary
-
-        val replacement = glibcBinReplacementFor(binary)
-        if (replacement != null) return replacement
-
-        throw IllegalArgumentException(
-            "Refusing to launch Android system executable through glibc ld-linux: ${binary.absolutePath}. " + "No readable glibc replacement exists at ${
-                File(
-                    glibcPath
-                ).resolve("bin").resolve(binary.name).absolutePath
-            }."
-        )
-    }
-
-    private fun GlibcRuntime.glibcBinReplacementFor(binary: File): File? {
-        val replacement = File(glibcPath).resolve("bin").resolve(binary.name).absoluteFile
-
-        return replacement.takeIf { it.executableKind() != ExecutableKind.UNSUPPORTED }
-    }
-
-    private fun GlibcRuntime.gccFrontendDirs(): List<File> {
-        val gccRoot = File(glibcPath).resolve("lib/gcc")
-        if (!gccRoot.isDirectory) return emptyList()
-
-        return try {
-            gccRoot.walkTopDown().maxDepth(4).filter { dir ->
-                dir.isDirectory && (dir.resolve("cc1").exists() || dir.resolve("cc1plus")
-                    .exists() || dir.resolve("f951").exists() || dir.resolve("lto1").exists())
-            }.map { it.absoluteFile }.toList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
     private fun buildPath(runtime: GlibcRuntime, binary: File, extraEntries: List<File>): String {
-        val glibcBin = File(runtime.glibcPath).resolve("bin")
-
         return buildList {
-            // Keep the target directory first for project-local tools like ./gradlew,
-            // but do not put /system/bin before the relocated GNU/Linux tools.
-            binary.parentFile?.takeUnless { it.isAndroidSystemPath() }?.let(::add)
-
+            binary.parentFile?.let(::add)
             addAll(extraEntries)
-            add(glibcBin)
-            addAll(runtime.gccFrontendDirs())
+            val root = File(runtime.glibcPath)
+            add(root.resolve("bin"))
+            add(root.resolve("usr/bin"))
             add(File("/system/bin"))
-        }.distinctBy { it.absolutePath }.joinToString(":") { it.absolutePath }
+        }.filter { it.exists() }.distinctBy { it.absolutePath }
+            .joinToString(":") { it.absolutePath }
     }
 
     private fun GlibcRuntime.defaultShell(): File {
-        return firstUsableShell(
-            listOf(
-                File(glibcPath).resolve("bin/bash"), File(glibcPath).resolve("bin/sh")
-            )
-        ) ?: File(glibcPath).resolve("bin/bash")
-    }
-
-    private fun GlibcRuntime.resolveInterpreterForScript(script: File): File {
-        val requestedInterpreter = script.readShebangLine()?.interpreterFromShebang()
-        val binDir = File(glibcPath).resolve("bin")
-
-        val candidates = buildList {
-            if (requestedInterpreter != null) {
-                add(binDir.resolve(requestedInterpreter))
-                if (requestedInterpreter.isKnownShellName()) {
-                    add(binDir.resolve("sh"))
-                    add(binDir.resolve("bash"))
-                }
-            }
-            add(binDir.resolve("sh"))
-            add(binDir.resolve("bash"))
-        }
-
-        return firstUsableShell(candidates) ?: throw IllegalArgumentException(
-            "Script ${script.absolutePath} requires interpreter '${requestedInterpreter ?: "sh"}', " + "but no valid ELF binary was found in ${binDir.absolutePath}."
-        )
-    }
-
-    private fun firstUsableShell(candidates: List<File>): File? {
-        return candidates.asSequence().map { it.absoluteFile }.distinctBy { it.absolutePath }
-            .firstOrNull { it.isElfFile() }
-    }
-
-    private fun File.executableKind(): ExecutableKind {
-        return when {
-            isElfFile() -> ExecutableKind.ELF
-            isSupportedScriptFile() -> ExecutableKind.SCRIPT
-            else -> ExecutableKind.UNSUPPORTED
-        }
+        val root = File(glibcPath)
+        val bash = root.resolve("bin/bash")
+        return if (bash.exists()) bash else root.resolve("bin/sh")
     }
 
     private fun File.isElfFile(): Boolean {
-        // Do not check executable permission here. The kernel executes customLinker;
-        // ld-linux only needs to read/map the target ELF.
         return try {
             inputStream().use { input ->
                 val magic = ByteArray(4)
-                input.read(magic) == 4 && magic[0] == 0x7F.toByte() && magic[1] == 'E'.code.toByte() && magic[2] == 'L'.code.toByte() && magic[3] == 'F'.code.toByte()
+                input.read(magic) == 4 &&
+                        magic[0] == 0x7F.toByte() &&
+                        magic[1] == 'E'.code.toByte() &&
+                        magic[2] == 'L'.code.toByte() &&
+                        magic[3] == 'F'.code.toByte()
             }
         } catch (_: Exception) {
             false
         }
-    }
-
-    private fun File.isSupportedScriptFile(): Boolean {
-        // Do not check executable permission here either. We run scripts through
-        // customLinker + glibc interpreter + <script>, so the script only needs to be readable.
-        return readShebangLine()?.interpreterFromShebang() != null
-    }
-
-    private fun File.readShebangLine(maxBytes: Int = 512): String? {
-        return try {
-            inputStream().use { input ->
-                val buffer = ByteArray(maxBytes)
-                val count = input.read(buffer)
-                if (count <= 0) return null
-
-                val text = buffer.copyOf(count).toString(Charsets.UTF_8)
-
-                text.lineSequence().firstOrNull()?.takeIf { it.startsWith("#!") }
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun String.interpreterFromShebang(): String? {
-        if (!startsWith("#!")) return null
-
-        val parts = removePrefix("#!").trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-
-        if (parts.isEmpty()) return null
-
-        val interpreter = File(parts[0]).name
-
-        if (interpreter != "env") return interpreter
-
-        var index = 1
-        while (index < parts.size) {
-            val part = parts[index]
-
-            if (part == "-S" || part.startsWith("-")) {
-                index++
-                continue
-            }
-
-            return File(part).name
-        }
-
-        return null
-    }
-
-    private fun String.isKnownShellName(): Boolean {
-        return this == "sh" || this == "bash" || this == "dash" || this == "ash" || this == "ksh" || this == "zsh"
     }
 
     private fun File.canonicalOrAbsolutePath(): String {
@@ -508,23 +335,15 @@ object LinuxProcessRunner {
         }
     }
 
-    private fun File.isAndroidSystemPath(): Boolean {
-        val path = absolutePath
-        return path.startsWith("/system/") || path.startsWith("/apex/") || path.startsWith("/vendor/") || path.startsWith(
-            "/odm/"
-        ) || path.startsWith("/product/")
-    }
-
     private fun prepareGlibcRuntime(context: Context, setup: Boolean): GlibcRuntime {
-        val appDir = File(
+        val glibcRoot = File(
             runtimeDir(context, setup).absolutePath.replaceFirst(
                 "/data/user/0/",
                 "/data/data/"
             )
         )
-        val homeDir = appDir.resolve("home").apply { mkdirs() }
+        val homeDir = glibcRoot.resolve("home").apply { mkdirs() }
         ensureBashStartupBridge(homeDir)
-        val glibcRoot = appDir.resolve("usr")
         val glibcPath = glibcRoot.absolutePath
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
 
@@ -532,7 +351,7 @@ object LinuxProcessRunner {
         val nssWrapper = glibcRoot.resolve("lib/libnss_wrapper.so").absolutePath
 
         return GlibcRuntime(
-            appDir = appDir,
+            appDir = glibcRoot,
             glibcPath = glibcPath,
             customLinker = "$nativeLibDir/libld_linux.so",
             combinedPreload = listOfNotNull(
@@ -591,9 +410,7 @@ object LinuxProcessRunner {
      */
     private fun GlibcRuntime.normalizeLibraryPath(value: String?): String {
         return buildList {
-            value.orEmpty().split(':').filter { it.isNotBlank() }.forEach { entry ->
-                add(relocateVirtualPath(entry))
-            }
+            value.orEmpty().split(':').filter { it.isNotBlank() }
             addAll(linkLibraryDirs().map { it.absolutePath })
         }.distinct().joinToString(":")
     }
@@ -603,46 +420,18 @@ object LinuxProcessRunner {
      * ELF. Translate its DT_RUNPATH/DT_RPATH entries and feed them directly to
      * ld-linux through --library-path.
      */
-    private fun GlibcRuntime.loaderLibraryPath(
+    private fun loaderLibraryPath(
         program: File, inheritedLibraryPath: String
     ): String {
         val origin = program.parentFile?.canonicalOrAbsolutePath().orEmpty()
         val embedded = program.readElfDynamicSearchPath().flatMap { pathList ->
             pathList.split(':').filter { it.isNotBlank() }
         }.map { entry ->
-            relocateVirtualPath(
-                entry.replace($$"${ORIGIN}", origin).replace($$"$ORIGIN", origin)
-            )
+            entry.replace("\${ORIGIN}", origin).replace("\$ORIGIN", origin)
         }
 
         return (inheritedLibraryPath.split(':').filter { it.isNotBlank() } + embedded).distinct()
             .joinToString(":")
-    }
-
-    @SuppressLint("SdCardPath")
-    private fun GlibcRuntime.relocateVirtualPath(path: String): String {
-        if (!path.startsWith('/')) return path
-
-        val appRoot = appDir.canonicalOrAbsolutePath()
-        if (path == appRoot || path.startsWith("$appRoot/")) return path
-
-        val termuxFiles = "/data/data/com.termux/files"
-        val termuxGlibc = "$termuxFiles/usr/glibc"
-        return when {
-            path == termuxGlibc || path.startsWith("$termuxGlibc/") -> {
-                appDir.resolve("usr" + path.removePrefix(termuxGlibc)).absolutePath
-            }
-
-            path == termuxFiles || path.startsWith("$termuxFiles/") -> {
-                appDir.resolve(path.removePrefix(termuxFiles).removePrefix("/")).absolutePath
-            }
-
-            VIRTUAL_ROOTS.any { path == it || path.startsWith("$it/") } -> {
-                appDir.resolve(path.removePrefix("/")).absolutePath
-            }
-
-            else -> path
-        }
     }
 
     /**
@@ -756,27 +545,33 @@ object LinuxProcessRunner {
     private fun GlibcRuntime.linkLibraryDirs(): List<File> {
         val glibcRoot = File(glibcPath)
 
-        return buildList {
-            add(glibcRoot.resolve("lib"))
-            add(glibcRoot)
-            addAll(gccFrontendDirs())
-        }.filter { it.exists() }.distinctBy { it.absolutePath }
+        return listOf(
+            glibcRoot.resolve("lib"),
+            glibcRoot.resolve("usr/lib"),
+            glibcRoot
+        ).filter { it.exists() }
     }
 
     private fun MutableMap<String, String>.putCommonGlibcEnvironment(runtime: GlibcRuntime) {
         put(
             "LD_LIBRARY_PATH", runtime.linkLibraryDirs().joinToString(":") { it.absolutePath })
-        // --preload handles the initial custom-linker exec. LD_PRELOAD makes
-        // Java/Gradle child processes inherit the same compatibility layer.
         put("LD_PRELOAD", runtime.combinedPreload)
 
-        // Only path-bearing value exec_wrap.c cannot infer by itself.
-        // Behavior toggles live as compile-time constants at the top of exec_wrap.c.
         put("HOME", runtime.appDir.resolve("home").absolutePath)
         put("SHELL", runtime.defaultShell().absolutePath)
 
-        if (runtime.appDir.absolutePath.endsWith("arch")) {
-            put("SSL_CERT_FILE", "${runtime.appDir}/etc/ssl/certs/ca-certificates.crt")
+        val certFile = File(runtime.appDir, "etc/ssl/certs/ca-certificates.crt")
+        val effectiveCert = if (certFile.exists()) {
+            certFile
+        } else {
+            File(
+                runtime.appDir.parentFile,
+                "glibc/etc/ssl/certs/ca-certificates.crt"
+            ).takeIf { it.exists() }
+        }
+        if (effectiveCert != null) {
+            put("SSL_CERT_FILE", effectiveCert.absolutePath)
+            put("CURL_CA_BUNDLE", effectiveCert.absolutePath)
         }
 
         put("RES_OPTIONS", "attempts:1 timeout:1")
@@ -787,19 +582,7 @@ object LinuxProcessRunner {
         put("SYSTEMD_OFFLINE", "1")
         put("SYSTEMD_IGNORE_CHROOT", "1")
 
-        // Make paths baked into Termux/gpkg binaries resolve against the app-private
-        // files directory. runtime.appDir is the fake Termux files root: <app>/files/glibc.
         put("APP_FILES_DIR", runtime.appDir.absolutePath)
-        put("TERMUX_PREFIX", File(runtime.glibcPath).absolutePath)
-
-        val gccFrontendPath = runtime.gccFrontendDirs().joinToString(":") { it.absolutePath }
-
-        if (gccFrontendPath.isNotEmpty()) {
-            put("COMPILER_PATH", gccFrontendPath)
-        }
-
-        put(
-            "LIBRARY_PATH", runtime.linkLibraryDirs().joinToString(":") { it.absolutePath })
 
         val tmpDir = runtime.appDir.resolve("tmp").absolutePath
 
@@ -947,8 +730,6 @@ object LinuxProcessRunner {
             false
         }
     }
-
-    private val VIRTUAL_ROOTS = listOf("/usr", "/lib", "/lib64", "/home")
 
     private const val ELF_CLASS_64: Byte = 2
     private const val ELF_DATA_LSB: Byte = 1

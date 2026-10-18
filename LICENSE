@@ -672,3 +672,24 @@ may consider it more useful to permit linking proprietary applications with
 the library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
+
+GPL-3.0 Linking Exception for Cosmic IDE APIs
+
+As a special additional permission under section 7 of the GNU General Public
+License, version 3, the copyright holders of Cosmic IDE grant permission to
+combine or link the unmodified Cosmic IDE Plugin API module (`plugin-api`) and
+Cosmic IDE IDE API module (`ide-api`) with independent modules to create a
+larger work, and to convey that larger work under terms of your choice,
+including proprietary terms. This permission is intended to allow plugins that
+use the public interfaces of those modules to remain under the plugin author's
+chosen license.
+
+This permission applies only to the unmodified source code and published
+artifacts of the `plugin-api` and `ide-api` modules. It does not apply to any
+other Cosmic IDE module or to modifications of either API module. Modified
+versions of `plugin-api` or `ide-api` remain governed by the GNU General Public
+License, version 3, unless separately licensed by the copyright holders.
+
+This permission does not grant any right to incorporate code from either API
+module into an independent module, remove copyright or license notices, or
+override the license terms of third-party dependencies.

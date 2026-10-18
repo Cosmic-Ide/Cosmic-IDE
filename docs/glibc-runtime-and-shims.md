@@ -48,7 +48,6 @@ them to the deployed runtime:
 | `/var/...`          | `$APP_FILES_DIR/usr/var/...`             |
 | `/run/...`          | `$APP_FILES_DIR/usr/run/...`             |
 | `/tmp/...`          | `$TMPDIR/...`                            |
-| old Termux prefixes | the matching path below `$APP_FILES_DIR` |
 
 `APP_FILES_DIR` is normally `files/glibc`. Paths already inside it are not redirected again.
 Resolver files have explicit environment overrides and take precedence over the general `/etc`
@@ -160,7 +159,7 @@ Notable features include:
 
 | Variable                                                                | Purpose                                                                |
 |-------------------------------------------------------------------------|------------------------------------------------------------------------|
-| `LD_LIBRARY_PATH`                                                       | Relocated glibc libraries and discovered GCC frontend directories.     |
+| `LD_LIBRARY_PATH`                                                       | Relocated glibc libraries.                                             |
 | `LD_PRELOAD`                                                            | Combined shim plus `libnss_wrapper.so`, inherited by descendants.      |
 | `APP_FILES_DIR`                                                         | Physical root used by path redirection.                                |
 | `SYSTEMD_OFFLINE`, `SYSTEMD_IGNORE_CHROOT`                              | Keep systemd package hooks offline; this runtime has no systemd PID 1. |
@@ -169,7 +168,7 @@ Notable features include:
 | `NSS_WRAPPER_PASSWD`, `NSS_WRAPPER_GROUP`                               | Generated records for the real app UID/GID.                            |
 | `COSMIC_EXECUTABLE`                                                     | Logical target hidden behind the explicit loader launch.               |
 
-The runner also sets `HOME`, `SHELL`, compiler tool paths, and the selected `JAVA_HOME`. Caller
+The runner also sets `HOME`, `SHELL`, and the selected `JAVA_HOME`. Caller
 overrides are applied last, so they can intentionally replace defaults—and can also break the
 environment.
 

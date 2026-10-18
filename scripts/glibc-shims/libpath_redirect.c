@@ -38,8 +38,6 @@
 #define REDIR_BUF_SIZE PATH_MAX
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
-#define TERMUX_FILES_PREFIX   "/data/data/com.termux/files"
-#define TERMUX_GLIBC_RUNTIME_PREFIX TERMUX_FILES_PREFIX "/usr/glibc"
 #define APP_FILES_DIR_DEFAULT "/data/data/org.cosmicide/files/glibc"
 #define PHYSICAL_CANONICAL_ENV "PATH_REDIRECT_PHYSICAL_CANONICAL"
 
@@ -511,38 +509,6 @@ static const char* app_files_dir(void) {
     return APP_FILES_DIR_DEFAULT;
 }
 
-static const char* termux_runtime_prefix(char* buffer, size_t buffer_size) {
-    const char* root = app_files_dir();
-    size_t root_length = strlen(root);
-
-    while (root_length > 0 && root[root_length - 1] == '/') {
-        root_length--;
-    }
-
-    const char* name = root;
-    for (size_t i = root_length; i > 0; --i) {
-        if (root[i - 1] == '/') {
-            name = root + i;
-            break;
-        }
-    }
-
-    size_t name_length = root + root_length - name;
-    if (name_length == 0) return NULL;
-
-    int result = snprintf(
-        buffer,
-        buffer_size,
-        "%s/usr/%.*s",
-        TERMUX_FILES_PREFIX,
-        (int)name_length,
-        name
-    );
-
-    if (result < 0 || (size_t)result >= buffer_size) return NULL;
-    return buffer;
-}
-
 static int path_starts_with_component(const char* path, const char* prefix) {
     if (path == NULL || prefix == NULL) return 0;
     size_t length = strlen(prefix);
@@ -598,40 +564,7 @@ static int path_is_config_virtual_alias(
     if (path == NULL || virtual_path == NULL) return 0;
 
     /* The genuine virtual root path, for example /etc/resolv.conf. */
-    if (strcmp(path, virtual_path) == 0) return 1;
-
-    /* A traditional Termux-prefixed spelling of the same virtual path. */
-    char candidate[REDIR_BUF_SIZE];
-    int result = snprintf(
-        candidate,
-        sizeof(candidate),
-        "%s/usr%s",
-        TERMUX_FILES_PREFIX,
-        virtual_path
-    );
-    if (result >= 0 && (size_t)result < sizeof(candidate) &&
-        strcmp(path, candidate) == 0) {
-        return 1;
-    }
-
-    /* The active compatibility runtime's Termux alias. */
-    char runtime[REDIR_BUF_SIZE];
-    const char* runtime_prefix = termux_runtime_prefix(runtime, sizeof(runtime));
-    if (runtime_prefix != NULL) {
-        result = snprintf(
-            candidate,
-            sizeof(candidate),
-            "%s%s",
-            runtime_prefix,
-            virtual_path
-        );
-        if (result >= 0 && (size_t)result < sizeof(candidate) &&
-            strcmp(path, candidate) == 0) {
-            return 1;
-        }
-    }
-
-    return 0;
+    return strcmp(path, virtual_path) == 0;
 }
 
 static const char* redirect_prefix_path(
@@ -741,60 +674,6 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
         }
         debug_redirect("config", check_path, buffer);
         return buffer;
-    }
-
-    char termux_runtime_buffer[REDIR_BUF_SIZE];
-    const char* active_termux_runtime = termux_runtime_prefix(
-        termux_runtime_buffer,
-        sizeof(termux_runtime_buffer)
-    );
-
-    if (active_termux_runtime != NULL &&
-        path_starts_with_component(check_path, active_termux_runtime)) {
-        const char* redirected = redirect_virtual_root(
-            check_path,
-            active_termux_runtime,
-            "/usr",
-            buffer,
-            buffer_size
-        );
-        debug_redirect("termux-runtime", check_path, redirected);
-        return redirected;
-    }
-
-    /*
-     * Some glibc packages contain linker scripts and metadata with the
-     * Termux glibc build-time prefix embedded as an absolute path. Treat
-     * that prefix as an alias for the active runtime's /usr tree, even when
-     * APP_FILES_DIR currently points to the Arch root.
-     *
-     * Example:
-     *   /data/data/com.termux/files/usr/glibc/lib/libm.so.6
-     * becomes:
-     *   $APP_FILES_DIR/usr/lib/libm.so.6
-     */
-    if (path_starts_with_component(check_path, TERMUX_GLIBC_RUNTIME_PREFIX)) {
-        const char* redirected = redirect_virtual_root(
-            check_path,
-            TERMUX_GLIBC_RUNTIME_PREFIX,
-            "/usr",
-            buffer,
-            buffer_size
-        );
-        debug_redirect("termux-glibc-runtime", check_path, redirected);
-        return redirected;
-    }
-
-    if (path_starts_with_component(check_path, TERMUX_FILES_PREFIX)) {
-        const char* redirected = redirect_prefix_path(
-            check_path,
-            TERMUX_FILES_PREFIX,
-            app_files_dir(),
-            buffer,
-            buffer_size
-        );
-        debug_redirect("termux", check_path, redirected);
-        return redirected;
     }
 
     if (path_starts_with_component(check_path, "/etc")) {
@@ -997,18 +876,6 @@ static int dirfd_path_can_contain_virtual_root(const char* path) {
     if (path_starts_with_component(path, "/share")) return 1;
     if (path_starts_with_component(path, "/srv")) return 1;
 
-    char termux_runtime_buffer[REDIR_BUF_SIZE];
-    const char* active_termux_runtime = termux_runtime_prefix(
-        termux_runtime_buffer,
-        sizeof(termux_runtime_buffer)
-    );
-
-    if (active_termux_runtime != NULL &&
-        path_starts_with_component(path, active_termux_runtime)) {
-        return 1;
-    }
-
-    if (path_starts_with_component(path, TERMUX_FILES_PREFIX)) return 1;
     return 0;
 }
 

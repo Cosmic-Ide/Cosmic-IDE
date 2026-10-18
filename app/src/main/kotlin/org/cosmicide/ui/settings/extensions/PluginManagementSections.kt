@@ -746,7 +746,7 @@ private fun PluginSetupDialog(
         modifier = Modifier.fillMaxWidth(0.8f),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Setup commands open in an interactive terminal and run only after you choose one.")
+                Text("Setup actions open in an interactive terminal.")
                 setup.actions.forEach { action ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (setup.actions.size > 1) {
@@ -758,11 +758,6 @@ private fun PluginSetupDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            action.command,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         if (setup.actions.size > 1) {
                             Button(
                                 modifier = Modifier.fillMaxWidth(),

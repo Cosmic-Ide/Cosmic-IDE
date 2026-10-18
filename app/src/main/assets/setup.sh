@@ -36,9 +36,11 @@ activate_arch_runtime() {
     local glibc_root="$FILES_DIR/glibc"
 
     export APP_FILES_DIR="$arch_root"
-    export PATH="$arch_root/usr/bin:$arch_root/usr/sbin:$glibc_root/usr/bin:$glibc_root/usr/sbin:$PATH"
-    export LD_LIBRARY_PATH="$arch_root/usr/lib:$glibc_root/usr/lib:$glibc_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export PATH="$arch_root/bin:$arch_root/usr/bin:$arch_root/sbin:$arch_root/usr/sbin:$glibc_root/bin:$glibc_root/usr/bin:$glibc_root/sbin:$glibc_root/usr/sbin:$PATH"
+    export LD_LIBRARY_PATH="$arch_root/usr/lib:$arch_root/lib:$glibc_root/usr/lib:$glibc_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export HOME="$arch_root/home"
+    export SSL_CERT_FILE="$arch_root/etc/ssl/certs/ca-certificates.crt"
+    export CURL_CA_BUNDLE="$arch_root/etc/ssl/certs/ca-certificates.crt"
     mkdir -p "$HOME"
     hash -r
 }
@@ -81,9 +83,11 @@ setup_pacman() {
         npth
 
     export APP_FILES_DIR="$glibc_root"
-    export PATH="$glibc_root/usr/bin:$glibc_root/usr/sbin:$PATH"
+    export PATH="$glibc_root/bin:$glibc_root/usr/bin:$glibc_root/sbin:$glibc_root/usr/sbin:$PATH"
     export LD_LIBRARY_PATH="$glibc_root/usr/lib:$glibc_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export HOME="$glibc_root/home"
+    export SSL_CERT_FILE="$arch_root/etc/ssl/certs/ca-certificates.crt"
+    export CURL_CA_BUNDLE="$arch_root/etc/ssl/certs/ca-certificates.crt"
     mkdir -p "$HOME"
     unset GNUPGHOME
     hash -r
@@ -106,7 +110,19 @@ setup_pacman() {
         "$arch_gpg_dir" \
         "$arch_db_path" \
         "$arch_cache_dir" \
-        "$(dirname "$arch_log_file")"
+        "$(dirname "$arch_log_file")" \
+        "$arch_root/etc/ssl/certs" \
+        "$arch_root/etc/ca-certificates"
+
+    if [[ -d "$glibc_root/etc/ca-certificates" ]]; then
+        cp -af "$glibc_root/etc/ca-certificates/." "$arch_root/etc/ca-certificates/" 2>/dev/null || true
+    fi
+    if [[ -d "$glibc_root/etc/ssl/certs" ]]; then
+        cp -af "$glibc_root/etc/ssl/certs/." "$arch_root/etc/ssl/certs/" 2>/dev/null || true
+    fi
+    if [[ ! -e "$arch_root/etc/ssl/certs/ca-certificates.crt" && -f "$glibc_root/etc/ssl/certs/ca-certificates.crt" ]]; then
+        cp -Lf "$glibc_root/etc/ssl/certs/ca-certificates.crt" "$arch_root/etc/ssl/certs/ca-certificates.crt" 2>/dev/null || true
+    fi
 
     cp -f "$bootstrap_conf" "$arch_pacman_conf"
     cp -f "$bootstrap_mirrorlist" "$arch_mirrorlist"
@@ -127,7 +143,7 @@ setup_pacman() {
         "$arch_pacman_conf"
 
     if ! grep -Fq '[gpkg]' "$arch_pacman_conf"; then
-        printf '\n\n[gpkg]\nSigLevel = Never\nServer = http://ftp.agdsn.de/termux-pacman/gpkg/aarch64\n' \
+        printf '\n\n[gpkg]\nSigLevel = Never\nServer = https://ide-packages.cosmicide.invokevirtual.org/gpkg/aarch64\n' \
             >> "$arch_pacman_conf"
     fi
 
@@ -157,14 +173,25 @@ setup_pacman() {
 
     pacman "${pacman_args[@]}" -Sy
 
+    local glibc_db_entries=("$arch_db_path"/local/glibc-*)
+    if [[ ! -e "$arch_root/usr/lib/libc.so" && ! -e "$arch_root/lib/libc.so" && -d "${glibc_db_entries[0]:-}" ]]; then
+        echo "Removing stale glibc package registration before reinstalling..."
+        pacman \
+            "${pacman_args[@]}" \
+            -R \
+            --dbonly \
+            --noconfirm \
+            glibc linux-api-headers-glibc 2>/dev/null || true
+    fi
+
     rm -rf "$arch_root/data"
-    mkdir -p "$arch_root/data/data/com.termux/files/usr/glibc"
 
     pacman "${pacman_args[@]}" \
         -S \
         --noconfirm \
         --noscriptlet \
         --hookdir "$CACHE_DIR" \
+        --overwrite "*" \
         --ignore "" \
         gpkg/glibc
 
@@ -175,6 +202,7 @@ setup_pacman() {
         --quiet \
         --noscriptlet \
         --hookdir "$CACHE_DIR" \
+        --overwrite "*" \
         filesystem \
         bash \
         pacman \
@@ -186,23 +214,14 @@ setup_pacman() {
         git \
         pigz \
         tar \
-        unzip \
-        jdk-openjdk
+        unzip
 
-    echo "Configuring SSL root certificates bundle..."
-    mkdir -p "$arch_root/etc/ssl/certs"
+    local extracted_glibc="$arch_root/data/data/org.cosmicide/files/arch"
+    if [[ -d "$extracted_glibc" ]]; then
+        echo "Relocating extracted glibc environment to root and /usr targets..."
 
-    cp -f --remove-destination "$glibc_root/usr/etc/ssl/certs/ca-certificates.crt" "$arch_root/etc/ssl/certs/ca-certificates.crt"
-    cp -f --remove-destination "$glibc_root/usr/etc/ssl/certs/ca-bundle.crt" "$arch_root/etc/ssl/certs/ca-bundle.crt"
-    cp -f --remove-destination "$glibc_root/usr/etc/ssl/cert.pem" "$arch_root/etc/ssl/cert.pem"
-
-    local termux_glibc="$arch_root/data/data/com.termux/files/usr/glibc"
-    if [[ -d "$termux_glibc" ]]; then
-        echo "Relocating extracted Termux glibc environment to root and /usr targets..."
-
-        (cd "$termux_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf - .) | \
-        tee >(cd "$arch_root/usr" && tar -xf -) | \
-        (cd "$arch_root" && tar -xf -)
+        (cd "$extracted_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf - .) | (cd "$arch_root/usr" && tar -xf -)
+        (cd "$extracted_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf - .) | (cd "$arch_root" && tar -xf -)
 
         rm -rf "$arch_root/data"
     fi

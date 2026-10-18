@@ -5,12 +5,11 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 OUT_ROOT="$ROOT/glibc"
-OUT_DIR="$OUT_ROOT/usr"
 ASSETS_TAR_ZST="$ROOT/app/src/main/assets/glibc.tar.zst"
 REUSE_GLIBC=0
 
-OLD_EMBEDDED_PREFIX="/data/data/com.termux/files/usr/glibc"
-NEW_EMBEDDED_PREFIX="/data/data/org.cosmicide/files/arch/usr"
+OLD_EMBEDDED_PREFIX="/data/data/org.cosmicide/files/arch"
+NEW_EMBEDDED_PREFIX="/data/data/org.cosmicide/files/glibc"
 
 usage() {
     echo "usage: $0 [--reuse-glibc]" >&2
@@ -108,8 +107,8 @@ chmod +x "$ROOT/scripts/build-shims.sh"
 if [ "$REUSE_GLIBC" = "1" ]; then
     echo "reusing existing glibc tree: $OUT_ROOT"
 
-    if [ ! -d "$OUT_DIR" ]; then
-        echo "error: cannot reuse missing directory: $OUT_DIR" >&2
+    if [ ! -d "$OUT_ROOT" ]; then
+        echo "error: cannot reuse missing directory: $OUT_ROOT" >&2
         exit 1
     fi
 else
@@ -123,6 +122,7 @@ else
         glibc \
         coreutils-glibc \
         bash-glibc \
+        readline-glibc \
         ncurses-utils-glibc \
         bsdtar-glibc \
         xz-utils-glibc \
@@ -142,7 +142,7 @@ else
     "$ROOT/scripts/glibc.sh" \
         --install \
         --keep-symlinks \
-        --out "$OUT_DIR" \
+        --out "$OUT_ROOT" \
         "$@"
 
     echo "checking required downloaded roots..."
@@ -174,181 +174,9 @@ mkdir -p "$(dirname "$ASSETS_TAR_ZST")" "$OUT_ROOT"
 rm -f "$ASSETS_TAR_ZST"
 rm -f "$ROOT/app/src/main/assets/glibc.zip"
 
-SYMLINK_MANIFEST="$OUT_ROOT/.symlinks"
-: > "$SYMLINK_MANIFEST"
+rm -f "$OUT_ROOT/etc/ld.so.cache"
 
-normalize_rel_path() {
-    path="$1"
-    out=""
-
-    while [ -n "$path" ]; do
-        case "$path" in
-            */*)
-                part="${path%%/*}"
-                path="${path#*/}"
-                ;;
-            *)
-                part="$path"
-                path=""
-                ;;
-        esac
-
-        case "$part" in
-            ""|.)
-                ;;
-            ..)
-                out="${out%/*}"
-                ;;
-            *)
-                if [ -z "$out" ]; then
-                    out="$part"
-                else
-                    out="$out/$part"
-                fi
-                ;;
-        esac
-    done
-
-    printf '%s\n' "$out"
-}
-
-relative_path_from_dir() {
-    from_dir="$1"
-    to_path="$2"
-
-    [ "$from_dir" = "." ] && from_dir=""
-
-    from="$from_dir"
-    to="$to_path"
-
-    while [ -n "$from" ] && [ -n "$to" ]; do
-        from_head="${from%%/*}"
-        to_head="${to%%/*}"
-
-        [ "$from_head" = "$to_head" ] || break
-
-        if [ "$from" = "$from_head" ]; then
-            from=""
-        else
-            from="${from#*/}"
-        fi
-
-        if [ "$to" = "$to_head" ]; then
-            to=""
-        else
-            to="${to#*/}"
-        fi
-    done
-
-    up=""
-
-    while [ -n "$from" ]; do
-        up="../$up"
-
-        case "$from" in
-            */*)
-                from="${from#*/}"
-                ;;
-            *)
-                from=""
-                ;;
-        esac
-    done
-
-    printf '%s%s\n' "$up" "$to"
-}
-
-map_abs_target_to_out_rel() {
-    abs="$1"
-
-    case "$abs" in
-        /data/data/com.termux/files/usr/glibc/*)
-            printf 'usr/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/glibc/}"
-            ;;
-        /data/data/com.termux/files/usr/bin/*)
-            printf 'usr/bin/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/bin/}"
-            ;;
-        /data/data/com.termux/files/usr/lib/*)
-            printf 'usr/lib/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/lib/}"
-            ;;
-        /data/data/com.termux/files/usr/include/*)
-            printf 'usr/include/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/include/}"
-            ;;
-        /data/data/com.termux/files/usr/share/*)
-            printf 'usr/share/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/share/}"
-            ;;
-        /data/data/com.termux/files/usr/etc/*)
-            printf 'usr/etc/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/etc/}"
-            ;;
-        /data/data/com.termux/files/usr/libexec/*)
-            printf 'usr/libexec/%s\n' \
-                "${abs#/data/data/com.termux/files/usr/libexec/}"
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-
-find_final_target_for_symlink() {
-    link_rel="$1"
-    raw_target="$2"
-
-    link_dir_rel="$(dirname "$link_rel")"
-
-    case "$raw_target" in
-        /*)
-            target_rel="$(
-                map_abs_target_to_out_rel "$raw_target" 2>/dev/null
-            )" || {
-                echo \
-                    "warning: skipping external symlink target: $link_rel -> $raw_target" \
-                    >&2
-                return 1
-            }
-            ;;
-        *)
-            if [ "$link_dir_rel" = "." ]; then
-                target_rel="$(normalize_rel_path "$raw_target")"
-            else
-                target_rel="$(
-                    normalize_rel_path "$link_dir_rel/$raw_target"
-                )"
-            fi
-            ;;
-    esac
-
-    target_abs="$OUT_ROOT/$target_rel"
-
-    if [ ! -e "$target_abs" ] && [ ! -L "$target_abs" ]; then
-        echo \
-            "warning: skipping missing symlink target: $link_rel -> $raw_target resolved=$target_rel" \
-            >&2
-        return 1
-    fi
-
-    relative_path_from_dir "$link_dir_rel" "$target_rel"
-}
-
-out_prefix="$OUT_ROOT/"
-
-find "$OUT_DIR" -type l | sort | while IFS= read -r link; do
-    rel="${link#"$out_prefix"}"
-    raw_target="$(readlink "$link")"
-
-    target="$(find_final_target_for_symlink "$rel" "$raw_target")" ||
-        continue
-
-    printf '%s\t%s\n' "$rel" "$target" >> "$SYMLINK_MANIFEST"
-done
-
-echo "relocating embedded paths..."
+echo "relocating embedded paths and symlinks..."
 echo "  old: $OLD_EMBEDDED_PREFIX"
 echo "  new: $NEW_EMBEDDED_PREFIX"
 
@@ -371,7 +199,128 @@ new_text = sys.argv[3]
 old_bytes = old_text.encode("utf-8")
 new_bytes = new_text.encode("utf-8")
 
-terminfo_root = root / "usr" / "share" / "terminfo"
+terminfo_root = root / "share" / "terminfo"
+
+patched_texts = 0
+patched_terminfo_entries = 0
+patched_occurrences = 0
+skipped_elfs = 0
+skipped_elf_occurrences = 0
+skipped_archives = 0
+skipped_archive_occurrences = 0
+unresolved = []
+
+
+def display_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+
+def process_symlinks():
+    manifest_entries = []
+    symlinks = []
+
+    for current_root, dirs, files in os.walk(
+        root,
+        followlinks=False,
+    ):
+        dirs.sort()
+        files.sort()
+
+        for name in files + dirs:
+            path = Path(current_root) / name
+
+            try:
+                mode = os.lstat(path).st_mode
+            except FileNotFoundError:
+                continue
+
+            if stat.S_ISLNK(mode):
+                symlinks.append(path)
+
+    symlinks.sort()
+
+    for link in symlinks:
+        link_rel = display_path(link)
+        link_dir_rel = display_path(link.parent)
+        try:
+            raw_target = os.readlink(link)
+        except OSError:
+            continue
+
+        if raw_target.startswith("/"):
+            if raw_target.startswith(old_text + "/"):
+                target_rel = raw_target[len(old_text) + 1 :]
+            elif raw_target.startswith(new_text + "/"):
+                target_rel = raw_target[len(new_text) + 1 :]
+            elif raw_target.startswith("/usr/"):
+                target_rel = raw_target[5:]
+            else:
+                print(
+                    f"warning: skipping external symlink target: {link_rel} -> {raw_target}",
+                    file=sys.stderr,
+                )
+                continue
+        else:
+            if link_dir_rel == ".":
+                target_rel = raw_target
+            else:
+                target_rel = f"{link_dir_rel}/{raw_target}"
+
+        norm_target = os.path.normpath(target_rel)
+        if norm_target.startswith("..") or norm_target == ".":
+            print(
+                f"warning: skipping escaping symlink target: {link_rel} -> {raw_target} resolved={norm_target}",
+                file=sys.stderr,
+            )
+            continue
+
+        target_abs = root / norm_target
+        if not target_abs.exists() and not target_abs.is_symlink():
+            print(
+                f"warning: skipping missing symlink target: {link_rel} -> {raw_target} resolved={norm_target}",
+                file=sys.stderr,
+            )
+            continue
+
+        if link_dir_rel == ".":
+            clean_rel_target = norm_target
+        else:
+            clean_rel_target = os.path.relpath(
+                norm_target,
+                link_dir_rel,
+            )
+
+        manifest_entries.append((link_rel, clean_rel_target))
+
+        if raw_target != clean_rel_target:
+            try:
+                link.unlink()
+                link.symlink_to(clean_rel_target)
+            except OSError as error:
+                print(
+                    f"warning: could not update symlink on disk: {link_rel} -> {clean_rel_target}: {error}",
+                    file=sys.stderr,
+                )
+
+    manifest_path = root / ".symlinks"
+    with manifest_path.open("w", encoding="utf-8") as output:
+        for rel, target in manifest_entries:
+            output.write(f"{rel}\t{target}\n")
+
+    print(
+        f"recorded {len(manifest_entries)} symlink(s) in {display_path(manifest_path)}"
+    )
+
+
+process_symlinks()
+
+old_bytes = old_text.encode("utf-8")
+new_bytes = new_text.encode("utf-8")
+
+terminfo_root = root / "share" / "terminfo"
 
 patched_texts = 0
 patched_terminfo_entries = 0
@@ -888,7 +837,7 @@ tar \
 
 mv -f "$ASSETS_TMP" "$ASSETS_TAR_ZST"
 mv \
-    "$OUT_DIR/lib/ld-linux-aarch64.so.1" \
+    "$OUT_ROOT/lib/ld-linux-aarch64.so.1" \
     "$ROOT/app/src/main/jniLibs/arm64-v8a/libld_linux.so"
 
 trap - EXIT HUP INT TERM

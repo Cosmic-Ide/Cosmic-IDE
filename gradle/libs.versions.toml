@@ -9,7 +9,7 @@ ideVersion = "3.0.1-SNAPSHOT"
 ideVersionCode = "301"
 
 # Build Plugins & Tools
-kotlin = "2.4.20"
+kotlin = "2.4.10"
 agp = "9.4.1"
 cmake = "4.1.2"
 ndk = "30.0.16248370"

@@ -24,9 +24,6 @@
 #define PATH_MAX 4096
 #endif
 
-#define TERMUX_FILES_PREFIX "/data/data/com.termux/files"
-#define TERMUX_GLIBC_RUNTIME_PREFIX TERMUX_FILES_PREFIX "/usr/glibc"
-
 /*
  * Compile-time policy switches. Flip these here if a build needs different
  * behavior. Runtime env toggles are intentionally avoided. The wrapper derives
@@ -690,13 +687,7 @@ static char* resolve_ld_linux_path(void) {
 }
 
 /*
- * glibc's ldd script contains a build-time RTLDLIST. Termux-glibc packages
- * commonly embed paths such as:
- *
- *   /data/data/com.termux/files/usr/glibc/lib/ld-linux-aarch64.so.1
- *
- * That loader is not present at the literal Android path. More importantly,
- * the runtime linker is an ELF interpreter with no PT_INTERP of its own, so it
+ * The runtime linker is an ELF interpreter with no PT_INTERP of its own, so it
  * must not be wrapped as an ordinary dynamically linked program. Execute the
  * packaged compatibility linker directly instead.
  */
@@ -709,8 +700,7 @@ static int is_compat_loader_alias(const char* path) {
         return 0;
     }
 
-    return string_starts_with(path, TERMUX_GLIBC_RUNTIME_PREFIX "/") ||
-           string_starts_with(path, "/usr/lib/") ||
+    return string_starts_with(path, "/usr/lib/") ||
            string_starts_with(path, "/lib/") ||
            string_starts_with(path, "/lib64/");
 }
@@ -1310,25 +1300,6 @@ static char* redirect_virtual_exec_path(
     const char* root = runtime_env_get_from(envp, "APP_FILES_DIR");
     if (!root || !*root) {
         return duplicate_string(path);
-    }
-
-    /* Match path_redirect.c for absolute paths embedded by Termux packages. */
-    if (strcmp(path, TERMUX_GLIBC_RUNTIME_PREFIX) == 0 ||
-        string_starts_with(path, TERMUX_GLIBC_RUNTIME_PREFIX "/")) {
-        return prepend_root(
-            root,
-            "/usr",
-            path + strlen(TERMUX_GLIBC_RUNTIME_PREFIX)
-        );
-    }
-
-    if (strcmp(path, TERMUX_FILES_PREFIX) == 0 ||
-        string_starts_with(path, TERMUX_FILES_PREFIX "/")) {
-        return prepend_root(
-            root,
-            "",
-            path + strlen(TERMUX_FILES_PREFIX)
-        );
     }
 
     if (strcmp(path, "/usr") == 0 ||

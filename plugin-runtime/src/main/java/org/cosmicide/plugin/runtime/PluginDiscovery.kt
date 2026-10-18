@@ -42,12 +42,12 @@ object PluginDiscovery {
         .listFiles { it.isDirectory && !it.name.startsWith(".") }
         ?.sortedBy { it.name }.orEmpty().map { directory ->
             try {
-                installedPluginDirectory(pluginRoot, directory.name)
-                val metadata = PluginManifestReader.readMetadata(directory)
+                val canonicalTarget = installedPluginDirectory(pluginRoot, directory.name)
+                val metadata = PluginManifestReader.readMetadata(canonicalTarget)
                     ?: error("Missing ${PluginManifestReader.MANIFEST_FILE}")
                 require(metadata.descriptor.id == directory.name) { "Installed plugin id does not match its directory" }
                 // Keep incompatible, parseable metadata so the manager can return a Failed handle.
-                PluginDiscoveryResult.Valid(metadata, directory)
+                PluginDiscoveryResult.Valid(metadata, canonicalTarget)
             } catch (error: Exception) {
                 PluginDiscoveryResult.Invalid(directory, error.message ?: "Invalid plugin manifest", error)
             }

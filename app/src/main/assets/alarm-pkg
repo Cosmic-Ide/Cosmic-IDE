@@ -89,11 +89,11 @@ detect_prefix() {
         path="$(resolve_path "$path")"
 
         case "$path" in
-            # Bootstrap tools under glibc/usr install bootstrap packages into
+            # Bootstrap tools under glibc install bootstrap packages into
             # the glibc tree itself. The separate arch tree is managed only by
             # pacman using --root.
-            */glibc/usr/bin/*|*/glibc/usr/sbin/*)
-                files_dir="${path%%/glibc/usr/*}"
+            */glibc/bin/*)
+                files_dir="${path%%/glibc/*}"
                 printf '%s\n' "$files_dir/glibc"
                 return
                 ;;

@@ -350,9 +350,9 @@ static const char* sl_redirect(
 /*
  * Redirect a virtual Linux path to its physical location under sl_app_dir.
  * Mirrors the prefix table in libpath_redirect's redirect_path(), minus the
- * Termux compat and config_redirects table (those are handled at runtime by
- * the preloaded libpath_redirect.so — we only need this for the initial open
- * of the target ELF while no libc is loaded yet).
+ * config_redirects table (handled at runtime by the preloaded
+ * libpath_redirect.so — we only need this for the initial open of the
+ * target ELF while no libc is loaded yet).
  *
  * Returns: original `path` if no redirection applies,
  *          buf (filled) if redirected,
@@ -450,7 +450,7 @@ void _start(void) {
 }
 
 __attribute__((visibility("hidden")))
-__attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) __attribute__((visibility("hidden"))) void _load_entry(unsigned long sp) {
+void _load_entry(unsigned long sp) {
     unsigned long* st = (unsigned long*)sp;
     long argc = (long)st[0];
     char** argv = (char**)(st + 1);

@@ -18,15 +18,13 @@
 #   zstd for .tar.zst if tar lacks --zstd
 #   ar when nss-wrapper install is enabled
 
-REPO_URL="https://ftp.agdsn.de/termux-pacman/gpkg/aarch64"
-NSS_WRAPPER_URL="http://ftp.debian.org/debian/pool/main/n/nss-wrapper/libnss-wrapper_1.1.16-5+b1_arm64.deb"
+REPO_URL="https://ide-packages.cosmicide.invokevirtual.org/gpkg/aarch64"
+NSS_WRAPPER_URL="http://ftp.debian.org/debian/pool/main/n/nss-wrapper/libnss-wrapper_1.1.16-5+b2_arm64.deb"
 
-# Original Termux paths baked into many gpkg symlinks.
-TERMUX_PREFIX="/data/data/com.termux/files/usr"
-TERMUX_GLIBC_PREFIX="$TERMUX_PREFIX/glibc"
+GLIBC_PREFIX="/data/data/org.cosmicide/files/arch"
 
 CACHE_DIR="./gpkg-cache"
-OUT_DIR="./glibc/usr"
+OUT_DIR="./glibc"
 
 INSTALL=0
 DOWNLOAD_ONLY=0
@@ -158,17 +156,29 @@ pkg_exists() {
 }
 
 pkg_filename() {
-    jq -r --arg p "$1" '.[$p].FILENAME // empty' "$DB"
+    jq -r --arg p "$1" '
+        def get_ci($object; $key):
+            ([($object // {}) | to_entries[]?
+              | select((.key | ascii_downcase) == ($key | ascii_downcase))
+              | .value] | .[0]) // null;
+
+        get_ci(.[$p]; "filename") // empty
+    ' "$DB"
 }
 
 get_deps() {
     jq -r --arg p "$1" '
+        def get_ci($object; $key):
+            ([($object // {}) | to_entries[]?
+              | select((.key | ascii_downcase) == ($key | ascii_downcase))
+              | .value] | .[0]) // null;
+
         def as_array:
             if . == null then []
             elif type == "array" then .
             else [.] end;
 
-        .[$p].DEPENDS
+        get_ci(.[$p]; "depends")
         | as_array[]
         | tostring
         | sub("[<>=].*$"; "")
@@ -244,10 +254,6 @@ print_tree() {
 }
 
 resolve_install_order() {
-    # IMPORTANT: this function is recursive. In /bin/sh, assignments inside a
-    # function are global unless declared local. Without local variables, a
-    # dependency call overwrites the caller's pkg/deps_file/dep variables, which
-    # is why the install order showed duplicates and lost requested roots.
     local pkg seen order missing deps_file dep
 
     pkg="$1"
@@ -421,7 +427,14 @@ normalize_abs_path() {
             ''|.)
                 ;;
             ..)
-                out="${out%/*}"
+                case "$out" in
+                    */*)
+                        out="${out%/*}"
+                        ;;
+                    *)
+                        out=""
+                        ;;
+                esac
                 ;;
             *)
                 out="$out/$part"
@@ -437,31 +450,8 @@ out_rel_from_original_abs() {
     abs="$(normalize_abs_path "$1")"
 
     case "$abs" in
-        "$TERMUX_GLIBC_PREFIX"/*)
-            # Flatten Termux's usr/glibc prefix into this relocated usr root.
-            printf '%s\n' "${abs#"$TERMUX_GLIBC_PREFIX"/}"
-            ;;
-        "$TERMUX_PREFIX"/bin/*)
-            printf 'bin/%s\n' "${abs#"$TERMUX_PREFIX"/bin/}"
-            ;;
-        "$TERMUX_PREFIX"/lib/*)
-            printf 'lib/%s\n' "${abs#"$TERMUX_PREFIX"/lib/}"
-            ;;
-        "$TERMUX_PREFIX"/include/*)
-            printf 'include/%s\n' "${abs#"$TERMUX_PREFIX"/include/}"
-            ;;
-        "$TERMUX_PREFIX"/share/*)
-            printf 'share/%s\n' "${abs#"$TERMUX_PREFIX"/share/}"
-            ;;
-        "$TERMUX_PREFIX"/etc/*)
-            printf 'etc/%s\n' "${abs#"$TERMUX_PREFIX"/etc/}"
-            ;;
-        "$TERMUX_PREFIX"/libexec/*)
-            printf 'libexec/%s\n' "${abs#"$TERMUX_PREFIX"/libexec/}"
-            ;;
-        "$TERMUX_PREFIX"/*)
-            # Last-resort mapping for uncommon usr subdirectories.
-            printf '%s\n' "${abs#"$TERMUX_PREFIX"/}"
+        "$GLIBC_PREFIX"/*)
+            printf '%s\n' "${abs#"$GLIBC_PREFIX"/}"
             ;;
         *)
             return 1
@@ -470,26 +460,49 @@ out_rel_from_original_abs() {
 }
 
 relative_target_from_out_dir() {
-    link_dir_rel="$1"
-    target_rel="$2"
+    from_dir="$1"
+    to_path="$2"
 
-    if [ -z "$link_dir_rel" ] || [ "$link_dir_rel" = "." ]; then
-        printf '%s\n' "$target_rel"
-        return
-    fi
+    [ "$from_dir" = "." ] && from_dir=""
 
-    rel_prefix=""
-    old_ifs="$IFS"
-    IFS=/
-    set -- $link_dir_rel
-    IFS="$old_ifs"
+    from="$from_dir"
+    to="$to_path"
 
-    while [ "$#" -gt 0 ]; do
-        rel_prefix="../$rel_prefix"
-        shift
+    while [ -n "$from" ] && [ -n "$to" ]; do
+        from_head="${from%%/*}"
+        to_head="${to%%/*}"
+
+        [ "$from_head" = "$to_head" ] || break
+
+        if [ "$from" = "$from_head" ]; then
+            from=""
+        else
+            from="${from#*/}"
+        fi
+
+        if [ "$to" = "$to_head" ]; then
+            to=""
+        else
+            to="${to#*/}"
+        fi
     done
 
-    printf '%s%s\n' "$rel_prefix" "$target_rel"
+    up=""
+
+    while [ -n "$from" ]; do
+        up="../$up"
+
+        case "$from" in
+            */*)
+                from="${from#*/}"
+                ;;
+            *)
+                from=""
+                ;;
+        esac
+    done
+
+    printf '%s%s\n' "$up" "$to"
 }
 
 rewrite_one_symlink() {
@@ -505,9 +518,9 @@ rewrite_one_symlink() {
             original_target="$target"
             ;;
         *)
-            # OUT_DIR now mirrors /data/data/com.termux/files/usr, so relative
-            # symlinks are resolved against the equivalent original usr path.
-            original_target="$TERMUX_PREFIX/$link_dir_rel/$target"
+            # OUT_DIR mirrors GLIBC_PREFIX, so resolve relative links against
+            # the corresponding path in the Cosmic IDE arch prefix.
+            original_target="$GLIBC_PREFIX/$link_dir_rel/$target"
             ;;
     esac
 
@@ -606,7 +619,7 @@ copy_usr_bin_into_out_bin() {
                         original_target="$target"
                         ;;
                     *)
-                        original_target="$TERMUX_PREFIX/bin/$item_dir_rel/$target"
+                        original_target="$GLIBC_PREFIX/bin/$item_dir_rel/$target"
                         ;;
                 esac
 
@@ -678,7 +691,7 @@ copy_glibc_bits() {
     #   bin/ lib/ include/ share/ etc/ libexec/ ...
     # Do not list both data/... and ./data/...; after extraction they are the same path.
     for prefixdir in \
-        "$root/data/data/com.termux/files/usr/glibc" \
+        "$root/data/data/org.cosmicide/files/arch" \
         "$root/usr/glibc" \
         "$root/glibc"
     do
@@ -690,7 +703,7 @@ copy_glibc_bits() {
 
     # Some gpkg packages expose wrapper launchers in normal usr/bin.
     for usrbindir in \
-        "$root/data/data/com.termux/files/usr/bin" \
+        "$root/data/data/org.cosmicide/files/arch/usr/bin" \
         "$root/usr/bin" \
         "$root/bin"
     do
@@ -703,7 +716,7 @@ copy_glibc_bits() {
     # Some data/config/header files live under normal usr dirs instead of usr/glibc.
     # Copy them into the matching relocated prefix dirs.
     for usrsharedir in \
-        "$root/data/data/com.termux/files/usr/share" \
+        "$root/data/data/org.cosmicide/files/arch/share" \
         "$root/usr/share" \
         "$root/share"
     do
@@ -714,7 +727,7 @@ copy_glibc_bits() {
     done
 
     for usretdir in \
-        "$root/data/data/com.termux/files/usr/etc" \
+        "$root/data/data/org.cosmicide/files/arch/etc" \
         "$root/usr/etc" \
         "$root/etc"
     do
@@ -725,7 +738,7 @@ copy_glibc_bits() {
     done
 
     for usrincludedir in \
-        "$root/data/data/com.termux/files/usr/include" \
+        "$root/data/data/org.cosmicide/files/arch/include" \
         "$root/usr/include" \
         "$root/include"
     do
@@ -736,7 +749,7 @@ copy_glibc_bits() {
     done
 
     for usrlibexecdir in \
-        "$root/data/data/com.termux/files/usr/libexec" \
+        "$root/data/data/org.cosmicide/files/arch/libexec" \
         "$root/usr/libexec" \
         "$root/libexec"
     do

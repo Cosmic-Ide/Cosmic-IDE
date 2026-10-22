@@ -60,7 +60,6 @@ import org.cosmicide.project.ProjectCreationProvider
 import org.cosmicide.project.ProjectCreationRequest
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProjectCreationDialog(
     provider: ProjectCreationProvider,

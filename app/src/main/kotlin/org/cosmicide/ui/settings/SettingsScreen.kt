@@ -30,13 +30,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Hardware
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Hardware
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -179,39 +179,42 @@ sealed class SettingsCategory(
         SettingsDestination.EDITOR,
         "Code editor",
         "Customize theme, fonts, formatting, and rendering",
-        Icons.Default.Code
+        Icons.Rounded.Code
     )
 
     data object Compiler : SettingsCategory(
         SettingsDestination.COMPILER,
         "Compiler",
         "Configure compiler options and build toolchains",
-        Icons.Default.Build
+        Icons.Rounded.Build
     )
 
     data object Extensions : SettingsCategory(
         SettingsDestination.EXTENSIONS,
         "Extensions",
         "Manage providers, plugins, and language servers",
-        Icons.Default.Hub
+        Icons.Rounded.Storefront
     )
 
     data object Terminal : SettingsCategory(
         SettingsDestination.TERMINAL,
         "Terminal",
         "Configure shell, fonts, and terminal behaviors",
-        Icons.Default.Terminal
+        Icons.Rounded.Terminal
     )
 
     data object Toolchains : SettingsCategory(
         SettingsDestination.TOOLCHAINS,
         "Toolchains & SDKs",
         "Manage installed JDKs and native toolchains",
-        Icons.Default.Hardware
+        Icons.Rounded.Hardware
     )
 
     data object About : SettingsCategory(
-        SettingsDestination.ABOUT, "About", "App info, license, and resources", Icons.Default.Info
+        SettingsDestination.ABOUT,
+        "About",
+        "App info, license, and resources",
+        Icons.Outlined.Info
     )
 }
 

@@ -34,6 +34,7 @@ import org.cosmicide.project.ProjectCreationResult
 import org.cosmicide.project.ProjectExtensionPoints
 import org.cosmicide.util.PreferenceKeys
 import java.io.File
+import java.lang.reflect.Type
 import java.util.UUID
 
 data class CustomProjectCommandConfiguration(
@@ -123,7 +124,7 @@ class CustomProjectTypeStore(context: Context) {
     }
 
     private companion object {
-        val CONFIGURATION_LIST_TYPE =
+        val CONFIGURATION_LIST_TYPE: Type =
             object : TypeToken<List<CustomProjectTypeConfiguration>>() {}.type
         const val TAG = "CustomProjectTypes"
     }

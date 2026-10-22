@@ -12,6 +12,7 @@ import org.cosmicide.exec.ProcessExecutor
 import org.cosmicide.util.PreferenceKeys
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.lang.reflect.Type
 import java.net.URI
 import java.util.UUID
 
@@ -108,7 +109,7 @@ class CustomLspConfigurationStore(context: Context) {
     }
 
     private companion object {
-        val CONFIGURATION_LIST_TYPE =
+        val CONFIGURATION_LIST_TYPE: Type =
             object : TypeToken<List<CustomLspConfiguration>>() {}.type
         const val TAG = "CustomLspStore"
     }

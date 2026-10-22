@@ -41,7 +41,7 @@ data class HostApiRange(val minInclusive: String, val maxExclusive: String) {
     init { require(minimum < maximum) { "API range must have minInclusive < maxExclusive" } }
 
     fun contains(version: String): Boolean = PluginCompatibility.parseApiVersion(version).let {
-        it >= minimum && it < maximum
+        it in minimum..<maximum
     }
 
     internal fun requireContains(label: String, hostVersion: String) {

@@ -5,14 +5,20 @@ set -euo pipefail
 FILES_DIR="${1:?Cosmic IDE files directory is required}"
 CACHE_DIR="${2:?Cosmic IDE cache directory is required}"
 
-mkdir -p "$CACHE_DIR"
-mkdir -p "$FILES_DIR/glibc/tmp"
+ARCH_ROOT="$FILES_DIR/arch"
+GLIBC_ROOT="$FILES_DIR/glibc"
 
-ask_to_reinstall_arch() {
+mkdir -p "$CACHE_DIR" "$GLIBC_ROOT/tmp"
+
+export SSL_CERT_FILE="$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
+export CURL_CA_BUNDLE="$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
+
+prompt_yes_no() {
+    local prompt="$1"
     local answer
 
     while true; do
-        if ! read -r -p "An Arch runtime already exists. Reinstall/update it? [y/N] " answer; then
+        if ! read -r -p "$prompt " answer; then
             echo
             return 1
         fi
@@ -32,48 +38,143 @@ ask_to_reinstall_arch() {
 }
 
 activate_arch_runtime() {
-    local arch_root="$FILES_DIR/arch"
-    local glibc_root="$FILES_DIR/glibc"
-
-    export APP_FILES_DIR="$arch_root"
-    export PATH="$arch_root/bin:$arch_root/usr/bin:$arch_root/sbin:$arch_root/usr/sbin:$glibc_root/bin:$glibc_root/usr/bin:$glibc_root/sbin:$glibc_root/usr/sbin:$PATH"
-    export LD_LIBRARY_PATH="$arch_root/usr/lib:$arch_root/lib:$glibc_root/usr/lib:$glibc_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export HOME="$arch_root/home"
-    export SSL_CERT_FILE="$arch_root/etc/ssl/certs/ca-certificates.crt"
-    export CURL_CA_BUNDLE="$arch_root/etc/ssl/certs/ca-certificates.crt"
+    export APP_FILES_DIR="$ARCH_ROOT"
+    export PATH="$ARCH_ROOT/bin:$ARCH_ROOT/usr/bin:$ARCH_ROOT/sbin:$ARCH_ROOT/usr/sbin:$GLIBC_ROOT/bin:$GLIBC_ROOT/usr/bin:$GLIBC_ROOT/sbin:$GLIBC_ROOT/usr/sbin:$PATH"
+    export LD_LIBRARY_PATH="$ARCH_ROOT/usr/lib:$ARCH_ROOT/lib:$GLIBC_ROOT/usr/lib:$GLIBC_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export HOME="$ARCH_ROOT/home"
     mkdir -p "$HOME"
     hash -r
 }
 
-setup_pacman() {
-    local arch_root="$FILES_DIR/arch"
-    local glibc_root="$FILES_DIR/glibc"
+setup_bashrc() {
+    local bashrc="$ARCH_ROOT/home/.bashrc"
+    local home_decl='export HOME=$(cd /data/data/org.cosmicide/files/arch/home && pwd -P)'
+    mkdir -p "$(dirname "$bashrc")"
 
-    local arch_etc="$arch_root/etc"
+    if [[ ! -f "$bashrc" ]] || ! grep -Fq "$home_decl" "$bashrc"; then
+        cat << 'EOF' > "$bashrc"
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+[[ $- != *i* ]] && return
+[[ $DISPLAY ]] && shopt -s checkwinsize
+
+export HOME=$(cd /data/data/org.cosmicide/files/arch/home && pwd -P)
+PS1='\[\e[0;32m\]\w\[\e[0m\] \[\e[0;97m\]\$\[\e[0m\] '
+
+case ${TERM} in
+  Eterm*|alacritty*|aterm*|foot*|gnome*|konsole*|kterm*|putty*|rxvt*|tmux*|xterm*)
+    PROMPT_COMMAND+=('printf "\033]0;%s@%s:%s\007" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}"')
+    ;;
+  screen*)
+    PROMPT_COMMAND+=('printf "\033_%s@%s:%s\033\\" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}"')
+    ;;
+esac
+EOF
+    elif ! grep -q 'LANG=' "$bashrc"; then
+        local tmp="$bashrc.tmp"
+        {
+            echo 'export LANG="${LANG:-en_US.UTF-8}"'
+            echo 'export LC_ALL="${LC_ALL:-en_US.UTF-8}"'
+            cat "$bashrc"
+        } > "$tmp" && mv "$tmp" "$bashrc"
+    fi
+}
+
+install_makepkg_wrappers() {
+    mkdir -p "$ARCH_ROOT/usr/bin"
+    cat << 'EOF' > "$ARCH_ROOT/usr/bin/fakeroot"
+#!/bin/sh
+export FAKE_ROOT=1 FAKEROOTKEY=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --) shift; break ;;
+        -v|--version) echo "fakeroot version 1.37.2"; exit 0 ;;
+        -h|--help) echo "fakeroot, create a fake root environment."; exit 0 ;;
+        -l|--lib|-f|--faked|-i|-s|-b|--fd-base) shift 2 ;;
+        -u|--unknown-is-real) shift ;;
+        *) break ;;
+    esac
+done
+[ $# -eq 0 ] && set -- "${SHELL:-/bin/sh}"
+exec "$@"
+EOF
+    chmod +x "$ARCH_ROOT/usr/bin/fakeroot"
+
+    cat << 'EOF' > "$ARCH_ROOT/usr/bin/sudo"
+#!/bin/sh
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -k|-K|-E|-n|-S|-v) shift ;;
+        -u|-g|-p|-C|-D|-h|-R|-T|-U) shift 2 ;;
+        -V|--version) echo "Sudo version 1.9.15p5"; exit 0 ;;
+        -h|--help) echo "sudo wrapper for Cosmic IDE"; exit 0 ;;
+        --) shift; break ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+[ $# -eq 0 ] && set -- "${SHELL:-/bin/sh}"
+exec "$@"
+EOF
+    chmod +x "$ARCH_ROOT/usr/bin/sudo"
+}
+
+setup_paru() {
+    local prompt="Install paru (AUR helper)? [y/N]"
+    if command -v paru &>/dev/null; then
+        prompt="Paru is already installed. Reinstall it? [y/N]"
+    fi
+
+    prompt_yes_no "$prompt" || return 0
+
+    install_makepkg_wrappers
+
+    echo "Setting up paru..."
+    pacman -S --needed --noconfirm pkgconf
+
+    local build_dir="$ARCH_ROOT/tmp/paru-build"
+    rm -rf "$build_dir"
+    mkdir -p "$(dirname "$build_dir")"
+
+    if git clone --depth=1 https://aur.archlinux.org/paru.git "$build_dir"; then
+        (
+            cd "$build_dir"
+            makepkg -si --noconfirm --needed
+        ) || echo "Warning: failed to build paru." >&2
+        rm -rf "$build_dir"
+    else
+        echo "Warning: failed to clone paru repository." >&2
+    fi
+}
+
+setup_pacman() {
+    local arch_etc="$ARCH_ROOT/etc"
     local arch_pacman_conf="$arch_etc/pacman.conf"
     local arch_mirrorlist="$arch_etc/pacman.d/mirrorlist"
     local arch_gpg_dir="$arch_etc/pacman.d/gnupg"
-    local arch_db_path="$arch_root/var/lib/pacman"
-    local arch_cache_dir="$arch_root/var/cache/pacman/pkg"
-    local arch_log_file="$arch_root/var/log/pacman.log"
+    local arch_db_path="$ARCH_ROOT/var/lib/pacman"
+    local arch_cache_dir="$ARCH_ROOT/var/cache/pacman/pkg"
+    local arch_log_file="$ARCH_ROOT/var/log/pacman.log"
 
-    if [[ -d "$arch_root/usr" ]]; then
-        if ! ask_to_reinstall_arch; then
+    if [[ -d "$ARCH_ROOT/usr" ]]; then
+        if ! prompt_yes_no "An Arch runtime already exists. Reinstall/update it? [y/N]"; then
             activate_arch_runtime
-            echo "Keeping the existing Arch runtime at $arch_root."
+            setup_bashrc
+            echo "Keeping the existing Arch runtime at $ARCH_ROOT."
+            setup_paru
             return
         fi
         echo "Updating the existing Arch runtime..."
     fi
 
-    echo "Setting up pacman bootstrap runtime in $glibc_root"
+    echo "Setting up pacman bootstrap runtime in $GLIBC_ROOT"
 
-    mkdir -p "$glibc_root" "$arch_root"
+    mkdir -p "$GLIBC_ROOT" "$ARCH_ROOT"
 
     # alarm-pkg is only a bootstrap extractor. Keep everything it installs in
     # glibc/, never in the pacman-managed arch/ root.
     ./alarm-pkg \
-        --prefix "$glibc_root" \
+        --prefix "$GLIBC_ROOT" \
         gnupg \
         gpgme \
         libassuan \
@@ -82,50 +183,45 @@ setup_pacman() {
         archlinuxarm-keyring \
         npth
 
-    export APP_FILES_DIR="$glibc_root"
-    export PATH="$glibc_root/bin:$glibc_root/usr/bin:$glibc_root/sbin:$glibc_root/usr/sbin:$PATH"
-    export LD_LIBRARY_PATH="$glibc_root/usr/lib:$glibc_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export HOME="$glibc_root/home"
-    export SSL_CERT_FILE="$arch_root/etc/ssl/certs/ca-certificates.crt"
-    export CURL_CA_BUNDLE="$arch_root/etc/ssl/certs/ca-certificates.crt"
+    export APP_FILES_DIR="$GLIBC_ROOT"
+    export PATH="$GLIBC_ROOT/bin:$GLIBC_ROOT/usr/bin:$GLIBC_ROOT/sbin:$GLIBC_ROOT/usr/sbin:$PATH"
+    export LD_LIBRARY_PATH="$GLIBC_ROOT/usr/lib:$GLIBC_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export HOME="$GLIBC_ROOT/home"
     mkdir -p "$HOME"
     unset GNUPGHOME
     hash -r
 
-    local bootstrap_conf="$glibc_root/usr/etc/pacman.conf"
-    local bootstrap_mirrorlist="$glibc_root/usr/etc/pacman.d/mirrorlist"
+    local bootstrap_conf="$GLIBC_ROOT/usr/etc/pacman.conf"
+    local bootstrap_mirrorlist="$GLIBC_ROOT/usr/etc/pacman.d/mirrorlist"
 
-    if [[ ! -f "$bootstrap_conf" ]]; then
-        echo "Error: bootstrap pacman.conf was not installed at $bootstrap_conf" >&2
+    if [[ ! -f "$bootstrap_conf" || ! -f "$bootstrap_mirrorlist" ]]; then
+        echo "Error: bootstrap pacman configuration missing in $GLIBC_ROOT/usr/etc" >&2
         return 1
     fi
 
-    if [[ ! -f "$bootstrap_mirrorlist" ]]; then
-        echo "Error: bootstrap mirrorlist was not installed at $bootstrap_mirrorlist" >&2
-        return 1
+    mkdir -p "$arch_gpg_dir" "$arch_db_path" "$arch_cache_dir" "$ARCH_ROOT/var/log" \
+        "$ARCH_ROOT/etc/ssl/certs" "$ARCH_ROOT/etc/ca-certificates"
+
+    if [[ ! -f "$arch_etc/resolv.conf" ]]; then
+        cat > "$arch_etc/resolv.conf" <<'EOF'
+nameserver 1.1.1.1
+nameserver 8.8.8.8
+EOF
     fi
 
-    mkdir -p \
-        "$arch_etc/pacman.d" \
-        "$arch_gpg_dir" \
-        "$arch_db_path" \
-        "$arch_cache_dir" \
-        "$(dirname "$arch_log_file")" \
-        "$arch_root/etc/ssl/certs" \
-        "$arch_root/etc/ca-certificates"
+    if [[ ! -f "$arch_etc/hosts" ]]; then
+        cat > "$arch_etc/hosts" <<'EOF'
+127.0.0.1 localhost
+::1 localhost
+EOF
+    fi
 
-    if [[ -d "$glibc_root/etc/ca-certificates" ]]; then
-        cp -af "$glibc_root/etc/ca-certificates/." "$arch_root/etc/ca-certificates/" 2>/dev/null || true
-    fi
-    if [[ -d "$glibc_root/etc/ssl/certs" ]]; then
-        cp -af "$glibc_root/etc/ssl/certs/." "$arch_root/etc/ssl/certs/" 2>/dev/null || true
-    fi
-    if [[ ! -e "$arch_root/etc/ssl/certs/ca-certificates.crt" && -f "$glibc_root/etc/ssl/certs/ca-certificates.crt" ]]; then
-        cp -Lf "$glibc_root/etc/ssl/certs/ca-certificates.crt" "$arch_root/etc/ssl/certs/ca-certificates.crt" 2>/dev/null || true
-    fi
+    [[ -d "$GLIBC_ROOT/etc/ca-certificates" ]] && cp -af "$GLIBC_ROOT/etc/ca-certificates/." "$ARCH_ROOT/etc/ca-certificates/" 2>/dev/null || true
+    [[ -d "$GLIBC_ROOT/etc/ssl/certs" ]] && cp -af "$GLIBC_ROOT/etc/ssl/certs/." "$ARCH_ROOT/etc/ssl/certs/" 2>/dev/null || true
+    [[ ! -e "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" && -f "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt" ]] && \
+        cp -Lf "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt" "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" 2>/dev/null || true
 
     cp -f "$bootstrap_conf" "$arch_pacman_conf"
-    cp -f "$bootstrap_mirrorlist" "$arch_mirrorlist"
 
     # Prepend the geo-IP mirror to ensure it's preferred
     {
@@ -147,22 +243,16 @@ setup_pacman() {
             >> "$arch_pacman_conf"
     fi
 
-    echo "Bootstrap root: $glibc_root"
-    echo "Pacman root:    $arch_root"
+    echo "Bootstrap root: $GLIBC_ROOT"
+    echo "Pacman root:    $ARCH_ROOT"
     echo "Pacman config:  $arch_pacman_conf"
 
-    pacman-key \
-        --config "$arch_pacman_conf" \
-        --gpgdir "$arch_gpg_dir" \
-        --init
-
-    pacman-key \
-        --config "$arch_pacman_conf" \
-        --gpgdir "$arch_gpg_dir" \
-        --populate archlinuxarm
+    local key_args=(--config "$arch_pacman_conf" --gpgdir "$arch_gpg_dir")
+    pacman-key "${key_args[@]}" --init
+    pacman-key "${key_args[@]}" --populate archlinuxarm
 
     local pacman_args=(
-        --root "$arch_root"
+        --root "$ARCH_ROOT"
         --config "$arch_pacman_conf"
         --dbpath "$arch_db_path"
         --cachedir "$arch_cache_dir"
@@ -174,35 +264,20 @@ setup_pacman() {
     pacman "${pacman_args[@]}" -Sy
 
     local glibc_db_entries=("$arch_db_path"/local/glibc-*)
-    if [[ ! -e "$arch_root/usr/lib/libc.so" && ! -e "$arch_root/lib/libc.so" && -d "${glibc_db_entries[0]:-}" ]]; then
+    if [[ ! -e "$ARCH_ROOT/usr/lib/libc.so" && ! -e "$ARCH_ROOT/lib/libc.so" && -d "${glibc_db_entries[0]:-}" ]]; then
         echo "Removing stale glibc package registration before reinstalling..."
-        pacman \
-            "${pacman_args[@]}" \
-            -R \
-            --dbonly \
-            --noconfirm \
-            glibc linux-api-headers-glibc 2>/dev/null || true
+        pacman "${pacman_args[@]}" -R --dbonly --noconfirm glibc linux-api-headers-glibc 2>/dev/null || true
     fi
 
-    rm -rf "$arch_root/data"
+    rm -rf "$ARCH_ROOT/data"
 
-    pacman "${pacman_args[@]}" \
-        -S \
-        --noconfirm \
-        --noscriptlet \
-        --hookdir "$CACHE_DIR" \
-        --overwrite "*" \
-        --ignore "" \
-        gpkg/glibc
+    local pacman_install=(pacman "${pacman_args[@]}" -S --noconfirm --noscriptlet --hookdir "$CACHE_DIR" --overwrite "*")
 
-    pacman "${pacman_args[@]}" \
-        -S \
+    "${pacman_install[@]}" --ignore "" gpkg/glibc
+
+    "${pacman_install[@]}" \
         --needed \
-        --noconfirm \
         --quiet \
-        --noscriptlet \
-        --hookdir "$CACHE_DIR" \
-        --overwrite "*" \
         filesystem \
         bash \
         pacman \
@@ -216,52 +291,40 @@ setup_pacman() {
         tar \
         unzip
 
-    local extracted_glibc="$arch_root/data/data/org.cosmicide/files/arch"
+    local extracted_glibc="$ARCH_ROOT/data/data/org.cosmicide/files/arch"
     if [[ -d "$extracted_glibc" ]]; then
         echo "Relocating extracted glibc environment to root and /usr targets..."
-
-        (cd "$extracted_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf - .) | (cd "$arch_root/usr" && tar -xf -)
-        (cd "$extracted_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf - .) | (cd "$arch_root" && tar -xf -)
-
-        rm -rf "$arch_root/data"
-    fi
-
-    local bashrc="$arch_root/home/.bashrc"
-    local home_declaration='export HOME=$(cd /data/data/org.cosmicide/files/arch/home && pwd -P)'
-    mkdir -p "$(dirname "$bashrc")"
-    touch "$bashrc"
-
-    if ! grep -Fqx "$home_declaration" "$bashrc"; then
-        {
-            printf '%s\n' '[[ $- != *i* ]] && return'
-            printf '%s\n' '[[ $DISPLAY ]] && shopt -s checkwinsize'
-            printf '%s\n' "$home_declaration"
-            printf '%s\n' "PS1='\[\e[0;32m\]\w\[\e[0m\] \[\e[0;97m\]\$\[\e[0m\] '"
-            printf '%s\n' 'case ${TERM} in'
-            printf '%s\n' '  Eterm*|alacritty*|aterm*|foot*|gnome*|konsole*|kterm*|putty*|rxvt*|tmux*|xterm*)'
-            printf '%s\n' '    PROMPT_COMMAND+=('\''printf "\033]0;%s@%s:%s\007" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}"'\'')'
-            printf '%s\n' '    ;;'
-            printf '%s\n' '  screen*)'
-            printf '%s\n' '    PROMPT_COMMAND+=('\''printf "\033_%s@%s:%s\033\\" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}"'\'')'
-            printf '%s\n' '    ;;'
-            printf '%s\n' 'esac'
-        } >> "$bashrc"
+        local glibc_tar="$CACHE_DIR/glibc-relocate.tar"
+        (cd "$extracted_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf "$glibc_tar" .)
+        tar -xf "$glibc_tar" -C "$ARCH_ROOT/usr"
+        tar -xf "$glibc_tar" -C "$ARCH_ROOT"
+        rm -f "$glibc_tar"
+        rm -rf "$ARCH_ROOT/data"
     fi
 
     # From this point onward, prefer the real pacman-managed Arch userspace.
     activate_arch_runtime
+    setup_bashrc
+    install_makepkg_wrappers
 
-    echo "Pacman-managed Arch root is ready at $arch_root."
+    echo "Pacman-managed Arch root is ready at $ARCH_ROOT."
 }
 
+echo
+
 echo "Configure pacman-managed Arch root..."
+
 echo
 
 setup_pacman
 
 echo
 
-update-ca-trust
+update-ca-trust 2>/dev/null || true
+
+echo
+
+setup_paru
 
 echo
 

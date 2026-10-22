@@ -1,12 +1,42 @@
 package org.cosmicide.plugin.runtime
 
-import kotlinx.coroutines.*
-import org.cosmicide.plugin.api.*
-import org.junit.Assert.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.cosmicide.plugin.api.CosmicPlugin
+import org.cosmicide.plugin.api.DefaultExtensionRegistry
+import org.cosmicide.plugin.api.DefaultServiceRegistry
+import org.cosmicide.plugin.api.ExtensionPoint
+import org.cosmicide.plugin.api.PluginContext
+import org.cosmicide.plugin.api.PluginCoroutineScope
+import org.cosmicide.plugin.api.PluginDescriptor
+import org.cosmicide.plugin.api.PluginLoadResult
+import org.cosmicide.plugin.api.PluginLogger
+import org.cosmicide.plugin.api.PluginState
+import org.cosmicide.plugin.api.ServiceKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 class PluginAsyncLifecycleTest {
     private val registry = DefaultExtensionRegistry()
@@ -178,7 +208,11 @@ class PluginAsyncLifecycleTest {
                     try {
                         awaitCancellation()
                     } finally {
-                        withContext(NonCancellable) { delay(20); finalized.complete(Unit) }
+                        withContext(NonCancellable) {
+                            delay(20.milliseconds); finalized.complete(
+                            Unit
+                        )
+                        }
                     }
                 }
             error("activation failure")

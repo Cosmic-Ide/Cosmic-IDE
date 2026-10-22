@@ -45,12 +45,10 @@ class KeepAliveService : Service() {
 
     private fun buildNotification(): Notification {
         val channelId = "keepalive"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId, "Foreground service", NotificationManager.IMPORTANCE_MIN
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
+        val channel = NotificationChannel(
+            channelId, "Foreground service", NotificationManager.IMPORTANCE_MIN
+        )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 
         val contentIntent = PendingIntent.getActivity(
             this, 0,

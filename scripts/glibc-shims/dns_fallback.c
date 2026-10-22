@@ -250,8 +250,33 @@ static int parse_numeric_service(const char* service, int* out_port) {
         return 1;
     }
 
-    /* Keep this fallback strict. Real getaddrinfo already had a chance to
-     * resolve service names through /etc/services. */
+    if (strcasecmp(service, "http") == 0) {
+        *out_port = 80;
+        return 1;
+    }
+    if (strcasecmp(service, "https") == 0) {
+        *out_port = 443;
+        return 1;
+    }
+    if (strcasecmp(service, "ssh") == 0) {
+        *out_port = 22;
+        return 1;
+    }
+    if (strcasecmp(service, "ftp") == 0) {
+        *out_port = 21;
+        return 1;
+    }
+    if (strcasecmp(service, "domain") == 0) {
+        *out_port = 53;
+        return 1;
+    }
+
+    struct servent* se = getservbyname(service, NULL);
+    if (se) {
+        *out_port = ntohs((uint16_t)se->s_port);
+        return 1;
+    }
+
     return 0;
 }
 

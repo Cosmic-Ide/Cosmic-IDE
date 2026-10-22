@@ -2,7 +2,6 @@ package org.cosmicide.common
 
 import android.os.Handler
 import android.os.HandlerThread
-import java.lang.Runtime.getRuntime
 
 class MemoryMonitor(
     private val intervalMs: Long = 5000L,

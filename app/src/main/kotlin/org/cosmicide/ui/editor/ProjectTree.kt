@@ -2,7 +2,6 @@ package org.cosmicide.ui.editor
 
 import android.content.Intent
 import android.webkit.MimeTypeMap
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -62,7 +61,6 @@ internal sealed class TreeDialogState {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ProjectTreeView(
     rootDir: File, onFileClick: (File) -> Unit, onExecuteFile: (File) -> Unit

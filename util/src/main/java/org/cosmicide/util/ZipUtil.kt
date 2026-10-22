@@ -12,7 +12,6 @@ fun InputStream.unzip(
     targetDir: File,
     stripPrefix: String = "",
     skipExisting: Boolean = false,
-    makeReadable: Boolean = false,
     symlinkManifest: String = ".symlinks"
 ) {
     val normalizedTargetDir = targetDir.normalize()
@@ -102,10 +101,6 @@ fun InputStream.unzip(
                     resolved.outputStream().use { output ->
                         zipIn.copyTo(output)
                     }
-                }
-
-                if (makeReadable && resolved.exists()) {
-                    resolved.setReadable(true, false)
                 }
             } finally {
                 try {

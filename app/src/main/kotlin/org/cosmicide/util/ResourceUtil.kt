@@ -21,7 +21,7 @@ object ResourceUtil {
         return isRuntimeMissing()
     }
 
-    fun prepareLanguageServerSetupScript(): File {
+    fun prepareSetupScript(): File {
         val context = checkNotNull(App.instance.get()) { "Application context is unavailable" }
         val script = context.filesDir.resolve("setup.sh")
         context.assets.open("setup.sh").use { input ->

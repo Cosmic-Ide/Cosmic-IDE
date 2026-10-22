@@ -26,3 +26,7 @@ zig cc \
   -pthread
 
 "$ROOT/scripts/build-static-loader.sh"
+
+#if [[ "${1:-}" != "--no-yay" ]] && command -v go >/dev/null 2>&1; then
+#  "$ROOT/scripts/build-yay.sh"
+#fi

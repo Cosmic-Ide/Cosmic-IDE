@@ -171,7 +171,7 @@ private fun readTarString(
         ?: (offset + length)
 
     return String(header, offset, end - offset, StandardCharsets.UTF_8)
-        .trim { it <= ' ' }
+        .trim()
 }
 
 private fun parseTarOctal(

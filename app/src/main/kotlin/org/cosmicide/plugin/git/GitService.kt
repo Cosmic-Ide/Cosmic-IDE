@@ -100,7 +100,7 @@ class GitService(
         }.getOrDefault("Git not found")
     }
 
-    suspend fun isRepository(directory: File): Boolean {
+    fun isRepository(directory: File): Boolean {
         return directory.resolve(".git").exists()
     }
 

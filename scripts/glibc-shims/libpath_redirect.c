@@ -114,6 +114,7 @@ DECLARE_REAL_SYMBOL(mkfifo)
 DECLARE_REAL_SYMBOL(mkfifoat)
 DECLARE_REAL_SYMBOL(mknod)
 DECLARE_REAL_SYMBOL(mknodat)
+DECLARE_REAL_SYMBOL(mkdtemp)
 DECLARE_REAL_SYMBOL(mkstemp)
 DECLARE_REAL_SYMBOL(mkostemp)
 DECLARE_REAL_SYMBOL(mkstemps)
@@ -1432,6 +1433,39 @@ static void debug_temp_template(
     );
 }
 
+char* mkdtemp(char* template_path) {
+    char* (*fn)(char*) = REAL(mkdtemp, char* (*)(char*));
+    char physical_buffer[REDIR_BUF_SIZE];
+    const char* physical = NULL;
+    size_t logical_marker = 0;
+
+    if (prepare_redirected_temp_template(
+            template_path,
+            0,
+            physical_buffer,
+            sizeof(physical_buffer),
+            &physical,
+            &logical_marker
+        ) != 0) {
+        return NULL;
+    }
+
+    char* result = fn((char*)physical);
+    int operation_errno = result == NULL ? errno : 0;
+    if (result != NULL) {
+        copy_generated_temp_marker_back(
+            template_path,
+            logical_marker,
+            physical,
+            0
+        );
+        result = template_path;
+    }
+    debug_temp_template("mkdtemp", template_path, physical, result != NULL ? 0 : -1, operation_errno);
+    if (result == NULL) errno = operation_errno;
+    return result;
+}
+
 int mkstemp(char* template_path) {
     int (*fn)(char*) = REAL(mkstemp, int (*)(char*));
     char physical_buffer[REDIR_BUF_SIZE];
@@ -1676,41 +1710,18 @@ int faccessat(int dirfd, const char* pathname, int mode, int flags) {
 }
 
 int faccessat2(int dirfd, const char* pathname, int mode, int flags) {
-    int caller_errno = errno;
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_at_path(dirfd, pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
 
-    int result = -1;
-    int (*fn)(int, const char*, int, int) =
-        OPT_REAL(faccessat2, int (*)(int, const char*, int, int));
-
-    if (fn != NULL) {
-        result = fn(dirfd, path, mode, flags);
-    } else {
-#ifdef SYS_faccessat2
-        result = (int)real_syscall_call(
-            SYS_faccessat2,
-            dirfd,
-            (long)path,
-            mode,
-            flags,
-            0,
-            0
-        );
-#else
-        errno = ENOSYS;
-#endif
-    }
-
-    if (result != -1 || errno != ENOSYS) return result;
-
-    /* libc's faccessat wrapper can emulate flags on older kernels. */
+    /* Always fallback to faccessat, avoiding SYS_faccessat2 which Android seccomp blocks */
     int (*fallback)(int, const char*, int, int) =
         REAL(faccessat, int (*)(int, const char*, int, int));
-    result = fallback(dirfd, path, mode, flags);
-    if (result == 0) errno = caller_errno;
-    return result;
+    if (fallback != NULL) {
+        return fallback(dirfd, path, mode, flags);
+    }
+    errno = ENOSYS;
+    return -1;
 }
 
 int chdir(const char* pathname) {
@@ -3659,18 +3670,19 @@ long path_redirect_syscall_dispatch(
     if (number == SYS_faccessat2) {
         int dirfd = (int)argument1;
         const char* original = (const char*)argument2;
+        int mode = (int)argument3;
+        int flags = (int)argument4;
+        char path_buffer[REDIR_BUF_SIZE];
         const char* path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
-        debug_path_operation("syscall(SYS_faccessat2)", original, path);
-        return real_syscall_call(
-            number,
-            argument1,
-            (long)path,
-            argument3,
-            argument4,
-            argument5,
-            argument6
-        );
+        debug_path_operation("syscall(SYS_faccessat2) -> fallback faccessat", original, path);
+        int (*fallback)(int, const char*, int, int) =
+            REAL(faccessat, int (*)(int, const char*, int, int));
+        if (fallback != NULL) {
+            return fallback(dirfd, path, mode, flags);
+        }
+        errno = ENOSYS;
+        return -1;
     }
 #endif
 

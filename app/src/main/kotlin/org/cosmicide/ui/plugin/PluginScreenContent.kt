@@ -25,8 +25,7 @@ fun PluginScreenContent(
 ) {
     val provider = remember(pluginId, screenId) {
         CosmicPluginHost.extensionRegistry.registrations(UiExtensionPoints.PLUGIN_SCREEN)
-            .filter { it.ownerPluginId == pluginId && it.extension.screenId == screenId }
-            .firstOrNull()?.extension
+            .firstOrNull { it.ownerPluginId == pluginId && it.extension.screenId == screenId }?.extension
     }
 
     CompositionLocalProvider(LocalPluginBackHandler provides onBack) {

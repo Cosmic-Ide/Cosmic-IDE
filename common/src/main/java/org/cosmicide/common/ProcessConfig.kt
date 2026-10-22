@@ -1,7 +1,5 @@
 package org.cosmicide.common
 
-import java.lang.Runtime.getRuntime
-
 object ProcessConfig {
 
     fun maxParallelProcesses(): Int {

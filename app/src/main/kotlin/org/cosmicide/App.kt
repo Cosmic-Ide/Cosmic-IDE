@@ -142,6 +142,11 @@ class App : Application() {
         Analytics.setAnalyticsCollectionEnabled(Prefs.analyticsEnabled)
         applyLSP4JHooks()
 
+        try {
+            android.system.Os.chmod(applicationInfo.dataDir, 448 /* 0700 */)
+        } catch (_: Throwable) {
+        }
+
     }
 
     override fun onTerminate() {

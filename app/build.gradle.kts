@@ -100,8 +100,12 @@ android {
 
 fun getGitCommit(): String {
     return try {
+        val gitExec = listOf("/usr/bin/git", "/opt/homebrew/bin/git", "git").firstOrNull {
+            val f = file(it)
+            f.exists() && f.canExecute()
+        } ?: "git"
         val commit = providers.exec {
-            commandLine("git", "rev-parse", "--short", "HEAD")
+            commandLine(gitExec, "rev-parse", "--short", "HEAD")
         }.standardOutput.asText.get().trim()
         println("Git commit: $commit")
         commit
@@ -117,7 +121,7 @@ configurations.all {
 
 dependencies {
     implementation(libs.gson)
-    implementation("com.github.luben:zstd-jni:1.5.7-17@aar")
+    implementation("com.github.luben:zstd-jni:1.5.7-24@aar")
 
     implementation(libs.core.ktx)
     implementation(libs.documentfile)

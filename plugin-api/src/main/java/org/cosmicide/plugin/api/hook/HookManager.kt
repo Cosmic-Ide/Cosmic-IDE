@@ -37,7 +37,7 @@ object HookManager {
     }
 
     @JvmStatic
-    fun invokeOriginal(method: Member, obj: Any?, vararg args: Any) =
+    fun invokeOriginal(method: Member, obj: Any?, vararg args: Any): Any? =
         Pine.invokeOriginalMethod(method, obj, *args)
 
     @JvmStatic

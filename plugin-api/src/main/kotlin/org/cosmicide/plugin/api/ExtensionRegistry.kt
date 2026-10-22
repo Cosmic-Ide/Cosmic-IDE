@@ -42,7 +42,7 @@ interface ExtensionRegistry {
     fun <T : Any> observe(point: ExtensionPoint<T>): Flow<List<T>> {
         return observeRegistrations(point).map { list ->
             @Suppress("UNCHECKED_CAST")
-            list.filter { point.type.isInstance(it.extension) }.map { it.extension } as List<T>
+            list.filter { point.type.isInstance(it.extension) }.map { it.extension }
         }
     }
 }
@@ -163,7 +163,7 @@ class DefaultExtensionRegistry : MutableExtensionRegistry, ExtensionRegistryRevi
     override fun <T : Any> observe(point: ExtensionPoint<T>): Flow<List<T>> {
         return observeRegistrations(point).map { list ->
             @Suppress("UNCHECKED_CAST")
-            list.filter { point.type.isInstance(it.extension) }.map { it.extension } as List<T>
+            (list.filter { point.type.isInstance(it.extension) }.map { it.extension })
         }
     }
 }

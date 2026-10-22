@@ -220,9 +220,9 @@ private fun EditorToolWindow(
                 )
             }
 
-            val selectedTabIndex = when {
-                selectedTabId == SyncToolWindowTabId -> 0
-                selectedTabId == LspLogsToolWindowTabId -> buildSessions.size + 1
+            val selectedTabIndex = when (selectedTabId) {
+                SyncToolWindowTabId -> 0
+                LspLogsToolWindowTabId -> buildSessions.size + 1
                 else -> buildSessions.indexOfFirst { it.tabId == selectedTabId }.takeIf { it >= 0 }
                     ?.plus(1) ?: 0
             }

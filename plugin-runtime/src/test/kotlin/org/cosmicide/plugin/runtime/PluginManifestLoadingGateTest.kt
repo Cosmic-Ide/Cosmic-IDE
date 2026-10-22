@@ -37,7 +37,7 @@ class PluginManifestLoadingGateTest {
         val runtime = PluginRuntimeController(org.cosmicide.plugin.api.DefaultExtensionRegistry())
         try {
             val directory = root.resolve("example").apply { mkdirs() }
-            listOf<String?>(null, "not json").forEach { json ->
+            listOf(null, "not json").forEach { json ->
                 if (json != null) directory.resolve("plugin.json").writeText(json)
                 val error = try {
                     validateInstalledPlugin(root, descriptor)

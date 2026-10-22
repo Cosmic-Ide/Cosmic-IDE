@@ -25,7 +25,6 @@ object Prefs {
     fun init(context: Context) {
         prefs =
             context.getSharedPreferences(context.packageName + "_preferences", Context.MODE_PRIVATE)
-        migrateEditorPreferences()
     }
 
     val appTheme: String
@@ -113,35 +112,6 @@ object Prefs {
 
     val backupToFs: Boolean
         get() = prefs.getBoolean("backup_to_fs", false)
-
-    private fun migrateEditorPreferences() {
-        val aliases = mapOf(
-            "ligatures_enable" to "font_ligatures",
-            "wordwrap_enable" to "word_wrap",
-            "scrollbar_show" to "scrollbar",
-            "hardware_acceleration_enable" to "hardware_acceleration",
-            "non_printable_symbols_show" to "non_printable_characters",
-            "line_numbers_show" to "line_numbers"
-        )
-        val values = prefs.all
-        prefs.edit().apply {
-            aliases.forEach { (legacyKey, currentKey) ->
-                if (!values.containsKey(currentKey)) {
-                    (values[legacyKey] as? Boolean)?.let { putBoolean(currentKey, it) }
-                }
-                remove(legacyKey)
-            }
-
-            (values["font_size"] as? Number)?.let {
-                putString("font_size", it.toFloat().toString())
-            }
-            (values["tab_size"] as? Number)?.let {
-                putInt("tab_size", it.toInt())
-            }
-            remove("double_click_close")
-            remove("disable_symbols_view")
-        }.apply()
-    }
 }
 
 internal fun parseIntPreference(value: String?, default: Int): Int =

@@ -31,7 +31,7 @@ object MemoryUtils {
         }
 
     fun recommendedWorkerCount(): Int {
-        val cores = Runtime.getRuntime().availableProcessors()
+        val cores = getRuntime().availableProcessors()
         val memMb = availableMemory / (1024 * 1024)
 
         return when {

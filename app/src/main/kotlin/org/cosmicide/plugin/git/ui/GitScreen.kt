@@ -292,7 +292,7 @@ fun GitScreen(
                                         } else {
                                             val rootDir = availableProjects.firstOrNull() ?: project
                                             val relative = project.relativeToOrSelf(rootDir).path
-                                            if (relative.isBlank()) project.name else relative
+                                            relative.ifBlank { project.name }
                                         }
                                         DropdownMenuItem(
                                             text = { Text(displayName) },

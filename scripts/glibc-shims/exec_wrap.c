@@ -114,9 +114,8 @@ DECLARE_REAL_SYMBOL(posix_spawn)
 DECLARE_REAL_SYMBOL(posix_spawnp)
 DECLARE_REAL_SYMBOL(pclose)
 
-static __thread int wrapping_now = 0;
-
 static int trace_enabled(void) {
+    if (access("/data/data/org.cosmicide/files/arch/tmp/exec_trace", F_OK) == 0) return 1;
     const char* v = getenv("EXEC_WRAP_TRACE");
     return v && *v && strcmp(v, "0") != 0;
 }
@@ -126,6 +125,19 @@ static void tracef(const char* fmt, ...) {
 
     va_list ap;
     va_start(ap, fmt);
+    int fd = open("/data/data/org.cosmicide/files/arch/tmp/exec_wrap.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        char buf[1024];
+        int n = snprintf(buf, sizeof(buf), "[%d] exec_wrap: ", (int)getpid());
+        if (n > 0) write(fd, buf, n);
+        va_list ap2;
+        va_copy(ap2, ap);
+        n = vsnprintf(buf, sizeof(buf), fmt, ap2);
+        va_end(ap2);
+        if (n > 0) write(fd, buf, n);
+        write(fd, "\n", 1);
+        close(fd);
+    }
     fprintf(stderr, "exec_wrap: ");
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
@@ -505,6 +517,7 @@ static char* duplicate_string(const char* value) {
  */
 static const char* const persistent_runtime_env_keys[] = {
     "APP_FILES_DIR",
+    "GLIBC_LINKER",
     "LD_LIBRARY_PATH",
     "LD_PRELOAD",
     "NSS_WEAK_ROUTE_CONFIG",
@@ -640,50 +653,74 @@ static char* absolute_canonical_path(const char* path) {
 }
 
 static char* resolve_static_loader_path(void) {
+    const char* env_loader = cached_runtime_env_value("STATIC_LOADER");
+    if (!env_loader || !*env_loader) {
+        env_loader = getenv("STATIC_LOADER");
+    }
+    if (env_loader && *env_loader && access(env_loader, X_OK) == 0) {
+        return duplicate_string(env_loader);
+    }
+
+    const char* env_linker = cached_runtime_env_value("GLIBC_LINKER");
+    if (!env_linker || !*env_linker) {
+        env_linker = getenv("GLIBC_LINKER");
+    }
+    if (env_linker && *env_linker) {
+        char* dir = directory_of_path(env_linker);
+        if (dir) {
+            char* static_loader = join_path2(dir, "libstatic_loader.so");
+            free(dir);
+            if (static_loader && access(static_loader, X_OK) == 0) {
+                return static_loader;
+            }
+            free(static_loader);
+        }
+    }
+
     Dl_info info;
     memset(&info, 0, sizeof(info));
 
-    if (dladdr((void*) &resolve_static_loader_path, &info) == 0 || !info.dli_fname || !*info.dli_fname) {
-        return NULL;
+    if (dladdr((void*) &resolve_static_loader_path, &info) != 0 && info.dli_fname && *info.dli_fname) {
+        char* dir = directory_of_path(info.dli_fname);
+        if (dir) {
+            char* static_loader = join_path2(dir, "libstatic_loader.so");
+            free(dir);
+            if (static_loader && access(static_loader, X_OK) == 0) {
+                return static_loader;
+            }
+            free(static_loader);
+        }
     }
 
-    char* dir = directory_of_path(info.dli_fname);
-    if (!dir) return NULL;
-
-    char* static_loader = join_path2(dir, "libstatic_loader.so");
-    free(dir);
-
-    if (!static_loader) return NULL;
-    if (access(static_loader, X_OK) != 0) {
-        free(static_loader);
-        return NULL;
-    }
-    return static_loader;
+    return NULL;
 }
 
 static char* resolve_ld_linux_path(void) {
+    const char* env_linker = cached_runtime_env_value("GLIBC_LINKER");
+    if (!env_linker || !*env_linker) {
+        env_linker = getenv("GLIBC_LINKER");
+    }
+    if (env_linker && *env_linker && access(env_linker, X_OK) == 0) {
+        return duplicate_string(env_linker);
+    }
+
     Dl_info info;
     memset(&info, 0, sizeof(info));
 
-    if (dladdr((void*) &resolve_ld_linux_path, &info) == 0 || !info.dli_fname || !*info.dli_fname) {
-        tracef("unable to resolve own preload library path with dladdr");
-        return NULL;
+    if (dladdr((void*) &resolve_ld_linux_path, &info) != 0 && info.dli_fname && *info.dli_fname) {
+        char* dir = directory_of_path(info.dli_fname);
+        if (dir) {
+            char* ld_linux = join_path2(dir, "libld_linux.so");
+            free(dir);
+            if (ld_linux && access(ld_linux, X_OK) == 0) {
+                return ld_linux;
+            }
+            free(ld_linux);
+        }
     }
 
-    char* dir = directory_of_path(info.dli_fname);
-    if (!dir) return NULL;
-
-    char* ld_linux = join_path2(dir, "libld_linux.so");
-    free(dir);
-
-    if (!ld_linux) return NULL;
-    if (access(ld_linux, X_OK) != 0) {
-        tracef("derived linker is not executable: %s", ld_linux);
-        free(ld_linux);
-        return NULL;
-    }
-
-    return ld_linux;
+    tracef("unable to resolve libld_linux.so");
+    return NULL;
 }
 
 /*
@@ -822,6 +859,8 @@ static int build_child_env(
      */
     const char* restore_keys[] = {
         "APP_FILES_DIR",
+        "GLIBC_LINKER",
+        "STATIC_LOADER",
         "NSS_WEAK_ROUTE_CONFIG",
         "RESOLV_CONF_PATH",
         "HOSTS_PATH",
@@ -1093,7 +1132,9 @@ static char* redirect_virtual_exec_path(const char* path, char* const envp[]);
 static char* resolve_script_shell(char* const envp[]) {
     const char* candidates[] = {
         env_get_from(envp, "SHELL"),
+        "/usr/bin/bash",
         "/bin/bash",
+        "/usr/bin/sh",
         "/bin/sh",
     };
 
@@ -1168,9 +1209,19 @@ static char* resolve_script_interpreter(
     return resolved;
 }
 
+static int is_loader_path(const char* path) {
+    if (!path) return 0;
+    const char* base = base_name_const(path);
+    return strcmp(base, "libld_linux.so") == 0 ||
+           strcmp(base, "libstatic_loader.so") == 0 ||
+           strcmp(base, "ld-linux.so") == 0 ||
+           strcmp(base, "ld-linux-aarch64.so.1") == 0;
+}
+
 static int should_skip_common(const char* target_path, const char* ld_linux) {
     if (!target_path || !*target_path) return 1;
     if (same_path_string(target_path, ld_linux)) return 1;
+    if (is_loader_path(target_path)) return 1;
     if (is_android_linker_path(target_path)) return 1;
 
 #if !EXEC_WRAP_ALLOW_ANDROID_SYSTEM_EXEC
@@ -1297,17 +1348,31 @@ static char* redirect_virtual_exec_path(
         return duplicate_string(path);
     }
 
+    /*
+     * Canonicalize /data/user/0/ to /data/data/ to prevent string mismatch
+     * with physical app directory checks.
+     */
+    char user0_buf[PATH_MAX];
+    if (strncmp(path, "/data/user/0/", 13) == 0) {
+        snprintf(user0_buf, sizeof(user0_buf), "/data/data/%s", path + 13);
+        path = user0_buf;
+    }
+
     const char* root = runtime_env_get_from(envp, "APP_FILES_DIR");
     if (!root || !*root) {
         return duplicate_string(path);
+    }
+
+    char root_buf[PATH_MAX];
+    if (strncmp(root, "/data/user/0/", 13) == 0) {
+        snprintf(root_buf, sizeof(root_buf), "/data/data/%s", root + 13);
+        root = root_buf;
     }
 
     if (strcmp(path, "/usr") == 0 ||
         string_starts_with(path, "/usr/")) {
         return prepend_root(root, "", path);
     }
-
-
 
     if (strcmp(path, "/home") == 0 ||
         string_starts_with(path, "/home/")) {
@@ -1350,6 +1415,23 @@ static char* redirect_virtual_exec_path(
         strcmp(path, "/lib64") == 0 ||
         string_starts_with(path, "/lib64/")) {
         return prepend_root(root, "", path);
+    }
+
+    /*
+     * If the path is already inside the physical root, check for /bin fallback:
+     * e.g. <root>/bin/bash -> <root>/usr/bin/bash when <root>/bin/bash doesn't exist.
+     */
+    size_t root_len = strlen(root);
+    if (strncmp(path, root, root_len) == 0) {
+        const char* sub = path + root_len;
+        if (string_starts_with(sub, "/bin/") && !path_target_exists(path)) {
+            char* fallback = prepend_root(root, "/usr/bin", sub + strlen("/bin"));
+            if (fallback && path_target_exists(fallback)) {
+                tracef("physical /bin fallback: %s -> %s", path, fallback);
+                return fallback;
+            }
+            free(fallback);
+        }
     }
 
     return duplicate_string(path);
@@ -1720,21 +1802,27 @@ static int prepare_wrap(
     (void) search_path;
     return 0;
 #else
-    if (wrapping_now) return 0;
+    tracef("prepare_wrap requested: %s", requested_path);
+
+    char canon_req[PATH_MAX];
+    if (requested_path && strncmp(requested_path, "/data/user/0/", 13) == 0) {
+        snprintf(canon_req, sizeof(canon_req), "/data/data/%s", requested_path + 13);
+        requested_path = canon_req;
+    }
 
     char* ld_linux = resolve_ld_linux_path();
     const char* inherited_library_path = runtime_env_get_from(envp, "LD_LIBRARY_PATH");
     const char* preload = runtime_env_get_from(envp, "LD_PRELOAD");
 
     if (!ld_linux || !*ld_linux || !inherited_library_path || !*inherited_library_path) {
-        tracef("skip %s: derived linker/LD_LIBRARY_PATH missing", requested_path ? requested_path : "(null)");
+        tracef("prepare_wrap skip %s: ld_linux=%s, lib_path=%s", requested_path ? requested_path : "(null)", ld_linux ? ld_linux : "(null)", inherited_library_path ? inherited_library_path : "(null)");
         free(ld_linux);
         return 0;
     }
 
     char* resolved = search_path ? resolve_from_path(requested_path, envp) : redirect_virtual_exec_path(requested_path, envp);
     if (!resolved) {
-        tracef("skip %s: unable to resolve target path", requested_path ? requested_path : "(null)");
+        tracef("prepare_wrap skip %s: unable to resolve target path", requested_path ? requested_path : "(null)");
         free(ld_linux);
         return 0;
     }
@@ -1762,7 +1850,7 @@ static int prepare_wrap(
         readlink_argv_requests_physical_canonical(resolved, argv);
 
     if (should_skip_common(resolved, ld_linux)) {
-        tracef("skip %s -> %s: explicitly skipped", requested_path, resolved);
+        tracef("prepare_wrap skip %s -> %s: explicitly skipped (same string or android linker/system)", requested_path, resolved);
         free(resolved);
         free(ld_linux);
         return 0;
@@ -1775,6 +1863,34 @@ static int prepare_wrap(
     shebang_info_t shebang;
     memset(&shebang, 0, sizeof(shebang));
 
+    /*
+     * ldconfig on Android:
+     * ldconfig is a static ELF that tries to update /etc/ld.so.cache.
+     * On Android, untrusted_app SELinux policy forbids direct execve() on
+     * files in /data/data, and dynamic linking in Cosmic IDE uses explicit
+     * LD_LIBRARY_PATH rather than ld.so.cache. Stub ldconfig to /usr/bin/true
+     * so pacman transactions and hooks succeed with exit code 0.
+     */
+    const char* base_name = base_name_const(resolved);
+    if (base_name && strcmp(base_name, "ldconfig") == 0) {
+        const char* app_root = runtime_env_get_from(envp, "APP_FILES_DIR");
+        char* true_bin = NULL;
+        if (app_root && *app_root) {
+            true_bin = join_path2(app_root, "usr/bin/true");
+        }
+        if (!true_bin || !is_readable_elf_file(true_bin)) {
+            free(true_bin);
+            true_bin = duplicate_string("/usr/bin/true");
+        }
+        if (true_bin && is_readable_elf_file(true_bin)) {
+            tracef("stub ldconfig %s -> %s", resolved, true_bin);
+            free(resolved);
+            resolved = true_bin;
+        } else {
+            free(true_bin);
+        }
+    }
+
     if (is_probably_elf_file(resolved)) {
         int has_interpreter = elf_has_program_interpreter(resolved);
         if (has_interpreter == 1) {
@@ -1785,7 +1901,7 @@ static int prepare_wrap(
             if (static_loader) {
                 tracef("wrap static ELF %s -> %s via %s", requested_path, resolved, static_loader);
                 free(ld_linux);
-                ld_linux = static_loader; // Use static_loader instead of ld-linux
+                ld_linux = static_loader;
                 kind = KIND_ELF;
                 program_path = duplicate_string(resolved);
             } else {
@@ -1962,14 +2078,13 @@ static void cleanup_prepare(char* resolved_target, owned_vec_t* wrapped_argv, ow
 }
 
 int execve(const char* pathname, char* const argv[], char* const envp[]) {
+    tracef("execve requested: pathname=%s", pathname);
     execve_fn_t real_execve = REAL(execve, execve_fn_t);
 
     char* compat_loader = resolve_compat_loader_alias(pathname);
     if (compat_loader) {
-        wrapping_now = 1;
         int rc = real_execve(compat_loader, argv, envp);
         int saved_errno = errno;
-        wrapping_now = 0;
         free(compat_loader);
         errno = saved_errno;
         return rc;
@@ -1980,6 +2095,7 @@ int execve(const char* pathname, char* const argv[], char* const envp[]) {
     owned_vec_t wrapped_env;
 
     int prep = prepare_wrap(pathname, argv, envp, 0, &resolved, &wrapped_argv, &wrapped_env);
+    tracef("execve prepare_wrap for %s returned %d (resolved=%s)", pathname, prep, resolved ? resolved : "null");
     if (prep < 0) return -1;
     if (prep == 0) {
         const char* target = resolved ? resolved : pathname;
@@ -1988,19 +2104,20 @@ int execve(const char* pathname, char* const argv[], char* const envp[]) {
             free(resolved);
             return delegated;
         }
+        tracef("execve calling real_execve(%s)", target);
         int rc = real_execve(target, argv, envp);
         int saved = errno;
+        tracef("execve real_execve(%s) returned %d (errno=%d %s)", target, rc, saved, strerror(saved));
         free(resolved);
         errno = saved;
         return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];
+    tracef("execve wrapping with ld_linux=%s", ld_linux);
 
-    wrapping_now = 1;
     int rc = real_execve(ld_linux, wrapped_argv.items, wrapped_env.items);
     int saved_errno = errno;
-    wrapping_now = 0;
 
     cleanup_prepare(resolved, &wrapped_argv, &wrapped_env);
     errno = saved_errno;
@@ -2016,10 +2133,8 @@ int execvp(const char* file, char* const argv[]) {
 
     char* compat_loader = resolve_compat_loader_alias(file);
     if (compat_loader) {
-        wrapping_now = 1;
         int rc = real_execve(compat_loader, argv, environ);
         int saved_errno = errno;
-        wrapping_now = 0;
         free(compat_loader);
         errno = saved_errno;
         return rc;
@@ -2046,10 +2161,8 @@ int execvp(const char* file, char* const argv[]) {
 
     const char* ld_linux = wrapped_argv.items[0];
 
-    wrapping_now = 1;
     int rc = real_execve(ld_linux, wrapped_argv.items, wrapped_env.items);
     int saved_errno = errno;
-    wrapping_now = 0;
 
     cleanup_prepare(resolved, &wrapped_argv, &wrapped_env);
     errno = saved_errno;
@@ -2061,10 +2174,8 @@ int execvpe(const char* file, char* const argv[], char* const envp[]) {
 
     char* compat_loader = resolve_compat_loader_alias(file);
     if (compat_loader) {
-        wrapping_now = 1;
         int rc = real_execve(compat_loader, argv, envp);
         int saved_errno = errno;
-        wrapping_now = 0;
         free(compat_loader);
         errno = saved_errno;
         return rc;
@@ -2091,10 +2202,8 @@ int execvpe(const char* file, char* const argv[], char* const envp[]) {
 
     const char* ld_linux = wrapped_argv.items[0];
 
-    wrapping_now = 1;
     int rc = real_execve(ld_linux, wrapped_argv.items, wrapped_env.items);
     int saved_errno = errno;
-    wrapping_now = 0;
 
     cleanup_prepare(resolved, &wrapped_argv, &wrapped_env);
     errno = saved_errno;
@@ -2251,11 +2360,11 @@ int posix_spawn(
     char* const argv[],
     char* const envp[]
 ) {
+    tracef("posix_spawn requested: path=%s", path);
     posix_spawn_fn_t real_posix_spawn = REAL(posix_spawn, posix_spawn_fn_t);
 
     char* compat_loader = resolve_compat_loader_alias(path);
     if (compat_loader) {
-        wrapping_now = 1;
         int rc = real_posix_spawn(
             pid,
             compat_loader,
@@ -2264,7 +2373,6 @@ int posix_spawn(
             argv,
             envp
         );
-        wrapping_now = 0;
         free(compat_loader);
         return rc;
     }
@@ -2274,6 +2382,7 @@ int posix_spawn(
     owned_vec_t wrapped_env;
 
     int prep = prepare_wrap(path, argv, envp, 0, &resolved, &wrapped_argv, &wrapped_env);
+    tracef("posix_spawn prepare_wrap for %s returned %d (resolved=%s)", path, prep, resolved ? resolved : "null");
     if (prep < 0) return errno ? errno : ENOMEM;
     if (prep == 0) {
         const char* target = resolved ? resolved : path;
@@ -2282,16 +2391,17 @@ int posix_spawn(
             free(resolved);
             return delegated == 1 ? 0 : delegated;
         }
+        tracef("posix_spawn calling real_posix_spawn(%s)", target);
         int rc = real_posix_spawn(pid, target, file_actions, attrp, argv, envp);
+        tracef("posix_spawn real_posix_spawn(%s) returned %d (errno=%d)", target, rc, errno);
         free(resolved);
         return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];
+    tracef("posix_spawn wrapping with ld_linux=%s", ld_linux);
 
-    wrapping_now = 1;
     int rc = real_posix_spawn(pid, ld_linux, file_actions, attrp, wrapped_argv.items, wrapped_env.items);
-    wrapping_now = 0;
 
     cleanup_prepare(resolved, &wrapped_argv, &wrapped_env);
     return rc;
@@ -2305,11 +2415,11 @@ int posix_spawnp(
     char* const argv[],
     char* const envp[]
 ) {
+    tracef("posix_spawnp requested: file=%s", file);
     posix_spawn_fn_t real_posix_spawn = REAL(posix_spawn, posix_spawn_fn_t);
 
     char* compat_loader = resolve_compat_loader_alias(file);
     if (compat_loader) {
-        wrapping_now = 1;
         int rc = real_posix_spawn(
             pid,
             compat_loader,
@@ -2318,7 +2428,6 @@ int posix_spawnp(
             argv,
             envp
         );
-        wrapping_now = 0;
         free(compat_loader);
         return rc;
     }
@@ -2327,6 +2436,7 @@ int posix_spawnp(
     owned_vec_t wrapped_env;
 
     int prep = prepare_wrap(file, argv, envp, !path_has_slash(file), &resolved, &wrapped_argv, &wrapped_env);
+    tracef("posix_spawnp prepare_wrap for %s returned %d (resolved=%s)", file, prep, resolved ? resolved : "null");
     if (prep < 0) return errno ? errno : ENOMEM;
     if (prep == 0) {
         const char* target = resolved ? resolved : file;
@@ -2335,16 +2445,17 @@ int posix_spawnp(
             free(resolved);
             return delegated == 1 ? 0 : delegated;
         }
+        tracef("posix_spawnp calling real_posix_spawn(%s)", target);
         int rc = real_posix_spawn(pid, target, file_actions, attrp, argv, envp);
+        tracef("posix_spawnp real_posix_spawn(%s) returned %d (errno=%d)", target, rc, errno);
         free(resolved);
         return rc;
     }
 
     const char* ld_linux = wrapped_argv.items[0];
+    tracef("posix_spawnp wrapping with ld_linux=%s", ld_linux);
 
-    wrapping_now = 1;
     int rc = real_posix_spawn(pid, ld_linux, file_actions, attrp, wrapped_argv.items, wrapped_env.items);
-    wrapping_now = 0;
 
     cleanup_prepare(resolved, &wrapped_argv, &wrapped_env);
     return rc;

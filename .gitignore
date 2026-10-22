@@ -92,3 +92,4 @@ lint/tmp/
 gpkg-cache/
 glibc/
 /AGENTS.md
+/scripts/yay-arm64

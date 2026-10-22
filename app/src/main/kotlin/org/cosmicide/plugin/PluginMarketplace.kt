@@ -20,6 +20,7 @@ import org.cosmicide.plugin.runtime.PluginManifestReader
 import org.cosmicide.util.FileUtil
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
@@ -268,7 +269,7 @@ class PluginMarketplace(
     private class DownloadConnection(
         private val connection: HttpURLConnection
     ) : AutoCloseable {
-        val inputStream
+        val inputStream: InputStream
             get() = connection.inputStream
 
         override fun close() {

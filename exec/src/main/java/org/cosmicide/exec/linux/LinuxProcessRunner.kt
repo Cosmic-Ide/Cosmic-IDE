@@ -35,6 +35,7 @@ object LinuxProcessRunner {
         val appDir: File,
         val glibcPath: String,
         val customLinker: String,
+        val staticLoader: String,
         val combinedPreload: String
     )
 
@@ -263,25 +264,28 @@ object LinuxProcessRunner {
     ): WrappedCommand {
         val target = binary.absoluteFile
         return if (target.isElfFile()) {
-            linkerCommand(target, arguments, inheritedLibraryPath)
+            val isStatic = !target.hasElfProgramInterpreter()
+            val loader = if (isStatic) staticLoader else customLinker
+            linkerCommand(target, arguments, inheritedLibraryPath, loader)
         } else {
             linkerCommand(
                 defaultShell(),
                 listOf(target.absolutePath) + arguments,
-                inheritedLibraryPath
+                inheritedLibraryPath,
+                customLinker
             )
         }
     }
 
     private fun GlibcRuntime.linkerCommand(
-        program: File, arguments: List<String>, inheritedLibraryPath: String
+        program: File, arguments: List<String>, inheritedLibraryPath: String, loader: String
     ): WrappedCommand {
         val programPath = program.canonicalOrAbsolutePath()
         val loaderLibraryPath = loaderLibraryPath(program, inheritedLibraryPath)
 
         return WrappedCommand(
             command = buildList {
-                add(customLinker)
+                add(loader)
                 add("--argv0")
                 add(programPath)
                 add("--library-path")
@@ -308,11 +312,16 @@ object LinuxProcessRunner {
 
     private fun GlibcRuntime.defaultShell(): File {
         val root = File(glibcPath)
-        val bash = root.resolve("bin/bash")
-        return if (bash.exists()) bash else root.resolve("bin/sh")
+        val usrBash = root.resolve("usr/bin/bash")
+        if (usrBash.exists()) return usrBash
+        val binBash = root.resolve("bin/bash")
+        if (binBash.exists()) return binBash
+        val usrSh = root.resolve("usr/bin/sh")
+        if (usrSh.exists()) return usrSh
+        return root.resolve("bin/sh")
     }
 
-    private fun File.isElfFile(): Boolean {
+    internal fun File.isElfFile(): Boolean {
         return try {
             inputStream().use { input ->
                 val magic = ByteArray(4)
@@ -321,6 +330,46 @@ object LinuxProcessRunner {
                         magic[1] == 'E'.code.toByte() &&
                         magic[2] == 'L'.code.toByte() &&
                         magic[3] == 'F'.code.toByte()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun File.hasElfProgramInterpreter(): Boolean {
+        return try {
+            RandomAccessFile(this, "r").use { file ->
+                fun read(offset: Long, size: Int): ByteBuffer {
+                    require(offset >= 0 && size >= 0 && offset + size <= file.length())
+                    val bytes = ByteArray(size)
+                    file.seek(offset)
+                    file.readFully(bytes)
+                    return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                }
+
+                val ident = read(0, 16)
+                if (ident.get(0) != 0x7F.toByte() || ident.get(1) != 'E'.code.toByte() ||
+                    ident.get(2) != 'L'.code.toByte() || ident.get(3) != 'F'.code.toByte() ||
+                    ident.get(4) != ELF_CLASS_64 || ident.get(5) != ELF_DATA_LSB
+                ) return false
+
+                val header = read(0, ELF64_HEADER_SIZE)
+                val programHeaderOffset = header.getLong(32)
+                val programHeaderEntrySize = header.getShort(54).toInt() and 0xFFFF
+                val programHeaderCount = header.getShort(56).toInt() and 0xFFFF
+                if (programHeaderEntrySize < ELF64_PROGRAM_HEADER_SIZE || programHeaderCount == 0) {
+                    return false
+                }
+
+                for (index in 0 until programHeaderCount) {
+                    val offset = programHeaderOffset + index.toLong() * programHeaderEntrySize
+                    val headerEntry = read(offset, ELF64_PROGRAM_HEADER_SIZE)
+                    val type = headerEntry.getInt(0)
+                    if (type == ELF_PT_INTERP) {
+                        return true
+                    }
+                }
+                false
             }
         } catch (_: Exception) {
             false
@@ -347,13 +396,20 @@ object LinuxProcessRunner {
         val glibcPath = glibcRoot.absolutePath
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
 
-        val pathRedirect = "$nativeLibDir/libpath_redirect.so"
+        val rootPathRedirect = glibcRoot.resolve("usr/lib/libpath_redirect.so")
+        val pathRedirect = if (rootPathRedirect.exists()) {
+            rootPathRedirect.absolutePath
+        } else {
+            "$nativeLibDir/libpath_redirect.so"
+        }
         val nssWrapper = glibcRoot.resolve("lib/libnss_wrapper.so").absolutePath
+        val staticLoader = "$nativeLibDir/libstatic_loader.so"
 
         return GlibcRuntime(
             appDir = glibcRoot,
             glibcPath = glibcPath,
             customLinker = "$nativeLibDir/libld_linux.so",
+            staticLoader = staticLoader,
             combinedPreload = listOfNotNull(
                 pathRedirect, if (setup) nssWrapper else null
             ).joinToString(":")
@@ -427,7 +483,7 @@ object LinuxProcessRunner {
         val embedded = program.readElfDynamicSearchPath().flatMap { pathList ->
             pathList.split(':').filter { it.isNotBlank() }
         }.map { entry ->
-            entry.replace("\${ORIGIN}", origin).replace("\$ORIGIN", origin)
+            entry.replace($$"${ORIGIN}", origin).replace($$"$ORIGIN", origin)
         }
 
         return (inheritedLibraryPath.split(':').filter { it.isNotBlank() } + embedded).distinct()
@@ -583,6 +639,8 @@ object LinuxProcessRunner {
         put("SYSTEMD_IGNORE_CHROOT", "1")
 
         put("APP_FILES_DIR", runtime.appDir.absolutePath)
+        put("GLIBC_LINKER", runtime.customLinker)
+        put("STATIC_LOADER", runtime.staticLoader)
 
         val tmpDir = runtime.appDir.resolve("tmp").absolutePath
 
@@ -738,6 +796,7 @@ object LinuxProcessRunner {
     private const val ELF64_DYNAMIC_ENTRY_SIZE = 16
     private const val ELF_PT_LOAD = 1
     private const val ELF_PT_DYNAMIC = 2
+    private const val ELF_PT_INTERP = 3
     private const val ELF_DT_NULL = 0L
     private const val ELF_DT_STRTAB = 5L
     private const val ELF_DT_STRSZ = 10L

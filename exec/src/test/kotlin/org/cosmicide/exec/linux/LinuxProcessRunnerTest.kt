@@ -1,6 +1,7 @@
 package org.cosmicide.exec.linux
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -81,6 +82,82 @@ class LinuxProcessRunnerTest {
             LinuxProcessRunner.resolveExecutable("definitely-not-cosmic-command", root, emptyList())
         }
         assertTrue(error.message.orEmpty().contains("Command not found"))
+    }
+
+    @Test
+    fun `static ELF binary without PT_INTERP is identified as static`() =
+        withTempDirectory { root ->
+            val file = root.resolve("static_bin")
+            createMockElf(file, hasInterpreter = false)
+            with(LinuxProcessRunner) {
+                assertTrue(file.isElfFile())
+                assertFalse(file.hasElfProgramInterpreter())
+            }
+        }
+
+    @Test
+    fun `dynamic ELF binary with PT_INTERP is identified as dynamic`() = withTempDirectory { root ->
+        val file = root.resolve("dynamic_bin")
+        createMockElf(file, hasInterpreter = true)
+        with(LinuxProcessRunner) {
+            assertTrue(file.isElfFile())
+            assertTrue(file.hasElfProgramInterpreter())
+        }
+    }
+
+    private fun createMockElf(file: File, hasInterpreter: Boolean) {
+        val phnum = if (hasInterpreter) 2 else 1
+        val buffer =
+            java.nio.ByteBuffer.allocate(64 + phnum * 56).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buffer.put(
+            byteArrayOf(
+                0x7F.toByte(),
+                'E'.code.toByte(),
+                'L'.code.toByte(),
+                'F'.code.toByte()
+            )
+        )
+        buffer.put(2.toByte()) // ELFCLASS64
+        buffer.put(1.toByte()) // ELFDATA2LSB
+        buffer.put(1.toByte()) // EV_CURRENT
+        buffer.position(16)
+        buffer.putShort(2) // ET_EXEC
+        buffer.putShort(183) // EM_AARCH64
+        buffer.putInt(1) // e_version
+        buffer.putLong(0x400000) // e_entry
+        buffer.putLong(64) // e_phoff
+        buffer.putLong(0) // e_shoff
+        buffer.putInt(0) // e_flags
+        buffer.putShort(64) // e_ehsize
+        buffer.putShort(56) // e_phentsize
+        buffer.putShort(phnum.toShort()) // e_phnum
+        buffer.putShort(64) // e_shentsize
+        buffer.putShort(0) // e_shnum
+        buffer.putShort(0) // e_shstrndx
+
+        // Program header 0: PT_LOAD (1)
+        buffer.putInt(1) // p_type = PT_LOAD
+        buffer.putInt(5) // p_flags = PF_R | PF_X
+        buffer.putLong(0) // p_offset
+        buffer.putLong(0x400000) // p_vaddr
+        buffer.putLong(0x400000) // p_paddr
+        buffer.putLong(0x1000) // p_filesz
+        buffer.putLong(0x1000) // p_memsz
+        buffer.putLong(0x1000) // p_align
+
+        if (hasInterpreter) {
+            // Program header 1: PT_INTERP (3)
+            buffer.putInt(3) // p_type = PT_INTERP
+            buffer.putInt(4) // p_flags = PF_R
+            buffer.putLong(0x200) // p_offset
+            buffer.putLong(0x400200) // p_vaddr
+            buffer.putLong(0x400200) // p_paddr
+            buffer.putLong(32) // p_filesz
+            buffer.putLong(32) // p_memsz
+            buffer.putLong(1) // p_align
+        }
+
+        file.writeBytes(buffer.array())
     }
 
     private fun withTempDirectory(block: (File) -> Unit) {

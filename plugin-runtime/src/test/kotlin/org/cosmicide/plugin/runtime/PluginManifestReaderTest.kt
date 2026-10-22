@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.nio.file.Files
 
@@ -113,7 +112,7 @@ class PluginManifestReaderTest {
         val boundary = manifest().padEnd(64 * 1024, ' ')
         assertEquals("org.example.plugin", PluginManifestReader.readDescriptor(boundary).id)
         assertFails<IllegalArgumentException> {
-            PluginManifestReader.readDescriptor(boundary + " ")
+            PluginManifestReader.readDescriptor("$boundary ")
         }
     }
 
@@ -124,7 +123,7 @@ class PluginManifestReaderTest {
         assertTrue(boundary.length < 64 * 1024)
         assertEquals("é😀", PluginManifestReader.readDescriptor(boundary).description)
         assertFails<IllegalArgumentException> {
-            PluginManifestReader.readDescriptor(boundary + " ")
+            PluginManifestReader.readDescriptor("$boundary ")
         }
     }
 

@@ -152,7 +152,7 @@ fun IDENavigation() {
             }
 
             is TerminalSetupScreen -> NavEntry(key) {
-                val setupScript = remember { ResourceUtil.prepareLanguageServerSetupScript() }
+                val setupScript = remember { ResourceUtil.prepareSetupScript() }
                 TerminalScreen(
                     onNavigateBack = {
                         backStack.removeLastOrNull()

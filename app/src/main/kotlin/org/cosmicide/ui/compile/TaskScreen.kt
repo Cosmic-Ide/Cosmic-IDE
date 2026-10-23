@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -53,6 +54,7 @@ internal fun CommandTerminal(
     val currentOnProcessExit by rememberUpdatedState(onProcessExit)
     val currentOnFailure by rememberUpdatedState(onFailure)
     val currentOnTextSizeChange by rememberUpdatedState(onTextSizeChange)
+    val isDark = isSystemInDarkTheme()
 
     Column(modifier = modifier) {
         AndroidView(
@@ -132,7 +134,7 @@ internal fun CommandTerminal(
             },
             update = { view ->
                 view.setBackgroundColor(colorScheme.surfaceContainer.toArgb())
-                applyTerminalColors(colorScheme)
+                applyTerminalColors(isDark,  colorScheme)
                 (view.tag as? GradleTaskTerminalRuntime)?.let { runtime ->
                     runtime.textSizeDp = currentTextSizeDp
                     runtime.typeface = terminalTypeface

@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,7 @@ fun TerminalScreen(
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val colorScheme = MaterialTheme.colorScheme
+    val isDark = isSystemInDarkTheme()
 
     val jdkDir = remember { appContext.jdksDir().resolve(Prefs.currentJDK) }
     val terminalWorkingDir = remember(workingDir) { workingDir ?: appContext.filesDir }
@@ -157,7 +159,7 @@ fun TerminalScreen(
     }
 
     DisposableEffect(colorScheme) {
-        applyTerminalColors(colorScheme)
+        applyTerminalColors(isDark,  colorScheme)
         sessions.forEach { session ->
             session.terminalView.setBackgroundColor(colorScheme.surfaceContainer.toArgb())
             session.terminalView.onScreenUpdated()

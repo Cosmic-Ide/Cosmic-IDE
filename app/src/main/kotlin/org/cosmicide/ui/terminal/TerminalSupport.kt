@@ -200,33 +200,69 @@ internal fun TerminalView.fallbackGeometry(
     )
 }
 
-internal fun applyTerminalColors(colorScheme: ColorScheme) {
+internal fun applyTerminalColors(isDark: Boolean, colorScheme: ColorScheme) {
     val colors = TerminalColors.COLOR_SCHEME.mDefaultColors
 
     val fg = colorScheme.onSurfaceVariant.toArgb()
     val bg = colorScheme.surfaceContainer.toArgb()
 
-    colors[0] = colorScheme.onSurface.toArgb()
+    colors[0] = colorScheme.surfaceContainerLow.toArgb()
     colors[1] = dim(Color.Red)
     colors[2] = colorScheme.primary.toArgb()
-    colors[3] = dim(Color.Yellow)
-    colors[4] = dim(Color.Blue)
+    colors[3] = getAdaptiveYellow(isDark).toArgb()
+    colors[4] = getAdaptiveBlue(isDark).toArgb()
     colors[5] = dim(Color.Magenta)
-    colors[6] = dim(Color.Cyan)
+    colors[6] = getAdaptiveCyan(isDark).toArgb()
     colors[7] = colorScheme.onSurfaceVariant.toArgb()
 
-    colors[8] = Color.DarkGray.toArgb()
+    colors[8] = colorScheme.outline.toArgb()
     colors[9] = Color.Red.toArgb()
     colors[10] = colorScheme.primary.toArgb()
-    colors[11] = Color.Yellow.toArgb()
-    colors[12] = Color.Blue.toArgb()
+    colors[11] = Color.hsl(
+        hue = if (isDark) 48f else 42f,
+        saturation = 0.95f,
+        lightness = if (isDark) 0.80f else 0.48f
+    ).toArgb()
+    colors[12] = Color.hsl(
+        hue = 228f,
+        saturation = 0.95f,
+        lightness = if (isDark) 0.80f else 0.55f
+    ).toArgb()
     colors[13] = Color.Magenta.toArgb()
-    colors[14] = Color.Cyan.toArgb()
+    colors[14] = Color.hsl(
+        hue = 185f,
+        saturation = 0.95f,
+        lightness = if (isDark) 0.78f else 0.45f
+    ).toArgb()
     colors[15] = fg
 
     colors[TextStyle.COLOR_INDEX_FOREGROUND] = fg
     colors[TextStyle.COLOR_INDEX_BACKGROUND] = bg
     colors[TextStyle.COLOR_INDEX_CURSOR] = colorScheme.secondary.toArgb()
+}
+
+fun getAdaptiveBlue(isDark: Boolean): Color {
+    val hue = 225f
+    val saturation = 0.85f
+    val lightness = if (isDark) 0.68f else 0.4f
+
+    return Color.hsl(hue, saturation, lightness)
+}
+
+fun getAdaptiveYellow(isDark: Boolean): Color {
+    val hue = 50f
+    val saturation = 1f
+    val lightness = if (isDark) 0.65f else 0.46f
+
+    return Color.hsl(hue, saturation, lightness)
+}
+
+fun getAdaptiveCyan(isDark: Boolean): Color {
+    val hue = 192f
+    val saturation = 0.90f
+    val lightness = if (isDark) 0.65f else 0.44f
+
+    return Color.hsl(hue, saturation, lightness)
 }
 
 internal fun Int.toTerminalCodePoint(ctrlPressed: Boolean): Int {

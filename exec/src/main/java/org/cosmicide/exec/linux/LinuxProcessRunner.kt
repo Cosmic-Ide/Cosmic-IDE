@@ -312,13 +312,48 @@ object LinuxProcessRunner {
 
     private fun GlibcRuntime.defaultShell(): File {
         val root = File(glibcPath)
-        val usrBash = root.resolve("usr/bin/bash")
-        if (usrBash.exists()) return usrBash
-        val binBash = root.resolve("bin/bash")
-        if (binBash.exists()) return binBash
-        val usrSh = root.resolve("usr/bin/sh")
-        if (usrSh.exists()) return usrSh
-        return root.resolve("bin/sh")
+
+        // Try to resolve from /etc/passwd first
+        val passwdFile = root.resolve("etc/passwd")
+        if (passwdFile.exists()) {
+            runCatching {
+                passwdFile.readLines().forEach { line ->
+                    if (line.isBlank() || line.startsWith("#")) return@forEach
+                    val parts = line.split(":")
+                    if (parts.size >= 7) {
+                        val shellPath = parts[6].trim()
+                        if (shellPath.isNotBlank() && shellPath != "/sbin/nologin" && shellPath != "/bin/false") {
+                            val resolved = if (shellPath.startsWith("/")) {
+                                root.resolve(shellPath.removePrefix("/"))
+                            } else {
+                                root.resolve(shellPath)
+                            }
+                            if (resolved.exists()) return resolved
+                        }
+                    }
+                }
+            }
+        }
+
+        // Try first entry in /etc/shells
+        val shellsFile = root.resolve("etc/shells")
+        if (shellsFile.exists()) {
+            runCatching {
+                shellsFile.readLines().forEach { line ->
+                    val shellPath = line.trim()
+                    if (shellPath.isEmpty() || shellPath.startsWith("#")) return@forEach
+                    val resolved = if (shellPath.startsWith("/")) {
+                        root.resolve(shellPath.removePrefix("/"))
+                    } else {
+                        root.resolve(shellPath)
+                    }
+                    if (resolved.exists()) return resolved
+                }
+            }
+        }
+
+        // Fallback
+        return root.resolve("bin/bash")
     }
 
     internal fun File.isElfFile(): Boolean {

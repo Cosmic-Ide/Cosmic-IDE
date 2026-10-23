@@ -142,6 +142,29 @@ Use `EditorLanguageProvider` directly only when the standard LSP adapter is insu
 The editor supports a visual code minimap sidebar rendered alongside the main Sora editor viewport.
 Toggle it in **Settings > Code Editor > Show Minimap** (stored as the `minimap` boolean preference).
 
+### Symbol Navigation & LSP Actions
+
+Long-clicking on any code identifier symbol when a language server is connected opens an anchored,
+scrollable Material 3 symbol actions popup (modeled after the diagnostic card). Instead of hiding
+options behind nested buttons, the popup queries the language server directly and immediately renders
+only the available, actionable items in a unified scrollable list:
+
+- **Quick Documentation** (`textDocument/hover` with rendered Markdown docstrings and type information)
+- **Definitions** (`textDocument/definition` with file name, line/column badge, and code preview snippet)
+- **Declarations** (`textDocument/declaration` when distinct from definition)
+- **Implementations** (`textDocument/implementation` listing available concrete implementations)
+- **Type Definitions** (`textDocument/typeDefinition` targeting the symbol's type)
+- **References** (`textDocument/references` showing project-wide usages)
+- **Refactorings & Fixes** (`textDocument/codeAction` for quick fixes and refactorings)
+- **Rename Symbol** (`textDocument/rename` with inline input field and atomic workspace edit)
+- **Select Word** (falls back to native word selection without losing default selection gestures)
+
+Tapping any target navigates to that location immediately, dispatching across open tabs and files
+seamlessly via `EditorNavigationCoordinator`. Only sections with real results are displayed, eliminating
+wasted clicks on empty capabilities. The popup stays non-focusable so the editor keeps the soft keyboard;
+it takes focus only while the inline rename field is active. User scrolling closes the popup, while
+layout-driven scroll events do not.
+
 ### Symbol Information & Hover Card
 
 Hovering or inspecting symbol documentation uses an optimized Compose-based `HoverLayout`:

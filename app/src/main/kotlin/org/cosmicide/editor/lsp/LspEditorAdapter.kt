@@ -24,9 +24,12 @@ import io.github.rosemoe.sora.lsp.requests.Timeouts
 import io.github.rosemoe.sora.lsp.utils.FileUri
 import io.github.rosemoe.sora.lsp.utils.toFileUri
 import io.github.rosemoe.sora.lsp.utils.toURI
+import io.github.rosemoe.sora.event.LongPressEvent
+import io.github.rosemoe.sora.event.SubscriptionReceipt
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.component.EditorDiagnosticTooltipWindow
 import io.github.rosemoe.sora.widget.getComponent
+import io.github.rosemoe.sora.widget.subscribeAlways
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -154,6 +157,24 @@ fun CodeEditor.configureLspLanguage(
                     ComposeSignatureHelpLayout()
                 getComponent<EditorDiagnosticTooltipWindow>().layout =
                     LspDiagnosticTooltipLayout(lspEditor, colorScheme)
+
+                symbolActionRegistrations.remove(this@configureLspLanguage)?.let {
+                    it.subscription.unsubscribe()
+                    it.window.dismiss()
+                    it.window.unregister()
+                }
+                val symbolActionWindow = LspSymbolActionWindow(
+                    this@configureLspLanguage,
+                    lspEditor,
+                    colorScheme
+                )
+                val longPressSubscription = subscribeAlways<LongPressEvent> { event ->
+                    if (symbolActionWindow.onLongPress(event)) {
+                        event.intercept()
+                    }
+                }
+                symbolActionRegistrations[this@configureLspLanguage] =
+                    SymbolActionRegistration(symbolActionWindow, longPressSubscription)
             }
             previousEditors.forEach(LspEditor::dispose)
             LspLogStore.info(definition.displayName, "Language server connected")
@@ -176,7 +197,19 @@ fun CodeEditor.configureLspLanguage(
     return true
 }
 
+private data class SymbolActionRegistration(
+    val window: LspSymbolActionWindow,
+    val subscription: SubscriptionReceipt<LongPressEvent>
+)
+
+private val symbolActionRegistrations = ConcurrentHashMap<CodeEditor, SymbolActionRegistration>()
+
 fun CodeEditor.disposeLspLanguage() {
+    symbolActionRegistrations.remove(this)?.let {
+        it.subscription.unsubscribe()
+        it.window.dismiss()
+        it.window.unregister()
+    }
     val lspEditors = LspProjects.editorsFor(this)
     CoroutineScope(AppDispatchers.IO).launch {
         lspEditors.forEach(LspEditor::dispose)

@@ -207,22 +207,60 @@ fun EditorScreen(
 
     val colorScheme = MaterialTheme.colorScheme
 
-    LaunchedEffect(activeFile, activeEditorSession, isPreviewOnly) {
+    var pendingNavigationTarget by remember { mutableStateOf<org.cosmicide.editor.navigation.NavigationTarget?>(null) }
+
+    DisposableEffect(activeFile, activeEditorSession) {
+        org.cosmicide.editor.navigation.EditorNavigationCoordinator.navigateTo = { target ->
+            if (target.file.absolutePath == activeFile?.absolutePath) {
+                val session = activeEditorSession
+                if (session != null) {
+                    val line = target.startLine.coerceIn(0, (session.editor.lineCount - 1).coerceAtLeast(0))
+                    val col = target.startColumn.coerceIn(0, session.editor.text.getColumnCount(line))
+                    session.editor.post {
+                        session.editor.setSelection(line, col, true)
+                    }
+                }
+            } else {
+                pendingNavigationTarget = target
+                openFile(target.file)
+            }
+        }
+        onDispose {
+            org.cosmicide.editor.navigation.EditorNavigationCoordinator.navigateTo = null
+        }
+    }
+
+    LaunchedEffect(activeFile, activeEditorSession, isPreviewOnly, pendingNavigationTarget) {
         activeFile?.let { file ->
             val session = activeEditorSession ?: return@let
-            if (session.initialized) return@let
-            val content = viewModel.cachedContent(file)
-                ?: withContext(Dispatchers.IO) { file.readText() }
-            viewModel.ensureDocument(file, content)
+            if (!session.initialized) {
+                val content = viewModel.cachedContent(file)
+                    ?: withContext(Dispatchers.IO) {
+                        val redirectedFile = org.cosmicide.editor.lsp.redirectLspFilePath(file)
+                        runCatching { redirectedFile.readText() }.getOrElse { file.readText() }
+                    }
+                viewModel.ensureDocument(file, content)
 
-            session.isApplyingInitialContent = true
-            try {
-                session.editor.setText(content)
-            } finally {
-                session.isApplyingInitialContent = false
+                session.isApplyingInitialContent = true
+                try {
+                    session.editor.setText(content)
+                } finally {
+                    session.isApplyingInitialContent = false
+                }
+                session.editor.applyEditorSettings(project, file, colorScheme)
+                session.initialized = true
             }
-            session.editor.applyEditorSettings(project, file, colorScheme)
-            session.initialized = true
+
+            pendingNavigationTarget?.let { target ->
+                if (target.file.absolutePath == file.absolutePath) {
+                    val line = target.startLine.coerceIn(0, (session.editor.lineCount - 1).coerceAtLeast(0))
+                    val col = target.startColumn.coerceIn(0, session.editor.text.getColumnCount(line))
+                    session.editor.post {
+                        session.editor.setSelection(line, col, true)
+                    }
+                    pendingNavigationTarget = null
+                }
+            }
         }
     }
 

@@ -54,19 +54,21 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.compose.runtime.remember
 import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import io.github.rosemoe.sora.event.ScrollEvent
 import io.github.rosemoe.sora.lsp.editor.hover.HoverLayout
 import io.github.rosemoe.sora.lsp.editor.hover.HoverWindow
-import io.github.rosemoe.sora.lsp.editor.hover.formatMarkedStringEither
-import io.github.rosemoe.sora.lsp.editor.hover.formatMarkupContent
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import io.github.rosemoe.sora.widget.subscribeAlways
 import org.cosmicide.ui.theme.IDETheme
 import org.eclipse.lsp4j.Hover
 import android.graphics.Color as AndroidColor
 
 /**
- * Compose hover card with a stable viewport.
+ * Compose hover card with an optimized viewport and structured code snippet rendering.
  *
  * Markdown parsing can finish after Sora's one-time pre-show measurement. A minimum viewport keeps
  * the popup usable during that race, while the card's own scroll state handles the final content.
@@ -95,10 +97,26 @@ class HoverLayout : HoverLayout {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 IDETheme {
+                    val codeFontFamily = remember(codeTypeface) {
+                        FontFamily(codeTypeface)
+                    }
                     HoverCard(
                         markdown = hoverMarkdown,
                         revision = revision,
+                        codeFontFamily = codeFontFamily
                     )
+                }
+            }
+
+            // Reposition window with viewport margins so it never pins flush to any edge or corner
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                adjustWindowPosition(window)
+            }
+
+            // Dismiss immediately when scrolling in the editor
+            window.editor.subscribeAlways<ScrollEvent> {
+                if (window.isShowing) {
+                    window.dismiss()
                 }
             }
 
@@ -110,6 +128,38 @@ class HoverLayout : HoverLayout {
         }
     }
 
+    private fun adjustWindowPosition(window: HoverWindow) {
+        val editor = window.editor
+        val w = window.width
+        val h = window.height
+        if (w <= 0 || h <= 0 || !window.isShowing) return
+
+        val padding = (editor.dpUnit * 16).toInt()
+        val minX = padding
+        val maxX = (editor.width - w - padding).coerceAtLeast(minX)
+
+        val selection = editor.cursor.left()
+        val charX = editor.getCharOffsetX(selection.line, selection.column)
+        val charY = editor.getCharOffsetY(selection.line, selection.column)
+        val margin = (editor.dpUnit * 10).toInt()
+        val anchor = charY - editor.rowHeight - margin
+
+        val minY = padding
+        val maxY = (editor.height - h - padding).coerceAtLeast(minY)
+
+        val aboveTop = anchor - h
+        val belowTop = (charY + editor.rowHeight * 1.5f).toInt()
+
+        val targetY = if (aboveTop >= minY) {
+            aboveTop.toInt().coerceIn(minY, maxY)
+        } else {
+            belowTop.coerceIn(minY, maxY)
+        }
+
+        val targetX = (charX - w / 2).toInt().coerceIn(minX, maxX)
+        window.setLocationAbsolutely(targetX, targetY)
+    }
+
     override fun applyColorScheme(
         colorScheme: EditorColorScheme, typeface: Typeface
     ) {
@@ -117,31 +167,22 @@ class HoverLayout : HoverLayout {
     }
 
     override fun renderHover(hover: Hover) {
-        hoverMarkdown = buildHoverText(hover)
+        hoverMarkdown = LspHoverFormatter.format(hover)
         revision++
     }
 
     override fun onTextSizeChanged(oldSize: Float, newSize: Float) {
 
     }
-
-    private fun buildHoverText(hover: Hover): String {
-        val contents = hover.contents ?: return ""
-        return if (contents.isLeft) {
-            contents.left.orEmpty().mapNotNull(::formatMarkedStringEither)
-                .filter(String::isNotBlank).joinToString("\n\n")
-        } else {
-            formatMarkupContent(contents.right).orEmpty()
-        }
-    }
 }
 
-private const val MarkdownFontScale = 0.8f
+private const val MarkdownFontScale = 0.9f
 
 @Composable
 private fun HoverCard(
     markdown: String,
     revision: Int,
+    codeFontFamily: FontFamily,
 ) {
     val scrollState = rememberScrollState()
 
@@ -151,8 +192,8 @@ private fun HoverCard(
 
     Surface(
         modifier = Modifier
-            .widthIn(min = 300.dp, max = 640.dp)
-            .heightIn(min = 170.dp, max = 260.dp),
+            .widthIn(min = 320.dp, max = 640.dp)
+            .heightIn(min = 190.dp, max = 360.dp),
         shape = RoundedCornerShape(12.dp),
         tonalElevation = 5.dp,
         shadowElevation = 10.dp
@@ -207,6 +248,14 @@ private fun HoverCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
+                            colors = markdownColor(
+                                text = MaterialTheme.colorScheme.onSurface,
+                                codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                tableBackground = MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                            components = lspMarkdownComponents(codeFontFamily),
                             typography = markdownTypography(
                                 h1 = MaterialTheme.typography.titleLargeEmphasized,
                                 h2 = MaterialTheme.typography.titleMediumEmphasized,
@@ -215,9 +264,9 @@ private fun HoverCard(
                                 h5 = MaterialTheme.typography.headlineSmall,
                                 h6 = MaterialTheme.typography.titleLarge,
                                 text = MaterialTheme.typography.bodyMedium,
-                                code = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                code = MaterialTheme.typography.bodyMedium.copy(fontFamily = codeFontFamily),
                                 inlineCode = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = codeFontFamily,
                                     fontSize = TextUnit.Unspecified
                                 ),
                                 quote = MaterialTheme.typography.bodyMedium.plus(SpanStyle(fontStyle = FontStyle.Italic)),

@@ -61,6 +61,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import io.github.rosemoe.sora.lsp.editor.signature.SignatureHelpLayout
 import io.github.rosemoe.sora.lsp.editor.signature.SignatureHelpWindow
@@ -253,7 +254,19 @@ private fun SignatureHelpCard(
             val activeParameter = signature.parameters
                 .orEmpty()
                 .getOrNull(activeParameterIndex)
-            val parameterDocumentation = activeParameter?.documentation.toDocumentation()
+            var parameterDocumentation = activeParameter?.documentation.toDocumentation()
+            if (parameterDocumentation == null && activeParameter != null) {
+                val paramLabel = activeParameter.displayLabel(signature.label)
+                val paramName = paramLabel.substringBefore(':').substringBefore('=').trim()
+                val rawDoc = signature.documentation?.let { if (it.isLeft) it.left else it.right?.value }
+                if (!rawDoc.isNullOrBlank() && paramName.isNotBlank()) {
+                    val extracted = LspHoverFormatter.extractParameterDescription(rawDoc, paramName)
+                    if (extracted != null) {
+                        val formatted = LspHoverFormatter.normalizeMarkdown(extracted)
+                        parameterDocumentation = SignatureDocumentation(formatted, isMarkdown = true)
+                    }
+                }
+            }
             if (activeParameter != null && parameterDocumentation?.text?.isNotBlank() == true) {
                 ParameterDocumentation(
                     parameter = activeParameter,
@@ -267,7 +280,8 @@ private fun SignatureHelpCard(
             if (signatureDocumentation?.text?.isNotBlank() == true) {
                 HorizontalDivider()
                 Documentation(
-                    documentation = signatureDocumentation
+                    documentation = signatureDocumentation,
+                    codeFontFamily = codeFontFamily
                 )
             }
         }
@@ -408,6 +422,7 @@ private fun ParameterDocumentation(
         Spacer(Modifier.height(5.dp))
         DocumentationBody(
             documentation = documentation,
+            codeFontFamily = codeFontFamily
         )
     }
 }
@@ -415,7 +430,8 @@ private fun ParameterDocumentation(
 @Composable
 private fun Documentation(
     title: String = "Documentation",
-    documentation: SignatureDocumentation
+    documentation: SignatureDocumentation,
+    codeFontFamily: FontFamily
 ) {
     Column(modifier = Modifier.padding(12.dp)) {
         Text(
@@ -426,6 +442,7 @@ private fun Documentation(
         Spacer(Modifier.height(5.dp))
         DocumentationBody(
             documentation = documentation,
+            codeFontFamily = codeFontFamily
         )
     }
 }
@@ -433,6 +450,7 @@ private fun Documentation(
 @Composable
 private fun DocumentationBody(
     documentation: SignatureDocumentation,
+    codeFontFamily: FontFamily
 ) {
     if (documentation.isMarkdown) {
         Markdown(
@@ -446,9 +464,9 @@ private fun DocumentationBody(
                 h5 = MaterialTheme.typography.headlineSmall,
                 h6 = MaterialTheme.typography.titleLarge,
                 text = MaterialTheme.typography.bodyMedium,
-                code = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                code = MaterialTheme.typography.bodyMedium.copy(fontFamily = codeFontFamily),
                 inlineCode = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = codeFontFamily,
                     fontSize = TextUnit.Unspecified
                 ),
                 quote = MaterialTheme.typography.bodyMedium.plus(SpanStyle(fontStyle = FontStyle.Italic)),

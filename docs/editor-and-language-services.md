@@ -142,6 +142,14 @@ Use `EditorLanguageProvider` directly only when the standard LSP adapter is insu
 The editor supports a visual code minimap sidebar rendered alongside the main Sora editor viewport.
 Toggle it in **Settings > Code Editor > Show Minimap** (stored as the `minimap` boolean preference).
 
+### Symbol Information & Hover Card
+
+Hovering or inspecting symbol documentation uses an optimized Compose-based `HoverLayout`:
+- Normalizes server responses (`LspHoverFormatter`), converting legacy HTML Javadoc fragments (`<pre><code>`, `<code>`, `{@code}`) and entities into clean Markdown code blocks.
+- Renders code blocks inside styled Material 3 containers (`surfaceContainerHighest`) with rounded corners, language badges, a 1-tap copy action, horizontal scrolling (`softWrap = false`), and keyword/type syntax highlighting (`LspMarkdownComponents`).
+- Respects the editor's configured typeface (`codeTypeface`) for both fenced code snippets and inline code symbols.
+- Displays target location rows with formatted code preview snippets and line/column badges.
+
 ### Theme System
 
 Editor syntax themes are provided via `EditorThemeProvider` implementations registered at

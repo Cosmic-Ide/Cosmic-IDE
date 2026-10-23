@@ -349,7 +349,7 @@ internal class TerminalController(
             val clipboard =
                 context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
-            clipboard.primaryClip = ClipData.newPlainText("Terminal", text.orEmpty())
+            clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text.orEmpty()))
         }
 
         override fun onPasteTextFromClipboard() {

@@ -342,7 +342,7 @@ class LspDiagnosticTooltipLayout(
             ?: return
         val clipboard = window.editor.context
             .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.primaryClip = ClipData.newPlainText("Diagnostic", message)
+        clipboard.setPrimaryClip(ClipData.newPlainText("Diagnostic", message))
     }
 
     private fun resizeWindow() {

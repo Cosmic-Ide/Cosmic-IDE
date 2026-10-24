@@ -237,7 +237,26 @@ fun EditorScreen(
                 val content = viewModel.cachedContent(file)
                     ?: withContext(Dispatchers.IO) {
                         val redirectedFile = org.cosmicide.editor.lsp.redirectLspFilePath(file)
-                        runCatching { redirectedFile.readText() }.getOrElse { file.readText() }
+                        val candidate = if (redirectedFile.exists()) {
+                            redirectedFile
+                        } else if (file.exists()) {
+                            file
+                        } else {
+                            // Try to resolve common path variations
+                            val alt = if (file.absolutePath.startsWith("/data/org.cosmicide/")) {
+                                java.io.File(
+                                    "/data/data/org.cosmicide" + file.absolutePath.removePrefix(
+                                        "/data/org.cosmicide"
+                                    )
+                                )
+                            } else {
+                                file
+                            }
+                            if (alt.exists()) alt else file
+                        }
+                        runCatching { candidate.readText() }.getOrElse {
+                            runCatching { file.readText() }.getOrElse { "" }
+                        }
                     }
                 viewModel.ensureDocument(file, content)
 

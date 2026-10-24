@@ -145,25 +145,34 @@ Toggle it in **Settings > Code Editor > Show Minimap** (stored as the `minimap` 
 ### Symbol Navigation & LSP Actions
 
 Long-clicking on any code identifier symbol when a language server is connected opens an anchored,
-scrollable Material 3 symbol actions popup (modeled after the diagnostic card). Instead of hiding
-options behind nested buttons, the popup queries the language server directly and immediately renders
-only the available, actionable items in a unified scrollable list:
+scrollable Material 3 symbol actions popup in an IDE-like context menu layout. The popup queries the
+language server directly and renders only available actions in a single flat list:
 
-- **Quick Documentation** (`textDocument/hover` with rendered Markdown docstrings and type information)
-- **Definitions** (`textDocument/definition` with file name, line/column badge, and code preview snippet)
-- **Declarations** (`textDocument/declaration` when distinct from definition)
-- **Implementations** (`textDocument/implementation` listing available concrete implementations)
-- **Type Definitions** (`textDocument/typeDefinition` targeting the symbol's type)
-- **References** (`textDocument/references` showing project-wide usages)
-- **Refactorings & Fixes** (`textDocument/codeAction` for quick fixes and refactorings)
-- **Rename Symbol** (`textDocument/rename` with inline input field and atomic workspace edit)
-- **Select Word** (falls back to native word selection without losing default selection gestures)
+- **Go to Definition / Declaration / Implementation / Type Definition** — jump directly when a
+  single
+  target is found, or expand into a submenu-style list of locations when there are multiple.
+- **Find Usages** — collapsed submenu listing all references by file, line, and column with a
+  preview.
+- **Refactorings & Fixes** — quick fixes and refactorings from `textDocument/codeAction` appear as
+  first-class menu items alongside navigation.
+- **Rename** — inline rename input with atomic workspace edit.
+- **Select Word** — native word selection fallback.
 
 Tapping any target navigates to that location immediately, dispatching across open tabs and files
-seamlessly via `EditorNavigationCoordinator`. Only sections with real results are displayed, eliminating
-wasted clicks on empty capabilities. The popup stays non-focusable so the editor keeps the soft keyboard;
-it takes focus only while the inline rename field is active. User scrolling closes the popup, while
-layout-driven scroll events do not.
+seamlessly via `EditorNavigationCoordinator`. Only sections with real results are displayed.
+Navigation
+results are collapsed by destination (file, line, and column) in priority order, so a declaration,
+type
+definition, implementation, or reference that resolves to the same place as a definition is not
+repeated.
+Quick documentation is provided by the existing hover UI; the long-press menu stays focused on
+navigation,
+refactoring, and editor actions. Opening the popup disables the hover and signature-help windows
+(not
+merely hiding them once), keeping only one LSP surface visible at a time. The popup stays
+non-focusable
+so the editor keeps the soft keyboard; it takes focus only while the inline rename field is active.
+User scrolling closes the popup, while layout-driven scroll events do not.
 
 ### Symbol Information & Hover Card
 

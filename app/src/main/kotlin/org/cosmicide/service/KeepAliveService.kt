@@ -59,7 +59,7 @@ class KeepAliveService : Service() {
         return Notification.Builder(this, channelId)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.keep_alive_notification_text))
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setOngoing(true)
             .setContentIntent(contentIntent)
             .build()

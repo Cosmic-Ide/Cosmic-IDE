@@ -3,10 +3,13 @@ package org.cosmicide.editor.lsp
 import io.github.rosemoe.sora.text.Content
 import org.cosmicide.editor.navigation.EditorNavigationCoordinator
 import org.cosmicide.editor.navigation.NavigationTarget
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -79,6 +82,27 @@ class LspNavigationServiceTest {
 
         // Out of bounds
         assertNull(content.getIdentifierAt(99, 0))
+    }
+
+    @Test
+    fun `location key collapses the same destination across navigation requests`() {
+        val range = Range(Position(3, 4), Position(3, 9))
+        val fromDefinition = LspNavTarget("file:///project/Foo.kt", range, File("/project/Foo.kt"))
+        val fromDeclaration = LspNavTarget(
+            "file:///project/Foo.kt?declaration",
+            range,
+            File("/project/Foo.kt")
+        )
+
+        assertEquals(fromDefinition.locationKey, fromDeclaration.locationKey)
+        assertNotEquals(
+            fromDefinition.locationKey,
+            fromDefinition.copy(range = Range(Position(4, 4), Position(4, 9))).locationKey
+        )
+        assertNotEquals(
+            fromDefinition.locationKey,
+            fromDefinition.copy(file = File("/project/Bar.kt")).locationKey
+        )
     }
 
     @Test

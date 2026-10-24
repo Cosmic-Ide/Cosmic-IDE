@@ -11,9 +11,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FormatAlignLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -34,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -217,67 +223,102 @@ internal fun EditorToolbar(
 
                 CascadeDropdownMenu(
                     expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(text = { Text("Execution") }, children = {
-                        DropdownMenuItem(text = { Text("Terminal") }, onClick = {
+                    DropdownMenuItem(
+                        text = { Text("Terminal") },
+                        leadingIcon = { Icon(Icons.Filled.Terminal, contentDescription = null) },
+                        onClick = {
                             onOpenTerminal()
                             showMenu = false
                         })
-                        if (contributedSyncCommand != null) {
-                            DropdownMenuItem(
-                                text = { Text(contributedSyncCommand.label) },
-                                onClick = {
-                                    onRunProjectCommand(contributedSyncCommand)
-                                    showMenu = false
-                                })
-                        }
-                    })
+                    if (contributedSyncCommand != null) {
+                        DropdownMenuItem(
+                            text = { Text(contributedSyncCommand.label) },
+                            leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                            onClick = {
+                                onRunProjectCommand(contributedSyncCommand)
+                                showMenu = false
+                            })
+                    }
                     if (projectCommands.isNotEmpty()) {
-                        DropdownMenuItem(text = { Text("Project Commands") }, children = {
-                            ProjectCommandMenuItems(
-                                commands = projectCommands,
-                                onRunProjectCommand = onRunProjectCommand,
-                                onDismissMenu = { showMenu = false }
-                            )
-                        })
+                        DropdownMenuItem(
+                            text = { Text("Run/Build") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = null
+                                )
+                            },
+                            children = {
+                                ProjectCommandMenuItems(
+                                    commands = projectCommands,
+                                    onRunProjectCommand = onRunProjectCommand,
+                                    onDismissMenu = { showMenu = false }
+                                )
+                            })
                     }
                     if (taskProviders.isNotEmpty()) {
-                        DropdownMenuItem(text = { Text("Tasks") }, children = {
-                            taskProviders.forEach { provider ->
-                                DropdownMenuItem(
-                                    text = { Text(provider.displayName) },
-                                    onClick = {
-                                        selectedTaskProvider = provider
-                                        showMenu = false
-                                    }
-                                )
-                            }
-                        })
+                        DropdownMenuItem(
+                            text = { Text("Tasks") },
+                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
+                            children = {
+                                taskProviders.forEach { provider ->
+                                    DropdownMenuItem(
+                                        text = { Text(provider.displayName) },
+                                        onClick = {
+                                            selectedTaskProvider = provider
+                                            showMenu = false
+                                        }
+                                    )
+                                }
+                            })
                     }
                     if (contributedActions.isNotEmpty()) {
-                        contributedActions.forEach { action ->
-                            DropdownMenuItem(
-                                text = { Text(action.label) },
-                                onClick = {
-                                    onRunEditorAction(action)
-                                    showMenu = false
+                        DropdownMenuItem(
+                            text = { Text("Extensions") },
+                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
+                            children = {
+                                contributedActions.forEach { action ->
+                                    DropdownMenuItem(
+                                        text = { Text(action.label) },
+                                        onClick = {
+                                            onRunEditorAction(action)
+                                            showMenu = false
+                                        }
+                                    )
                                 }
-                            )
-                        }
+                            })
                     }
-                    DropdownMenuItem(text = { Text("Editor") }, children = {
-                        DropdownMenuItem(text = { Text("Find & Replace") }, onClick = {
+                    DropdownMenuItem(
+                        text = { Text("Find & Replace") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        onClick = {
                             editor.beginSearchMode()
                             showMenu = false
                         })
-                        DropdownMenuItem(text = { Text("Format") }, onClick = {
+                    DropdownMenuItem(
+                        text = { Text("Format") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.FormatAlignLeft,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
                             editor.formatCodeAsync()
                             showMenu = false
                         })
-                        DropdownMenuItem(text = { Text("Go To Line") }, onClick = {
+                    DropdownMenuItem(
+                        text = { Text("Go To Line") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.KeyboardDoubleArrowRight,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
                             showGoToLineDialog = true
                             showMenu = false
                         })
-                    })
                 }
             }
         })

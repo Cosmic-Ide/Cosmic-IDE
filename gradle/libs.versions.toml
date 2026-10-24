@@ -16,7 +16,7 @@ ndk = "30.0.16248370"
 nmcp = "1.6.2"
 
 # Libraries
-gson = "2.14.0"
+gson = "2.15.0"
 core-ktx = "1.19.1"
 documentfile = "1.1.0"
 lifecycle = "2.11.0"

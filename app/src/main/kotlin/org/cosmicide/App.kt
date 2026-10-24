@@ -128,8 +128,6 @@ class App : Application() {
             HiddenApiBypass.addHiddenApiExemptions()
         }
 
-        loadTextmateTheme()
-
         CosmicPluginHost.init(this)
 
         memoryMonitor = MemoryMonitor(intervalMs = 5000L) { pressure ->
@@ -155,13 +153,6 @@ class App : Application() {
             memoryMonitor.stop()
         }
         IndexManager.shutdown()
-    }
-
-    fun loadTextmateTheme() {
-        val fileProvider = AssetsFileResolver(assets)
-        FileProviderRegistry.getInstance().addFileProvider(fileProvider)
-
-        GrammarRegistry.getInstance().loadGrammars("textmate/languages.json")
     }
 
     private fun applyLSP4JHooks() {

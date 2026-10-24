@@ -8,7 +8,6 @@ import android.view.LayoutInflater
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,6 +35,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Button
@@ -71,7 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.findViewTreeViewModelStoreOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -121,6 +121,7 @@ class LspSymbolActionWindow(
     private var currentLine = 0
     private var currentColumn = 0
     private var loadJob: Job? = null
+    private var transientWindowsSuppressed = false
 
     private val scrollSubscription = codeEditor.subscribeAlways<ScrollEvent> { event ->
         // Only user-driven scrolling should close the card. Layout changes (for example the IME
@@ -195,14 +196,40 @@ class LspSymbolActionWindow(
     fun showAt(line: Int, column: Int, symbolName: String) {
         currentLine = line
         currentColumn = column
+        suppressTransientWindows()
         loadDirectly(line, column, symbolName)
         resizeWindow()
         show()
     }
 
+    /**
+     * Hover ("symbol info") and signature help are anchored near the caret and would overlap the
+     * symbol card. Sora reuses the same window instances for later requests, so they must be
+     * disabled, not just dismissed, for as long as the card is open.
+     */
+    private fun suppressTransientWindows() {
+        transientWindowsSuppressed = true
+        lspEditor.signatureHelpWindow?.let { window ->
+            window.dismiss()
+            window.setEnabled(false)
+        }
+        lspEditor.hoverWindow?.let { window ->
+            window.dismiss()
+            window.setEnabled(false)
+        }
+    }
+
+    private fun restoreTransientWindows() {
+        if (!transientWindowsSuppressed) return
+        transientWindowsSuppressed = false
+        lspEditor.signatureHelpWindow?.setEnabled(true)
+        lspEditor.hoverWindow?.setEnabled(true)
+    }
+
     override fun dismiss() {
         loadJob?.cancel()
         loadJob = null
+        restoreTransientWindows()
         if (popup.isFocusable) {
             popup.isFocusable = false
             popup.update()
@@ -212,15 +239,13 @@ class LspSymbolActionWindow(
     }
 
     private fun startRename() {
-        popup.isFocusable = true
-        popup.update()
+        // Rename is hosted in its own dialog window. Keeping the card itself non-focusable
+        // avoids the focus/IME teardown that made the keyboard disappear and reappear.
         uiState = uiState.copy(isRenaming = true)
     }
 
     private fun cancelRename() {
         uiState = uiState.copy(isRenaming = false)
-        popup.isFocusable = false
-        popup.update()
         codeEditor.post { codeEditor.requestFocus() }
     }
 
@@ -274,20 +299,28 @@ class LspSymbolActionWindow(
             val cas = caDeferred.await()
             val hover = hoverDeferred.await()
 
-            // Filter out declarations that are identical to definitions
-            val distinctDecls = decls.filterNot { d ->
-                defs.any { it.uri == d.uri && it.range.start.line == d.range.start.line }
-            }
+            // Servers often answer definition, declaration, type definition and implementation
+            // with the same destination. Keep the most specific section (definition first) and
+            // drop rows that would navigate to a location already listed above.
+            val claimedLocations = mutableSetOf<String>()
+            fun unique(targets: List<LspNavTarget>) =
+                targets.filter { claimedLocations.add(it.locationKey) }
+
+            val distinctDefs = unique(defs)
+            val distinctDecls = unique(decls)
+            val distinctImpls = unique(impls)
+            val distinctTypeDefs = unique(typeDefs)
+            val distinctRefs = unique(refs)
 
             withContext(Dispatchers.Main) {
                 uiState = uiState.copy(
                     isLoading = false,
                     hoverDoc = hover,
-                    definitions = defs,
+                    definitions = distinctDefs,
                     declarations = distinctDecls,
-                    implementations = impls,
-                    typeDefinitions = typeDefs,
-                    references = refs,
+                    implementations = distinctImpls,
+                    typeDefinitions = distinctTypeDefs,
+                    references = distinctRefs,
                     codeActions = cas
                 )
             }
@@ -358,10 +391,42 @@ class LspSymbolActionWindow(
             if (!::composeView.isInitialized) return@post
             val maxWidth = (codeEditor.width * 0.94f).toInt().coerceAtLeast(1)
             val availableHeight = (codeEditor.height * 0.70f).toInt()
-            val maxHeight = minOf(dp(440), availableHeight.coerceAtLeast(dp(200)))
+            val maxHeight = minOf(dp(460), availableHeight.coerceAtLeast(dp(200)))
             val (w, h) = measureContent(maxWidth, maxHeight)
+            val currentWidth = width
+            val currentHeight = height
             setSize(w, h)
-            updateWindowPosition(currentLine, currentColumn)
+            // Avoid repositioning on size changes caused by IME/keyboard transitions. Only
+            // reposition if we have not yet placed the window.
+            if (currentWidth <= 0 || currentHeight <= 0) {
+                updateWindowPosition(currentLine, currentColumn)
+            } else {
+                // Keep anchored in place; if height grew/shrank, clamp to viewport.
+                val padding = dp(16)
+                val maxY = (codeEditor.height - h - padding).coerceAtLeast(padding)
+                val maxX = (codeEditor.width - w - padding).coerceAtLeast(padding)
+                try {
+                    val xField = this::class.java.superclass?.getDeclaredField("x")
+                        ?: throw NoSuchFieldException()
+                    val yField = this::class.java.superclass?.getDeclaredField("y")
+                        ?: throw NoSuchFieldException()
+                    xField.isAccessible = true
+                    yField.isAccessible = true
+                    val cx = (xField.get(this) as? Number)?.toInt() ?: return@post
+                    val cy = (yField.get(this) as? Number)?.toInt() ?: return@post
+                    if (cx < 0 || cy < 0) {
+                        updateWindowPosition(currentLine, currentColumn)
+                    } else {
+                        val nx = cx.coerceIn(padding, maxX)
+                        val ny = cy.coerceIn(padding, maxY)
+                        if (nx != cx || ny != cy) {
+                            setLocationAbsolutely(nx, ny)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Best effort only.
+                }
+            }
         }
     }
 
@@ -394,6 +459,7 @@ class LspSymbolActionWindow(
     }
 
     override fun unregister() {
+        restoreTransientWindows()
         scrollSubscription.unsubscribe()
         super.unregister()
     }
@@ -448,6 +514,15 @@ private fun SymbolActionCard(
         if (state.isRenaming) onCancelRename() else onDismiss()
     }
 
+    if (state.isRenaming) {
+        RenameDialog(
+            currentName = state.symbolName,
+            isApplying = state.isApplyingRename,
+            onCancel = onCancelRename,
+            onConfirm = onRenameConfirm
+        )
+    }
+
     LaunchedEffect(state) {
         onContentChanged()
     }
@@ -459,397 +534,142 @@ private fun SymbolActionCard(
     }
 
     Surface(
-        modifier = Modifier.widthIn(min = 280.dp, max = 520.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.widthIn(min = 260.dp, max = 420.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
-        tonalElevation = 5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        tonalElevation = 3.dp,
         shadowElevation = 10.dp
     ) {
         Column(
             modifier = Modifier
-                .heightIn(max = 440.dp)
+                .heightIn(max = 460.dp)
                 .fillMaxWidth()
         ) {
-            // Header Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    modifier = Modifier.size(26.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Code,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
+            SymbolActionHeader(
+                state = state,
+                copied = copied,
+                onCopySymbol = {
+                    onCopySymbol()
+                    copied = true
+                },
+                onDismiss = onDismiss
+            )
 
-                Text(
-                    text = state.symbolName,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            )
 
-                if (state.isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-
-                if (state.canRename && !state.isRenaming) {
-                    IconButton(
-                        onClick = onStartRename,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Rename symbol",
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        onCopySymbol()
-                        copied = true
-                    },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy symbol name",
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-            // Body Area (Scrollable List with loaded options)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(scrollState)
             ) {
-                if (state.isRenaming) {
-                    RenameSection(
-                        currentName = state.symbolName,
-                        isApplying = state.isApplyingRename,
-                        onCancel = onCancelRename,
-                        onConfirm = onRenameConfirm
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                ) {
+                    if (state.isLoading &&
+                        state.definitions.isEmpty() &&
+                        state.declarations.isEmpty() &&
+                        state.implementations.isEmpty() &&
+                        state.typeDefinitions.isEmpty() &&
+                        state.references.isEmpty() &&
+                        state.codeActions.isEmpty() &&
+                        !state.canRename
                     ) {
-                        // 1. Documentation / Hover Info (if available)
-                        if (!state.hoverDoc.isNullOrBlank()) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp)
-                                ) {
-                                    val codeFontFamily = remember { FontFamily.Monospace }
-                                    Markdown(
-                                        content = state.hoverDoc,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = markdownColor(
-                                            text = MaterialTheme.colorScheme.onSurface,
-                                            codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                            tableBackground = MaterialTheme.colorScheme.surfaceContainerLow
-                                        ),
-                                        components = lspMarkdownComponents(codeFontFamily),
-                                        typography = markdownTypography(
-                                            text = MaterialTheme.typography.bodySmall,
-                                            code = MaterialTheme.typography.bodySmall.copy(fontFamily = codeFontFamily),
-                                            inlineCode = MaterialTheme.typography.bodySmall.copy(
-                                                fontFamily = codeFontFamily,
-                                                fontSize = TextUnit.Unspecified
-                                            ),
-                                            paragraph = MaterialTheme.typography.bodySmall
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        // 2. Definitions
-                        if (state.definitions.isNotEmpty()) {
-                            SectionHeader(
-                                title = "Definitions",
-                                count = state.definitions.size,
-                                icon = Icons.Rounded.Code
-                            )
-                            state.definitions.forEach { target ->
-                                TargetLocationRow(
-                                    target = target,
-                                    onClick = { onTargetClick(target) }
-                                )
-                            }
-                        }
-
-                        // 3. Declarations (distinct from definitions)
-                        if (state.declarations.isNotEmpty()) {
-                            SectionHeader(
-                                title = "Declarations",
-                                count = state.declarations.size,
-                                icon = Icons.Filled.Description
-                            )
-                            state.declarations.forEach { target ->
-                                TargetLocationRow(
-                                    target = target,
-                                    onClick = { onTargetClick(target) }
-                                )
-                            }
-                        }
-
-                        // 4. Implementations
-                        if (state.implementations.isNotEmpty()) {
-                            SectionHeader(
-                                title = "Implementations",
-                                count = state.implementations.size,
-                                icon = Icons.Filled.Hub
-                            )
-                            state.implementations.forEach { target ->
-                                TargetLocationRow(
-                                    target = target,
-                                    onClick = { onTargetClick(target) }
-                                )
-                            }
-                        }
-
-                        // 5. Type Definitions
-                        if (state.typeDefinitions.isNotEmpty()) {
-                            SectionHeader(
-                                title = "Type Definitions",
-                                count = state.typeDefinitions.size,
-                                icon = Icons.Rounded.Search
-                            )
-                            state.typeDefinitions.forEach { target ->
-                                TargetLocationRow(
-                                    target = target,
-                                    onClick = { onTargetClick(target) }
-                                )
-                            }
-                        }
-
-                        // 6. References
-                        if (state.references.isNotEmpty()) {
-                            SectionHeader(
-                                title = "References",
-                                count = state.references.size,
-                                icon = Icons.Filled.Hub
-                            )
-                            val displayRefs = if (showAllReferences || state.references.size <= 15) {
-                                state.references
-                            } else {
-                                state.references.take(15)
-                            }
-                            displayRefs.forEach { target ->
-                                TargetLocationRow(
-                                    target = target,
-                                    onClick = { onTargetClick(target) }
-                                )
-                            }
-                            if (!showAllReferences && state.references.size > 15) {
-                                TextButton(
-                                    onClick = { showAllReferences = true },
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Text("Show all ${state.references.size} references")
-                                }
-                            }
-                        }
-
-                        // 7. Refactorings & Code Actions
-                        if (state.codeActions.isNotEmpty()) {
-                            SectionHeader(
-                                title = "Refactorings & Fixes",
-                                count = state.codeActions.size,
-                                icon = Icons.Rounded.AutoFixHigh
-                            )
-                            state.codeActions.forEach { either ->
-                                val title = if (either.isRight) either.right.title else either.left.title
-                                val isPreferred = either.isRight && either.right.isPreferred == true
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onCodeActionClick(either) }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoFixHigh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (isPreferred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isPreferred) FontWeight.SemiBold else FontWeight.Normal,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-
-                        // 8. Rename option in list (if supported)
-                        if (state.canRename) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(onClick = onStartRename)
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    text = "Rename '${state.symbolName}'...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        // If empty and not loading
-                        if (state.isEmpty) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = "No LSP actions or locations found for '${state.symbolName}'",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-
-                        // 9. Select Word Option
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(onClick = onSelectWord)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SelectAll,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
                             )
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Select Word",
+                                text = "Finding symbol actions…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+
+                    NavigationGroup(
+                        title = "Go to Definition",
+                        icon = Icons.Rounded.Code,
+                        targets = state.definitions,
+                        onTargetClick = onTargetClick
+                    )
+                    NavigationGroup(
+                        title = "Go to Declaration",
+                        icon = Icons.Filled.Description,
+                        targets = state.declarations,
+                        onTargetClick = onTargetClick
+                    )
+                    NavigationGroup(
+                        title = "Go to Implementation",
+                        icon = Icons.Filled.Hub,
+                        targets = state.implementations,
+                        onTargetClick = onTargetClick
+                    )
+                    NavigationGroup(
+                        title = "Go to Type Definition",
+                        icon = Icons.Rounded.Search,
+                        targets = state.typeDefinitions,
+                        onTargetClick = onTargetClick
+                    )
+                    NavigationGroup(
+                        title = "Find Usages",
+                        icon = Icons.Filled.Hub,
+                        targets = state.references,
+                        onTargetClick = onTargetClick
+                    )
+
+                    if (state.codeActions.isNotEmpty()) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                        state.codeActions.forEach { either ->
+                            CodeActionRow(either) { onCodeActionClick(either) }
+                        }
+                    }
+
+                    if (state.isEmpty) {
+                        EmptyState(state.symbolName)
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                    if (state.canRename) {
+                        MenuActionRow(
+                            icon = Icons.Filled.Edit,
+                            label = "Rename",
+                            onClick = onStartRename
+                        )
+                    }
+                    MenuActionRow(
+                        icon = Icons.Rounded.SelectAll,
+                        label = "Select Word",
+                        onClick = onSelectWord
+                    )
                 }
             }
         }
     }
 }
 
-@Composable
-private fun SectionHeader(
-    title: String,
-    count: Int? = null,
-    icon: ImageVector
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(15.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (count != null && count > 1) "$title ($count)" else title,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            letterSpacing = 0.5.sp
-        )
-    }
-}
 
 @Composable
-private fun RenameSection(
+private fun RenameDialog(
     currentName: String,
     isApplying: Boolean,
     onCancel: () -> Unit,
@@ -857,56 +677,369 @@ private fun RenameSection(
 ) {
     var newName by remember(currentName) { mutableStateOf(currentName) }
     val focusRequester = remember { FocusRequester() }
+
     LaunchedEffect(Unit) {
-        // The popup is made focusable by the window before this section is composed. Waiting a
-        // frame lets the window flag update land before the field asks for focus/IME.
-        withFrameNanos { }
+        kotlinx.coroutines.delay(10)
         runCatching { focusRequester.requestFocus() }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-    ) {
-        Text(
-            text = "Rename Symbol",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = newName,
-            onValueChange = { newName = it },
-            label = { Text("New identifier name") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focusRequester),
-            enabled = !isApplying
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
+
+    Dialog(onDismissRequest = { if (!isApplying) onCancel() }) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            ),
+            tonalElevation = 6.dp,
+            shadowElevation = 14.dp
         ) {
-            if (isApplying) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(12.dp))
-            }
-            OutlinedButton(onClick = onCancel, enabled = !isApplying) {
-                Text("Cancel")
-            }
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { onConfirm(newName.trim()) },
-                enabled = !isApplying && newName.isNotBlank() && newName != currentName
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 280.dp, max = 340.dp)
+                    .padding(16.dp)
             ) {
-                Text("Rename")
+                Text(
+                    text = "Rename Symbol",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("New identifier name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                    enabled = !isApplying
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    OutlinedButton(onClick = onCancel, enabled = !isApplying) {
+                        Text("Cancel")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onConfirm(newName.trim()) },
+                        enabled = !isApplying && newName.isNotBlank() && newName != currentName
+                    ) {
+                        Text("Rename")
+                    }
+                }
             }
         }
     }
 }
+
+@Composable
+private fun SymbolActionHeader(
+    state: SymbolDetailsState,
+    copied: Boolean,
+    onCopySymbol: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.size(30.dp),
+            shape = RoundedCornerShape(9.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.primary
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Code,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+
+        Text(
+            text = state.symbolName,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        IconButton(
+            onClick = onCopySymbol,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                contentDescription = "Copy symbol name",
+                modifier = Modifier.size(16.dp),
+                tint = if (copied) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Close",
+                modifier = Modifier.size(17.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun HoverDocumentation(hoverDoc: String) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 48.dp, end = 12.dp, bottom = 6.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            val codeFontFamily = remember { FontFamily.Monospace }
+            Markdown(
+                content = hoverDoc,
+                modifier = Modifier.fillMaxWidth(),
+                colors = markdownColor(
+                    text = MaterialTheme.colorScheme.onSurface,
+                    codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    tableBackground = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                components = lspMarkdownComponents(codeFontFamily),
+                typography = markdownTypography(
+                    text = MaterialTheme.typography.bodySmall,
+                    code = MaterialTheme.typography.bodySmall.copy(fontFamily = codeFontFamily),
+                    inlineCode = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = codeFontFamily,
+                        fontSize = TextUnit.Unspecified
+                    ),
+                    paragraph = MaterialTheme.typography.bodySmall
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun CodeActionRow(
+    action: Either<Command, CodeAction>,
+    onClick: () -> Unit
+) {
+    val title = if (action.isRight) action.right.title else action.left.title
+    val isPreferred = action.isRight && action.right.isPreferred == true
+    MenuActionRow(
+        icon = Icons.Rounded.AutoFixHigh,
+        label = title,
+        emphasized = isPreferred,
+        labelMaxLines = 2,
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun EmptyState(symbolName: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Info,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "No actions or locations found for '$symbolName'",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * IDE-style action row: leading icon tile, a primary action label, an optional location/subtitle,
+ * and an optional trailing affordance.
+ */
+@Composable
+private fun MenuActionRow(
+    icon: ImageVector,
+    label: String,
+    subtitle: String? = null,
+    emphasized: Boolean = false,
+    labelMaxLines: Int = 1,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.size(26.dp),
+            shape = RoundedCornerShape(7.dp),
+            color = if (emphasized) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+            contentColor = if (emphasized) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (emphasized) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = labelMaxLines,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun MenuTextAction(
+    label: String,
+    onClick: () -> Unit
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.padding(start = 46.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+/**
+ * One navigation command, e.g. "Go to Definition". A single destination behaves like a direct
+ * menu action; multiple destinations expand into an indented target list.
+ */
+@Composable
+private fun NavigationGroup(
+    title: String,
+    icon: ImageVector,
+    targets: List<LspNavTarget>,
+    onTargetClick: (LspNavTarget) -> Unit,
+    alwaysExpanded: Boolean = false
+) {
+    if (targets.isEmpty()) return
+
+    var expanded by remember(targets) { mutableStateOf(alwaysExpanded) }
+    val single = targets.size == 1
+    val isExpanded = expanded || alwaysExpanded
+
+    MenuActionRow(
+        icon = icon,
+        label = title,
+        subtitle = if (single) {
+            "${targets.first().fileName}:${targets.first().lineNumber}"
+        } else {
+            "${targets.size} locations"
+        },
+        trailing = if (single) {
+            null
+        } else {
+            {
+                Icon(
+                    imageVector = if (isExpanded) {
+                        Icons.Rounded.KeyboardArrowUp
+                    } else {
+                        Icons.Rounded.KeyboardArrowDown
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        onClick = {
+            if (single) {
+                onTargetClick(targets.first())
+            } else {
+                expanded = !expanded
+            }
+        }
+    )
+
+    if (!single && isExpanded) {
+        targets.forEach { target ->
+            TargetLocationRow(target) { onTargetClick(target) }
+        }
+    }
+}
+
+
 
 @Composable
 private fun TargetLocationRow(
@@ -917,7 +1050,7 @@ private fun TargetLocationRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(start = 48.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -925,50 +1058,41 @@ private fun TargetLocationRow(
                 Text(
                     text = target.fileName,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Spacer(Modifier.width(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest
-                ) {
-                    Text(
-                        text = "L${target.lineNumber}:${target.columnNumber}",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "L${target.lineNumber}:${target.columnNumber}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                )
             }
 
             if (!target.previewText.isNullOrBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = target.previewText,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = target.previewText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         )
     }
 }
+

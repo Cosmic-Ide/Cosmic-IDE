@@ -19,13 +19,16 @@ import org.cosmicide.plugin.runtime.AndroidPluginManager
 import org.cosmicide.plugin.runtime.PluginManifestReader
 import org.cosmicide.util.FileUtil
 import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.userAgent
 
 data class PluginRepositoryEntry(
     val id: String,
@@ -51,9 +54,11 @@ class PluginMarketplace(
 ) {
     private val appContext = context.applicationContext
 
+    private val httpClient = HttpClient(CIO)
+
     suspend fun fetch(repositoryUrl: String): List<PluginRepositoryEntry> =
         withContext(AppDispatchers.IO) {
-            val json = downloadText(repositoryUrl, MAX_INDEX_BYTES)
+            val json = downloadText(repositoryUrl)
             parsePluginRepository(json)
         }
 
@@ -79,7 +84,7 @@ class PluginMarketplace(
             }
 
             try {
-                downloadFile(entry.downloadUrl, archive, MAX_PLUGIN_ARCHIVE_BYTES)
+                downloadFile(entry.downloadUrl, archive)
                 val actualDigest = archive.sha256()
                 check(actualDigest.equals(entry.sha256, ignoreCase = true)) {
                     "Plugin checksum mismatch"
@@ -222,66 +227,20 @@ class PluginMarketplace(
         return loadableArtifacts
     }
 
-    private fun downloadText(url: String, maxBytes: Long): String {
-        val bytes = openDownload(url).use { connection ->
-            connection.inputStream.use { input ->
-                input.readBytesWithLimit(maxBytes)
-            }
+    private suspend fun downloadText(url: String): String {
+        val response = httpClient.get(url) {
+            userAgent("Cosmic-IDE-Plugin-Marketplace")
         }
-        return bytes.toString(Charsets.UTF_8)
+
+        return response.bodyAsText()
     }
 
-    private fun downloadFile(url: String, target: File, maxBytes: Long) {
-        openDownload(url).use { connection ->
-            connection.inputStream.use { input ->
-                FileOutputStream(target).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= maxBytes) { "Plugin download is too large" }
-                        output.write(buffer, 0, count)
-                    }
-                }
-            }
+    private suspend fun downloadFile(url: String, target: File) {
+        val response = httpClient.get(url) {
+            userAgent("Cosmic-IDE-Plugin-Marketplace")
         }
-    }
 
-    private fun openDownload(url: String): DownloadConnection {
-        val uri = requireHttpsUrl(url, "Plugin repositories and packages")
-        val connection = uri.toURL().openConnection() as HttpURLConnection
-        connection.connectTimeout = CONNECT_TIMEOUT_MILLIS
-        connection.readTimeout = READ_TIMEOUT_MILLIS
-        connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", "Cosmic-IDE-Plugin-Marketplace")
-        connection.connect()
-        require(connection.url.protocol.equals("https", ignoreCase = true)) {
-            "Plugin download redirected to an insecure URL"
-        }
-        check(connection.responseCode in 200..299) {
-            "Download failed with HTTP ${connection.responseCode}"
-        }
-        return DownloadConnection(connection)
-    }
-
-    private class DownloadConnection(
-        private val connection: HttpURLConnection
-    ) : AutoCloseable {
-        val inputStream: InputStream
-            get() = connection.inputStream
-
-        override fun close() {
-            connection.disconnect()
-        }
-    }
-
-    private companion object {
-        const val MAX_INDEX_BYTES = 1L * 1024 * 1024
-        const val MAX_PLUGIN_ARCHIVE_BYTES = 25L * 1024 * 1024
-        const val CONNECT_TIMEOUT_MILLIS = 15_000
-        const val READ_TIMEOUT_MILLIS = 30_000
+        target.writeBytes(response.bodyAsBytes())
     }
 }
 
@@ -424,18 +383,4 @@ private fun File.sha256(): String {
         }
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-private fun java.io.InputStream.readBytesWithLimit(maxBytes: Long): ByteArray {
-    val output = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var total = 0L
-    while (true) {
-        val count = read(buffer)
-        if (count < 0) break
-        total += count
-        check(total <= maxBytes) { "Plugin repository index is too large" }
-        output.write(buffer, 0, count)
-    }
-    return output.toByteArray()
 }

@@ -29,6 +29,7 @@ import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.TypeDefinitionParams
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.cosmicide.util.FileUtil
 import java.io.File
 import java.net.URI
 import kotlin.time.Duration.Companion.milliseconds
@@ -48,6 +49,14 @@ data class LspNavTarget(
 
     val columnNumber: Int
         get() = range.start.character + 1
+
+    /**
+     * Identity of the destination, used to collapse the same location returned by several
+     * navigation requests (definition, declaration, type definition, implementation, reference).
+     */
+    val locationKey: String
+        get() = "${(file?.absolutePath ?: uri).replace('\\', '/')}#" +
+                "${range.start.line}:${range.start.character}"
 }
 
 object LspNavigationService {
@@ -349,85 +358,53 @@ fun io.github.rosemoe.sora.text.Content.getIdentifierAt(line: Int, column: Int):
     return getLineString(line).substring(range.start.character, range.end.character)
 }
 
+/**
+ * Resolves a `file:///tmp/...` URI reported by a language server to the app-private directory that
+ * the glibc path shim mounted as `/tmp` inside the server process.
+ */
 fun redirectLspFilePath(file: File): File {
     val path = file.absolutePath
     if (!path.startsWith("/tmp/")) return file
     val relative = path.removePrefix("/tmp/")
 
-    val candidates = mutableListOf<File>()
-    System.getenv("TMPDIR")?.takeIf { it.isNotBlank() }?.let { candidates.add(File(it, relative)) }
-    System.getenv("TEMP")?.takeIf { it.isNotBlank() }?.let { candidates.add(File(it, relative)) }
-    System.getenv("TMP")?.takeIf { it.isNotBlank() }?.let { candidates.add(File(it, relative)) }
-    // Common app-private locations
-    runCatching {
-        val appDir = file.parentFile?.parentFile?.parentFile?.parentFile // rough guess
-    }
-    // Try to find under common cosmic dirs if they exist
-    listOf(
-        "/data/data/org.cosmicide/files/arch/tmp",
-        "/data/data/org.cosmicide/files/glibc/tmp",
-        "/data/user/0/org.cosmicide/files/arch/tmp",
-        "/data/user/0/org.cosmicide/files/glibc/tmp"
-    ).forEach { candidates.add(File(it, relative)) }
-
-    for (candidate in candidates) {
-        if (candidate.exists()) {
-            return candidate
+    val tmpRoots = buildList {
+        System.getenv("TMPDIR")?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
+        System.getenv("TEMP")?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
+        System.getenv("TMP")?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
+        if (FileUtil.isInitialized) {
+            add(FileUtil.dataDir.resolve("arch/tmp"))
+            add(FileUtil.dataDir.resolve("glibc/tmp"))
         }
+    }.distinctBy { it.absolutePath }
+
+    // Exact mapping first. This is the common case while the server instance is still alive.
+    tmpRoots.forEach { root ->
+        val candidate = File(root, relative)
+        if (candidate.exists()) return candidate
     }
 
-    // Also try recursive search in common tmp dirs as last resort
-    listOf(
-        "/data/data/org.cosmicide/files/arch/tmp",
-        "/data/data/org.cosmicide/files/glibc/tmp",
-        "/data/user/0/org.cosmicide/files/arch/tmp",
-        "/data/user/0/org.cosmicide/files/glibc/tmp"
-    ).forEach { base ->
-        val baseDir = File(base)
-        if (!baseDir.exists()) return@forEach
-        val matches = findAllBySuffix(baseDir, relative)
-        if (matches.isNotEmpty()) {
-            return matches.first()
-        }
-        val nameMatches = findAll(baseDir, relative.substringAfterLast('/'))
-        if (nameMatches.isNotEmpty()) {
-            // pick one that ends with the full relative path suffix
-            val match = nameMatches.firstOrNull { it.absolutePath.replace('\\', '/').endsWith(relative) }
-            if (match != null) return match
-            // else just pick first match as last resort
-            return nameMatches.first()
-        }
+    // Language servers stamp a per-instance directory under /tmp. After a restart that prefix is
+    // gone, so fall back to matching the tail of the path inside the same tmp root.
+    tmpRoots.forEach { root ->
+        if (!root.isDirectory) return@forEach
+        findAllBySuffix(root, relative)?.let { return it }
+        val nameMatches = findAll(root, relative.substringAfterLast('/'))
+        nameMatches.firstOrNull { it.absolutePath.replace('\\', '/').endsWith(relative) }
+            ?.let { return it }
+        nameMatches.firstOrNull()?.let { return it }
     }
 
     return file
 }
 
-private fun findAllBySuffix(dir: File, suffix: String): List<File> {
-    if (!dir.exists() || !dir.isDirectory) return emptyList()
-    val result = mutableListOf<File>()
-    try {
-        dir.listFiles()?.forEach { child ->
-            if (child.isDirectory) {
-                result.addAll(findAllBySuffix(child, suffix))
-            } else if (child.isFile) {
-                if (child.absolutePath.replace('\\', '/').endsWith(suffix)) {
-                    result.add(child)
-                }
-            }
-        }
-    } catch (_: Exception) {
-    }
-    return result
-}
-
-private fun findFile(dir: File, name: String): File? {
-    if (!dir.exists() || !dir.isDirectory) return null
-    val direct = File(dir, name)
-    if (direct.exists()) return direct
-    dir.listFiles()?.forEach { child ->
+private fun findAllBySuffix(dir: File, suffix: String): File? {
+    if (!dir.isDirectory) return null
+    val children = runCatching { dir.listFiles() }.getOrNull() ?: return null
+    for (child in children) {
         if (child.isDirectory) {
-            val found = findFile(child, name)
-            if (found != null) return found
+            findAllBySuffix(child, suffix)?.let { return it }
+        } else if (child.isFile && child.absolutePath.replace('\\', '/').endsWith(suffix)) {
+            return child
         }
     }
     return null

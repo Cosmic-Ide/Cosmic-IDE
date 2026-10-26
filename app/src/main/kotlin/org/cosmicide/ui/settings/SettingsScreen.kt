@@ -67,10 +67,8 @@ fun SettingsScreen(
     val categories = remember {
         listOf(
             SettingsCategory.Editor,
-            SettingsCategory.Compiler,
             SettingsCategory.Extensions,
             SettingsCategory.Terminal,
-            SettingsCategory.Toolchains,
             SettingsCategory.About
         )
     }
@@ -182,13 +180,6 @@ sealed class SettingsCategory(
         Icons.Rounded.Code
     )
 
-    data object Compiler : SettingsCategory(
-        SettingsDestination.COMPILER,
-        "Compiler",
-        "Configure compiler options and build toolchains",
-        Icons.Rounded.Build
-    )
-
     data object Extensions : SettingsCategory(
         SettingsDestination.EXTENSIONS,
         "Extensions",
@@ -201,13 +192,6 @@ sealed class SettingsCategory(
         "Terminal",
         "Configure shell, fonts, and terminal behaviors",
         Icons.Rounded.Terminal
-    )
-
-    data object Toolchains : SettingsCategory(
-        SettingsDestination.TOOLCHAINS,
-        "Toolchains & SDKs",
-        "Manage installed JDKs and native toolchains",
-        Icons.Rounded.Hardware
     )
 
     data object About : SettingsCategory(

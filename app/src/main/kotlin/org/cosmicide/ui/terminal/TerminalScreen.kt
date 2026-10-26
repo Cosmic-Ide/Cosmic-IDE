@@ -68,8 +68,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.cosmicide.R
-import org.cosmicide.common.Prefs
-import org.cosmicide.util.jdksDir
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -89,7 +87,6 @@ fun TerminalScreen(
     val colorScheme = MaterialTheme.colorScheme
     val isDark = isSystemInDarkTheme()
 
-    val jdkDir = remember { appContext.jdksDir().resolve(Prefs.currentJDK) }
     val terminalWorkingDir = remember(workingDir) { workingDir ?: appContext.filesDir }
     val terminalTypeface = remember(context, terminalFontResId) {
         ResourcesCompat.getFont(context, terminalFontResId) ?: Typeface.MONOSPACE
@@ -108,7 +105,6 @@ fun TerminalScreen(
             commandLine = initialCommand,
             workingDir = terminalWorkingDir,
             setup = setup,
-            jdkDir = jdkDir,
             typeface = terminalTypeface,
             textSizeDp = { currentTextSizeDp },
             onTextSizeChanged = { currentTextSizeDp = it },
@@ -581,7 +577,6 @@ private fun createTerminalUiSession(
     commandLine: String,
     workingDir: File,
     setup: Boolean,
-    jdkDir: File,
     typeface: Typeface,
     textSizeDp: () -> Int,
     onTextSizeChanged: (Int) -> Unit,
@@ -607,7 +602,6 @@ private fun createTerminalUiSession(
         commandLine = commandLine,
         workingDir = workingDir,
         setup = setup,
-        jdkDir = jdkDir,
         terminalView = terminalView,
         modifierLatch = session.modifierLatch,
         scope = scope,

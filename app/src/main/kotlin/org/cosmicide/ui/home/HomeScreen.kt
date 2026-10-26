@@ -221,6 +221,16 @@ fun HomeScreen(
                     )
                 }
             } else {
+                val projectActionMap = remember(actionProviders, projects) {
+                    projects.associateWith { project ->
+                        actionProviders.flatMap { provider ->
+                            provider.actions(project).map { action ->
+                                ProjectActionContribution(provider, action, project)
+                            }
+                        }
+                    }
+                }
+
                 PullToRefreshBox(
                     isRefreshing = isLoading,
                     onRefresh = { viewModel.loadProjects() },
@@ -240,17 +250,15 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         itemsIndexed(
-                            projects,
-                            key = { _, project -> project.root.absolutePath }) { index, project ->
+                            items = projects,
+                            key = { _, project -> project.root.absolutePath },
+                            contentType = { _, _ -> "project_card" }
+                        ) { index, project ->
                             ProjectCard(
                                 project = project,
                                 index = index,
                                 totalCount = projects.size,
-                                pluginActions = actionProviders.flatMap { provider ->
-                                    provider.actions(project).map { action ->
-                                        ProjectActionContribution(provider, action, project)
-                                    }
-                                },
+                                pluginActions = projectActionMap[project].orEmpty(),
                                 onPluginAction = { selectedProjectAction = it },
                                 onChangeIcon = { onChangeIcon(project) },
                                 onResetIcon = { onResetIcon(project) },
@@ -295,7 +303,11 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    itemsIndexed(creationProviders) { index, provider ->
+                    itemsIndexed(
+                        items = creationProviders,
+                        key = { _, provider -> provider.id },
+                        contentType = { _, _ -> "creation_provider" }
+                    ) { index, provider ->
                         SegmentedListItem(
                             onClick = {
                                 showCreationProviders = false

@@ -22,36 +22,4 @@ class FileUtilTest {
             root.deleteRecursively()
         }
     }
-
-    @Test
-    fun `jdk permission repair reports missing installations`() {
-        val root = Files.createTempDirectory("cosmic-jdk-missing").toFile()
-        try {
-            assertFalse(repairJdkExecutablePermissions(root.resolve("missing")))
-        } finally {
-            root.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `jdk permission repair makes launchers executable`() {
-        val root = Files.createTempDirectory("cosmic-jdk-permissions").toFile()
-        try {
-            val jdk = root.resolve("jdk").apply { mkdirs() }
-            val java = jdk.resolve("bin/java").apply {
-                parentFile?.mkdirs()
-                writeText("#!/bin/sh\n")
-                setExecutable(false, false)
-            }
-            jdk.resolve("bin/javac").apply { writeText("compiler"); setExecutable(false, false) }
-            jdk.resolve("lib/jexec").apply { parentFile?.mkdirs(); writeText("exec") }
-
-            assertTrue(repairJdkExecutablePermissions(jdk))
-            assertTrue(java.canExecute())
-            assertTrue(jdk.resolve("bin/javac").canExecute())
-            assertTrue(jdk.resolve("lib/jexec").canExecute())
-        } finally {
-            root.deleteRecursively()
-        }
-    }
 }

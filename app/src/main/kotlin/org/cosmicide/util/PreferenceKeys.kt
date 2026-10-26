@@ -9,8 +9,6 @@ package org.cosmicide.util
 
 object PreferenceKeys {
 
-    const val COMPILER_CURRENT_JDK = "current_jdk"
-
     // Editor
     const val EDITOR_FONT_SIZE = "font_size"
     const val EDITOR_TAB_SIZE = "tab_size"

@@ -35,7 +35,6 @@ internal class TerminalController(
     private val commandArguments: List<String>? = null,
     private val workingDir: File,
     private val setup: Boolean = false,
-    private val jdkDir: File,
     private val environmentOverrides: Map<String, String> = emptyMap(),
     private val terminalView: TerminalView,
     private val modifierLatch: TerminalModifierLatch,
@@ -136,30 +135,6 @@ internal class TerminalController(
         return true
     }
 
-    fun writeInputText(text: String) {
-        val ctrlDown = modifierLatch.ctrl
-        val altDown = modifierLatch.alt
-
-        if (!ctrlDown && !altDown) {
-            write(text)
-            return
-        }
-
-        var index = 0
-        while (index < text.length) {
-            val codePoint = Character.codePointAt(text, index)
-
-            writeTerminalCodePoint(
-                prependEscape = altDown,
-                codePoint = codePoint.toTerminalCodePoint(ctrlDown)
-            )
-
-            index += Character.charCount(codePoint)
-        }
-
-        clearModifierLatch(ctrlDown, altDown)
-    }
-
     fun handleKeyCode(
         keyCode: Int,
         ctrlPressed: Boolean = false,
@@ -257,7 +232,6 @@ internal class TerminalController(
                     commandArguments = commandArguments,
                     workingDir = workingDir,
                     setup = setup,
-                    jdkDir = jdkDir,
                     environmentOverrides = environmentOverrides,
                     rows = initialGeometry.rows,
                     columns = initialGeometry.columns
@@ -404,19 +378,18 @@ internal class TerminalController(
                 installSelectionMenuHook()
             } catch (error: Throwable) {
                 hooksInstalled.set(false)
-                throw error
+                android.util.Log.e("TerminalController", "Failed to install terminal hooks", error)
             }
         }
 
         private fun installTerminalInputHooks() {
+            val inputCodePointMethod = TerminalView::class.java.declaredMethods.firstOrNull {
+                it.name == "inputCodePoint"
+            } ?: return
+
             HookManager.registerHook(object : Hook(
                 method = "inputCodePoint",
-                argTypes = arrayOf(
-                    Int::class.javaPrimitiveType!!,
-                    Int::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!,
-                    Boolean::class.javaPrimitiveType!!
-                ),
+                argTypes = inputCodePointMethod.parameterTypes,
                 type = TerminalView::class.java
             ) {
                 override fun before(param: Pine.CallFrame) {
@@ -424,9 +397,19 @@ internal class TerminalController(
                     if (view.mTermSession != null) return
 
                     val controller = controllerFor(view) ?: return
-                    val codePoint = param.args[1] as Int
-                    val ctrlDown = (param.args[2] as Boolean) || view.mClient.readControlKey()
-                    val altDown = (param.args[3] as Boolean) || view.mClient.readAltKey()
+                    val (codePoint, ctrlDown, altDown) = if (param.args.size == 3) {
+                        val cp = param.args[0] as Int
+                        val ctrl = (param.args[1] as Boolean) || view.mClient.readControlKey()
+                        val alt = (param.args[2] as Boolean) || view.mClient.readAltKey()
+                        Triple(cp, ctrl, alt)
+                    } else if (param.args.size == 4) {
+                        val cp = param.args[1] as Int
+                        val ctrl = (param.args[2] as Boolean) || view.mClient.readControlKey()
+                        val alt = (param.args[3] as Boolean) || view.mClient.readAltKey()
+                        Triple(cp, ctrl, alt)
+                    } else {
+                        return
+                    }
 
                     controller.writeTerminalCodePoint(
                         prependEscape = altDown,
@@ -437,71 +420,101 @@ internal class TerminalController(
                 }
             })
 
-            HookManager.registerHook(object : Hook(
-                method = "handleKeyCode",
-                argTypes = arrayOf(
-                    Int::class.javaPrimitiveType!!,
-                    Int::class.javaPrimitiveType!!
-                ),
-                type = TerminalView::class.java
-            ) {
-                override fun before(param: Pine.CallFrame) {
-                    val view = param.thisObject as? TerminalView ?: return
-                    if (view.mTermSession != null) return
+            val handleKeyCodeMethod = TerminalView::class.java.declaredMethods.firstOrNull {
+                it.name == "handleKeyCode" && it.parameterTypes.size == 2
+            }
+            if (handleKeyCodeMethod != null) {
+                HookManager.registerHook(object : Hook(
+                    method = "handleKeyCode",
+                    argTypes = handleKeyCodeMethod.parameterTypes,
+                    type = TerminalView::class.java
+                ) {
+                    override fun before(param: Pine.CallFrame) {
+                        val view = param.thisObject as? TerminalView ?: return
+                        if (view.mTermSession != null) return
 
-                    val controller = controllerFor(view) ?: return
-                    val keyCode = param.args[0] as Int
-                    val keyMod = param.args[1] as Int
-                    val term = view.mEmulator
+                        val controller = controllerFor(view) ?: return
+                        val keyCode = param.args[0] as Int
+                        val keyMod = param.args[1] as Int
+                        val term = view.mEmulator
 
-                    if (term == null) {
-                        param.result = false
-                        return
-                    }
+                        if (term == null) {
+                            param.result = false
+                            return
+                        }
 
-                    term.setCursorBlinkState(true)
+                        term.setCursorBlinkState(true)
 
-                    if (view.handleKeyCodeAction(keyCode, keyMod)) {
+                        val code = KeyHandler.getCode(
+                            keyCode,
+                            keyMod,
+                            term.isCursorKeysApplicationMode,
+                            term.isKeypadApplicationMode
+                        )
+
+                        if (code == null) {
+                            param.result = false
+                            return
+                        }
+
+                        controller.write(code)
                         param.result = true
-                        return
                     }
-
-                    val code = KeyHandler.getCode(
-                        keyCode,
-                        keyMod,
-                        term.isCursorKeysApplicationMode,
-                        term.isKeypadApplicationMode
-                    )
-
-                    if (code == null) {
-                        param.result = false
-                        return
-                    }
-
-                    controller.write(code)
-                    param.result = true
-                }
-            })
+                })
+            }
         }
 
         private fun installSelectionMenuHook() {
             val controllerClass = TextSelectionCursorController::class.java
-            val getSelectedTextMethod = controllerClass
-                .getDeclaredMethod("getSelectedText")
-                .apply { isAccessible = true }
-            val terminalViewField = controllerClass
-                .getDeclaredField("terminalView")
-                .apply { isAccessible = true }
+            val getSelectedTextMethod = try {
+                controllerClass.getDeclaredMethod("getSelectedText").apply { isAccessible = true }
+            } catch (_: NoSuchMethodException) {
+                null
+            }
+            val getSelectorsMethod = try {
+                controllerClass.getDeclaredMethod("getSelectors", IntArray::class.java).apply { isAccessible = true }
+            } catch (_: NoSuchMethodException) {
+                null
+            }
+            val terminalViewField = try {
+                controllerClass.getDeclaredField("terminalView").apply { isAccessible = true }
+            } catch (_: NoSuchFieldException) {
+                null
+            } ?: return
 
-            fun outerController(callbackObject: Any): Any {
-                val field = callbackObject.javaClass.getDeclaredField("this$0").apply {
-                    isAccessible = true
+            fun outerController(callbackObject: Any): Any? {
+                return try {
+                    val field = callbackObject.javaClass.getDeclaredField("this$0").apply {
+                        isAccessible = true
+                    }
+                    field.get(callbackObject)
+                } catch (_: Throwable) {
+                    null
                 }
-                return field.get(callbackObject)!!
             }
 
-            fun selectedText(selectionController: Any): String {
-                return getSelectedTextMethod.invoke(selectionController) as? String ?: ""
+            fun selectedText(selectionController: Any, view: TerminalView): String {
+                if (getSelectedTextMethod != null) {
+                    try {
+                        val text = getSelectedTextMethod.invoke(selectionController) as? String
+                        if (!text.isNullOrEmpty()) return text
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (getSelectorsMethod != null) {
+                    try {
+                        val selectors = IntArray(4)
+                        getSelectorsMethod.invoke(selectionController, selectors)
+                        val emulator = view.mEmulator ?: return ""
+                        val selY1 = selectors[0]
+                        val selY2 = selectors[1]
+                        val selX1 = selectors[2]
+                        val selX2 = selectors[3]
+                        return emulator.getSelectedText(selX1, selY1, selX2, selY2)?.trim() ?: ""
+                    } catch (_: Throwable) {
+                    }
+                }
+                return ""
             }
 
             val targetClassNames = listOf(
@@ -519,7 +532,7 @@ internal class TerminalController(
                     ) {
                         override fun before(param: Pine.CallFrame) {
                             val thisObj = param.thisObject ?: return
-                            val selectionController = outerController(thisObj)
+                            val selectionController = outerController(thisObj) ?: return
                             val view = terminalViewField.get(selectionController) as? TerminalView
                                 ?: return
                             val controller = controllerFor(view) ?: return
@@ -528,7 +541,7 @@ internal class TerminalController(
                             when (item.itemId) {
                                 1 -> {
                                     controller.terminalOutput.onCopyTextToClipboard(
-                                        selectedText(selectionController)
+                                        selectedText(selectionController, view)
                                     )
                                     view.stopTextSelectionMode()
                                     param.result = true
@@ -555,7 +568,6 @@ private fun createTerminalConfig(
     commandArguments: List<String>? = null,
     workingDir: File,
     setup: Boolean,
-    jdkDir: File,
     environmentOverrides: Map<String, String> = emptyMap(),
     rows: Int,
     columns: Int
@@ -569,10 +581,8 @@ private fun createTerminalConfig(
         throw IllegalArgumentException("No command provided")
     }
 
-    val pathEntries = LinuxProcessRunner.toolchainPathEntries(
-        context = context,
-        jdkDir = jdkDir,
-        setup = setup
+    val pathEntries = LinuxProcessRunner.getPathEntries(
+        context.filesDir.resolve("arch")
     )
 
     val binary = LinuxProcessRunner.resolveExecutable(
@@ -586,10 +596,7 @@ private fun createTerminalConfig(
         arguments = commandParts.drop(1),
         workingDir = workingDir,
         setup = setup,
-        environmentOverrides = LinuxProcessRunner.toolchainEnvironment(
-            jdkDir,
-            context.filesDir.resolve("arch")
-        ) + environmentOverrides,
+        environmentOverrides = environmentOverrides,
         pathEntries = pathEntries,
         usePty = true,
         terminalRows = rows,

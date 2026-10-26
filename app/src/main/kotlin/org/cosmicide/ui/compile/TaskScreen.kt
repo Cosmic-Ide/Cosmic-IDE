@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.view.TerminalView
-import org.cosmicide.common.Prefs
 import org.cosmicide.ui.terminal.BasicTerminalViewClient
 import org.cosmicide.ui.terminal.ExtraKeysBar
 import org.cosmicide.ui.terminal.MaxTerminalTextSizeDp
@@ -29,7 +28,6 @@ import org.cosmicide.ui.terminal.MinTerminalTextSizeDp
 import org.cosmicide.ui.terminal.TerminalController
 import org.cosmicide.ui.terminal.TerminalModifierLatch
 import org.cosmicide.ui.terminal.applyTerminalColors
-import org.cosmicide.util.jdksDir
 import java.io.File
 
 @Composable
@@ -77,7 +75,6 @@ internal fun CommandTerminal(
                 commandLine = commandLine,
                 commandArguments = commandArguments,
                 workingDir = workingDirectory,
-                jdkDir = context.applicationContext.jdksDir().resolve(Prefs.currentJDK),
                 environmentOverrides = environmentOverrides,
                 terminalView = terminalView,
                 modifierLatch = modifierLatch,

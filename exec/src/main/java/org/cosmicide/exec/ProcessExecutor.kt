@@ -1,9 +1,7 @@
 package org.cosmicide.exec
 
 import android.content.Context
-import org.cosmicide.common.Prefs
 import org.cosmicide.exec.linux.LinuxProcessRunner
-import org.cosmicide.util.jdksDir
 import java.io.File
 
 /**
@@ -27,8 +25,7 @@ object ProcessExecutor {
         environmentOverrides: Map<String, String> = emptyMap()
     ): Process {
         val appContext = context.applicationContext
-        val jdkDir = appContext.jdksDir().resolve(Prefs.currentJDK)
-        val pathEntries = LinuxProcessRunner.toolchainPathEntries(appContext, jdkDir)
+        val pathEntries = LinuxProcessRunner.getPathEntries(appContext.filesDir.resolve("arch"))
 
         val binary = LinuxProcessRunner.resolveExecutable(
             commandName = command,
@@ -40,18 +37,11 @@ object ProcessExecutor {
             binary = binary,
             arguments = args,
             workingDir = workingDir,
-            environmentOverrides = toolchainEnvironment(appContext, jdkDir) + environmentOverrides,
+            environmentOverrides = environmentOverrides,
             pathEntries = pathEntries,
             redirectErrorStream = redirectErrorStream
         )
 
         return LinuxProcessRunner.start(appContext, runnerConfig)
-    }
-
-    private fun toolchainEnvironment(context: Context, jdkDir: File): Map<String, String> {
-        return LinuxProcessRunner.toolchainEnvironment(
-            jdkDir,
-            context.filesDir.resolve("arch")
-        )
     }
 }

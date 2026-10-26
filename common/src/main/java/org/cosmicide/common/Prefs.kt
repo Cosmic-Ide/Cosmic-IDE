@@ -30,9 +30,6 @@ object Prefs {
     val appTheme: String
         get() = prefs.getString("app_theme", "auto") ?: "auto"
 
-    val currentJDK: String
-        get() = prefs.getString("current_jdk", "system") ?: "system"
-
     val stickyScroll: Boolean
         get() = prefs.getBoolean("sticky_scroll", false)
 
@@ -109,9 +106,6 @@ object Prefs {
 
     val clientName: String
         get() = prefs.getString("client_name", null)?.replace(" ", "") ?: Build.ID
-
-    val backupToFs: Boolean
-        get() = prefs.getBoolean("backup_to_fs", false)
 }
 
 internal fun parseIntPreference(value: String?, default: Int): Int =

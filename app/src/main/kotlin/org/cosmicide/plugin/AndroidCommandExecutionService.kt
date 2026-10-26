@@ -14,14 +14,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.cosmicide.common.AppDispatchers
-import org.cosmicide.common.Prefs
 import org.cosmicide.exec.ProcessExecutor
 import org.cosmicide.exec.linux.LinuxProcessRunner
 import org.cosmicide.project.CommandExecutionService
 import org.cosmicide.project.CommandRequest
 import org.cosmicide.project.CommandResult
 import org.cosmicide.project.ToolProcessService
-import org.cosmicide.util.jdksDir
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -32,11 +30,10 @@ internal class AndroidCommandExecutionService(context: Context) :
 
     override fun isCommandAvailable(command: String, workingDirectory: File): Boolean {
         return runCatching {
-            val jdkDirectory = appContext.jdksDir().resolve(Prefs.currentJDK)
             LinuxProcessRunner.resolveExecutable(
                 commandName = command,
                 workingDir = workingDirectory,
-                pathEntries = LinuxProcessRunner.toolchainPathEntries(appContext, jdkDirectory)
+                pathEntries = LinuxProcessRunner.getPathEntries(appContext.filesDir.resolve("arch"))
             ).isFile
         }.getOrDefault(false)
     }
@@ -92,8 +89,8 @@ internal class AndroidCommandExecutionService(context: Context) :
         }
 
         // Wrap all commands in bash with -l (login) flag to load startup files.
-        // The .bash_profile created by LinuxProcessRunner includes a bridge that sources .bashrc,
-        // so a login shell will load both .bash_profile and .bashrc.
+        // The .bash_profile bridge created by LinuxProcessRunner sources .profile and .bashrc,
+        // dynamically loading all user shell environments, toolchains, and scripts beforehand.
         // Append " && exit" to ensure the shell terminates properly.
         val escapedCommand = escapeForBashDoubleQuotes(request.command)
         val escapedArgs = if (request.arguments.isNotEmpty()) {

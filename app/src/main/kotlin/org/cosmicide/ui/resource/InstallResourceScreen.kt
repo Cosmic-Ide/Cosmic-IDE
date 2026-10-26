@@ -44,7 +44,7 @@ import org.cosmicide.util.restoreSymlinksFromManifest
 
 @Composable
 fun InstallResourcesScreen(
-    onMoveToJdkManager: () -> Unit
+    onComplete: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
@@ -81,9 +81,9 @@ fun InstallResourcesScreen(
             }
 
             statusText = "Core runtime initialized!"
-            progressDetailsText = "Continue by selecting a JDK toolchain."
+            progressDetailsText = "Complete."
             isRunning = false
-            onMoveToJdkManager()
+            onComplete()
         }
         Unit
     }

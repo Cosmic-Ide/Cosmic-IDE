@@ -455,7 +455,7 @@ private fun ProjectSyncTab(
             EmbeddedCommand(
                 project = project,
                 command = "bash",
-                arguments = listOf("-lc", command.command),
+                arguments = projectCommandShellArguments(command.command),
                 onExit = { exitCode ->
                     onStatusChange(if (exitCode == 0) "Finished" else "Exited ($exitCode)")
                 },

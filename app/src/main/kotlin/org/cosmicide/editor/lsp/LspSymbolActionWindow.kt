@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -98,6 +100,8 @@ import kotlinx.coroutines.withContext
 import org.cosmicide.editor.navigation.EditorNavigationCoordinator
 import org.cosmicide.editor.navigation.NavigationTarget
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams
+import org.eclipse.lsp4j.CallHierarchyIncomingCall
+import org.eclipse.lsp4j.CallHierarchyOutgoingCall
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.ExecuteCommandParams
@@ -290,6 +294,18 @@ class LspSymbolActionWindow(
                 if (caps.supportsHover()) LspNavigationService.queryHover(lspEditor, line, column)
                 else null
             }
+            val callHierarchyDeferred = async(Dispatchers.IO) {
+                if (caps.supportsCallHierarchy()) {
+                    val items = LspNavigationService.prepareCallHierarchy(lspEditor, line, column)
+                    val incoming = mutableListOf<CallHierarchyIncomingCall>()
+                    val outgoing = mutableListOf<CallHierarchyOutgoingCall>()
+                    for (item in items) {
+                        incoming.addAll(LspNavigationService.queryIncomingCalls(lspEditor, item))
+                        outgoing.addAll(LspNavigationService.queryOutgoingCalls(lspEditor, item))
+                    }
+                    Pair(incoming, outgoing)
+                } else Pair(emptyList<CallHierarchyIncomingCall>(), emptyList<CallHierarchyOutgoingCall>())
+            }
 
             val defs = defDeferred.await()
             val decls = declDeferred.await()
@@ -298,6 +314,7 @@ class LspSymbolActionWindow(
             val refs = refDeferred.await()
             val cas = caDeferred.await()
             val hover = hoverDeferred.await()
+            val (incoming, outgoing) = callHierarchyDeferred.await()
 
             // Servers often answer definition, declaration, type definition and implementation
             // with the same destination. Keep the most specific section (definition first) and
@@ -321,6 +338,8 @@ class LspSymbolActionWindow(
                     implementations = distinctImpls,
                     typeDefinitions = distinctTypeDefs,
                     references = distinctRefs,
+                    incomingCalls = incoming,
+                    outgoingCalls = outgoing,
                     codeActions = cas
                 )
             }
@@ -480,6 +499,8 @@ data class SymbolDetailsState(
     val implementations: List<LspNavTarget> = emptyList(),
     val typeDefinitions: List<LspNavTarget> = emptyList(),
     val references: List<LspNavTarget> = emptyList(),
+    val incomingCalls: List<CallHierarchyIncomingCall> = emptyList(),
+    val outgoingCalls: List<CallHierarchyOutgoingCall> = emptyList(),
     val codeActions: List<Either<Command, CodeAction>> = emptyList(),
     val canRename: Boolean = false,
     val isRenaming: Boolean = false,
@@ -488,7 +509,9 @@ data class SymbolDetailsState(
     val isEmpty: Boolean
         get() = !isLoading && hoverDoc.isNullOrBlank() && definitions.isEmpty() &&
                 declarations.isEmpty() && implementations.isEmpty() &&
-                typeDefinitions.isEmpty() && references.isEmpty() && codeActions.isEmpty() && !canRename
+                typeDefinitions.isEmpty() && references.isEmpty() &&
+                incomingCalls.isEmpty() && outgoingCalls.isEmpty() &&
+                codeActions.isEmpty() && !canRename
 }
 
 @Composable
@@ -628,6 +651,34 @@ private fun SymbolActionCard(
                         title = "Find Usages",
                         icon = Icons.Filled.Hub,
                         targets = state.references,
+                        onTargetClick = onTargetClick
+                    )
+
+                    val incomingTargets = remember(state.incomingCalls) {
+                        state.incomingCalls.map { call ->
+                            val f = LspNavigationService.uriToFile(call.from.uri)
+                            val r = call.fromRanges.firstOrNull() ?: call.from.range
+                            LspNavTarget(call.from.uri, r, f, "caller: ${call.from.name}")
+                        }
+                    }
+                    val outgoingTargets = remember(state.outgoingCalls) {
+                        state.outgoingCalls.map { call ->
+                            val f = LspNavigationService.uriToFile(call.to.uri)
+                            val r = call.fromRanges.firstOrNull() ?: call.to.range
+                            LspNavTarget(call.to.uri, r, f, "calls: ${call.to.name}")
+                        }
+                    }
+
+                    NavigationGroup(
+                        title = "Callers (Incoming Calls)",
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        targets = incomingTargets,
+                        onTargetClick = onTargetClick
+                    )
+                    NavigationGroup(
+                        title = "Callees (Outgoing Calls)",
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        targets = outgoingTargets,
                         onTargetClick = onTargetClick
                     )
 

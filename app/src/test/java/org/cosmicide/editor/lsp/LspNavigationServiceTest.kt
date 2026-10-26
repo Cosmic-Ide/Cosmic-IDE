@@ -40,6 +40,11 @@ class LspNavigationServiceTest {
         assertFalse(emptyCaps.supportsRename())
         assertFalse(emptyCaps.supportsCodeAction())
         assertFalse(emptyCaps.supportsHover())
+        assertFalse(emptyCaps.supportsWorkspaceSymbol())
+        assertFalse(emptyCaps.supportsDocumentSymbol())
+        assertFalse(emptyCaps.supportsCallHierarchy())
+        assertFalse(emptyCaps.supportsInlayHints())
+        assertFalse(emptyCaps.supportsSemanticTokens())
         assertFalse(emptyCaps.hasAnySymbolAction())
 
         val fullCaps = ServerCapabilities().apply {
@@ -51,6 +56,11 @@ class LspNavigationServiceTest {
             renameProvider = Either.forLeft(true)
             codeActionProvider = Either.forLeft(true)
             hoverProvider = Either.forLeft(true)
+            workspaceSymbolProvider = Either.forLeft(true)
+            documentSymbolProvider = Either.forLeft(true)
+            callHierarchyProvider = Either.forLeft(true)
+            inlayHintProvider = Either.forLeft(true)
+            semanticTokensProvider = org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions()
         }
 
         assertTrue(fullCaps.supportsDefinition())
@@ -61,6 +71,11 @@ class LspNavigationServiceTest {
         assertTrue(fullCaps.supportsRename())
         assertTrue(fullCaps.supportsCodeAction())
         assertTrue(fullCaps.supportsHover())
+        assertTrue(fullCaps.supportsWorkspaceSymbol())
+        assertTrue(fullCaps.supportsDocumentSymbol())
+        assertTrue(fullCaps.supportsCallHierarchy())
+        assertTrue(fullCaps.supportsInlayHints())
+        assertTrue(fullCaps.supportsSemanticTokens())
         assertTrue(fullCaps.hasAnySymbolAction())
     }
 
@@ -131,5 +146,68 @@ class LspNavigationServiceTest {
 
         EditorNavigationCoordinator.navigateTo = null
         assertFalse(EditorNavigationCoordinator.navigate(NavigationTarget(testFile, 0, 0)))
+    }
+
+    @Test
+    fun `decodeSemanticTokens decodes delta encoded 5-tuples correctly`() {
+        // [deltaLine, deltaStartChar, length, tokenTypeIdx, tokenModifiersBitmask]
+        // Token 1: line 2, col 4, len 5, type 1 ("class"), modifier bit 0 ("declaration")
+        // Token 2: same line (+0), col +7 (=11), len 8, type 11 ("function"), modifier bit 1 ("definition")
+        val data = listOf(
+            2, 4, 5, 1, 1,
+            0, 7, 8, 11, 2
+        )
+        val decoded = LspNavigationService.decodeSemanticTokens(
+            data,
+            LspNavigationService.SEMANTIC_TOKEN_TYPES,
+            LspNavigationService.SEMANTIC_TOKEN_MODIFIERS
+        )
+
+        assertEquals(2, decoded.size)
+        assertEquals(2, decoded[0].line)
+        assertEquals(4, decoded[0].startChar)
+        assertEquals(5, decoded[0].length)
+        assertEquals("class", decoded[0].tokenType)
+        assertEquals(listOf("declaration"), decoded[0].tokenModifiers)
+
+        assertEquals(2, decoded[1].line)
+        assertEquals(11, decoded[1].startChar)
+        assertEquals(8, decoded[1].length)
+        assertEquals("function", decoded[1].tokenType)
+        assertEquals(listOf("definition"), decoded[1].tokenModifiers)
+    }
+
+    @Test
+    fun `findEnclosingSymbolPath resolves hierarchical nesting`() {
+        val methodSym = LspDocumentSymbolItem(
+            name = "doWork",
+            detail = "() -> Unit",
+            kind = org.eclipse.lsp4j.SymbolKind.Method,
+            range = Range(Position(10, 4), Position(25, 5)),
+            selectionRange = Range(Position(10, 8), Position(10, 14))
+        )
+        val classSym = LspDocumentSymbolItem(
+            name = "WorkerClass",
+            detail = null,
+            kind = org.eclipse.lsp4j.SymbolKind.Class,
+            range = Range(Position(5, 0), Position(30, 1)),
+            selectionRange = Range(Position(5, 6), Position(5, 17)),
+            children = listOf(methodSym)
+        )
+
+        // Inside method
+        val path1 = org.cosmicide.ui.editor.findEnclosingSymbolPath(listOf(classSym), 15, 10)
+        assertEquals(2, path1.size)
+        assertEquals("WorkerClass", path1[0].name)
+        assertEquals("doWork", path1[1].name)
+
+        // Inside class but before method
+        val path2 = org.cosmicide.ui.editor.findEnclosingSymbolPath(listOf(classSym), 7, 2)
+        assertEquals(1, path2.size)
+        assertEquals("WorkerClass", path2[0].name)
+
+        // Outside class
+        val path3 = org.cosmicide.ui.editor.findEnclosingSymbolPath(listOf(classSym), 2, 0)
+        assertTrue(path3.isEmpty())
     }
 }

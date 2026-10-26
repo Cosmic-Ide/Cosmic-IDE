@@ -216,7 +216,7 @@ fun CodeEditor.disposeLspLanguage() {
     }
 }
 
-private object LspProjects {
+internal object LspProjects {
     private val projects = ConcurrentHashMap<String, LspProject>()
 
     fun forRoot(projectRoot: String): LspProject {
@@ -232,6 +232,15 @@ private object LspProjects {
         return projects.values.firstNotNullOfOrNull { project ->
             project.getEditor(uri)
         }
+    }
+
+    fun findActiveEditor(editor: CodeEditor? = null): LspEditor? {
+        if (editor != null) {
+            val found = editorsFor(editor).firstOrNull()
+            if (found != null) return found
+        }
+        return projects.values.flatMap(LspProject::getEditors).firstOrNull { it.isConnected }
+            ?: projects.values.flatMap(LspProject::getEditors).firstOrNull()
     }
 }
 

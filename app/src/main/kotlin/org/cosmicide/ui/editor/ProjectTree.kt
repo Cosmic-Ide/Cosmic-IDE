@@ -129,7 +129,11 @@ internal fun ProjectTreeView(
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(treeItems, key = { it.first.absolutePath }) { (file, depth) ->
+        items(
+            items = treeItems,
+            key = { it.first.absolutePath },
+            contentType = { if (it.first.isDirectory) "dir" else "file" }
+        ) { (file, depth) ->
             val isExpanded = expandedDirs.contains(file)
 
             Box(modifier = Modifier.fillMaxWidth()) {

@@ -15,9 +15,7 @@ import org.cosmicide.ui.editor.EditorScreen
 import org.cosmicide.ui.home.HomeScreen
 import org.cosmicide.ui.plugin.PluginScreenContent
 import org.cosmicide.ui.resource.InstallResourcesScreen
-import org.cosmicide.ui.resource.JdkSettingsPanel
 import org.cosmicide.ui.settings.AboutSettingsScreen
-import org.cosmicide.ui.settings.CompilerSettingsScreen
 import org.cosmicide.ui.settings.EditorSettingsScreen
 import org.cosmicide.ui.settings.ExtensionsSettingsScreen
 import org.cosmicide.ui.settings.ExtensionsSettingsTab
@@ -106,9 +104,6 @@ fun IDENavigation() {
                     SettingsDestination.EDITOR ->
                         EditorSettingsScreen(onBack = { backStack.removeLastOrNull() })
 
-                    SettingsDestination.COMPILER ->
-                        CompilerSettingsScreen(onBack = { backStack.removeLastOrNull() })
-
                     SettingsDestination.EXTENSIONS ->
                         ExtensionsSettingsScreen(
                             onBack = { backStack.removeLastOrNull() },
@@ -131,9 +126,6 @@ fun IDENavigation() {
                     SettingsDestination.TERMINAL ->
                         TerminalScreen(onNavigateBack = { backStack.removeLastOrNull() })
 
-                    SettingsDestination.TOOLCHAINS ->
-                        JdkSettingsPanel { backStack.removeLastOrNull() }
-
                     SettingsDestination.ABOUT -> AboutSettingsScreen(gotoResourceScreen = {
                         backStack.add(
                             TerminalSetupScreen
@@ -142,14 +134,6 @@ fun IDENavigation() {
                 }
             }
 
-            is JDKSettingsScreen -> NavEntry(key) {
-                JdkSettingsPanel(onDismissRequested = {
-                        backStack.removeLastOrNull()
-                        backStack.add(
-                            Home
-                        )
-                })
-            }
 
             is TerminalSetupScreen -> NavEntry(key) {
                 val setupScript = remember { ResourceUtil.prepareSetupScript() }

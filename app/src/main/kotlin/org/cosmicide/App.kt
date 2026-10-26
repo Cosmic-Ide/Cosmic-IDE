@@ -42,12 +42,14 @@ import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionKindCapabilities
 import org.eclipse.lsp4j.CodeActionLiteralSupportCapabilities
 import org.eclipse.lsp4j.ColorProviderCapabilities
+import org.eclipse.lsp4j.CallHierarchyCapabilities
 import org.eclipse.lsp4j.CompletionCapabilities
 import org.eclipse.lsp4j.CompletionItemCapabilities
 import org.eclipse.lsp4j.DefinitionCapabilities
 import org.eclipse.lsp4j.DiagnosticCapabilities
 import org.eclipse.lsp4j.DidChangeWatchedFilesCapabilities
 import org.eclipse.lsp4j.DocumentHighlightCapabilities
+import org.eclipse.lsp4j.DocumentSymbolCapabilities
 import org.eclipse.lsp4j.ExecuteCommandCapabilities
 import org.eclipse.lsp4j.FormattingCapabilities
 import org.eclipse.lsp4j.HoverCapabilities
@@ -59,19 +61,25 @@ import org.eclipse.lsp4j.PublishDiagnosticsCapabilities
 import org.eclipse.lsp4j.RangeFormattingCapabilities
 import org.eclipse.lsp4j.ReferencesCapabilities
 import org.eclipse.lsp4j.RenameCapabilities
+import org.eclipse.lsp4j.SemanticTokensCapabilities
+import org.eclipse.lsp4j.SemanticTokensClientCapabilitiesRequests
 import org.eclipse.lsp4j.ShowDocumentCapabilities
 import org.eclipse.lsp4j.ShowDocumentParams
 import org.eclipse.lsp4j.SignatureHelpCapabilities
 import org.eclipse.lsp4j.SignatureInformationCapabilities
 import org.eclipse.lsp4j.SymbolCapabilities
+import org.eclipse.lsp4j.SymbolKind
+import org.eclipse.lsp4j.SymbolKindCapabilities
 import org.eclipse.lsp4j.SynchronizationCapabilities
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
+import org.eclipse.lsp4j.TokenFormat
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.WindowClientCapabilities
 import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.WorkspaceEditCapabilities
 import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import top.canyie.pine.Pine
@@ -173,7 +181,9 @@ class App : Application() {
                     didChangeWatchedFiles = DidChangeWatchedFilesCapabilities()
                     executeCommand = ExecuteCommandCapabilities()
                     workspaceEdit = WorkspaceEditCapabilities()
-                    symbol = SymbolCapabilities()
+                    symbol = SymbolCapabilities().apply {
+                        symbolKind = SymbolKindCapabilities(SymbolKind.entries.toList())
+                    }
                     workspaceFolders = true
                     configuration = false
                 }
@@ -225,6 +235,25 @@ class App : Application() {
                         )
                     definition = DefinitionCapabilities(true, true)
                     documentHighlight = DocumentHighlightCapabilities()
+                    documentSymbol = DocumentSymbolCapabilities().apply {
+                        hierarchicalDocumentSymbolSupport = true
+                        symbolKind = SymbolKindCapabilities(SymbolKind.entries.toList())
+                    }
+                    callHierarchy = CallHierarchyCapabilities()
+                    semanticTokens = SemanticTokensCapabilities(
+                        SemanticTokensClientCapabilitiesRequests().apply { full = Either.forLeft(true) },
+                        listOf(
+                            "type", "class", "enum", "interface", "struct", "typeParameter",
+                            "parameter", "variable", "property", "enumMember", "event",
+                            "function", "method", "macro", "keyword", "modifier", "comment",
+                            "string", "number", "regexp", "operator"
+                        ),
+                        listOf(
+                            "declaration", "definition", "readonly", "static", "deprecated",
+                            "abstract", "async", "modification", "documentation", "defaultLibrary"
+                        ),
+                        listOf(TokenFormat.Relative)
+                    )
                     colorProvider = ColorProviderCapabilities()
                     inlayHint = InlayHintCapabilities()
                     formatting = FormattingCapabilities()

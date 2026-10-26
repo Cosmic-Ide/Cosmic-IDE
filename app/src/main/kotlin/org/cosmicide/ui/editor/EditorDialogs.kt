@@ -77,7 +77,7 @@ internal fun TasksDialog(
 
                 else -> {
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(tasks) { task ->
+                        items(tasks, key = { it }) { task ->
                             DropdownMenuItem(text = { Text(task) }, onClick = {
                                 onTaskSelected(task)
                                 onDismiss()
@@ -193,7 +193,7 @@ internal fun ProjectTasksDialog(
                     else -> {
                         LazyColumn(modifier = Modifier.fillMaxWidth()) {
                             groupedTasks.forEach { (group, groupTasks) ->
-                                item {
+                                item(key = "group:$group", contentType = "header") {
                                     Text(
                                         text = group,
                                         modifier = Modifier.padding(
@@ -204,7 +204,7 @@ internal fun ProjectTasksDialog(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                items(groupTasks) { task ->
+                                items(groupTasks, key = { it.id }, contentType = { "task" }) { task ->
                                     DropdownMenuItem(
                                         text = {
                                             Column {

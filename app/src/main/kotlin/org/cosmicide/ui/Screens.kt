@@ -34,15 +34,10 @@ data class SettingsCategoryScreen(
 @Serializable
 enum class SettingsDestination {
     EDITOR,
-    COMPILER,
     EXTENSIONS,
     TERMINAL,
-    TOOLCHAINS,
     ABOUT
 }
-
-@Serializable
-data object JDKSettingsScreen : Screen
 
 @Serializable
 data object TerminalSetupScreen : Screen

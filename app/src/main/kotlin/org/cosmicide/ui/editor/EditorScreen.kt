@@ -1,6 +1,7 @@
 package org.cosmicide.ui.editor
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,6 +103,8 @@ fun EditorScreen(
     val projectSessionServices = LocalAppContainer.current.projectSessionServices
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var drawerTab by rememberSaveable { mutableStateOf(DrawerTab.FILES) }
+    var showInFileSearch by rememberSaveable { mutableStateOf(false) }
     var toolWindowHeightDp by rememberSaveable(project.root.absolutePath) {
         mutableFloatStateOf(CollapsedEditorToolWindowHeightDp)
     }
@@ -274,8 +280,14 @@ fun EditorScreen(
                 if (target.file.absolutePath == file.absolutePath) {
                     val line = target.startLine.coerceIn(0, (session.editor.lineCount - 1).coerceAtLeast(0))
                     val col = target.startColumn.coerceIn(0, session.editor.text.getColumnCount(line))
+                    val endLine = target.endLine.coerceIn(0, (session.editor.lineCount - 1).coerceAtLeast(0))
+                    val endCol = target.endColumn.coerceIn(0, session.editor.text.getColumnCount(endLine))
                     session.editor.post {
-                        session.editor.setSelection(line, col, true)
+                        if (endLine > line || endCol > col) {
+                            session.editor.setSelectionRegion(line, col, endLine, endCol, true)
+                        } else {
+                            session.editor.setSelection(line, col, true)
+                        }
                     }
                     pendingNavigationTarget = null
                 }
@@ -295,19 +307,93 @@ fun EditorScreen(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet {
-                Text(
-                    text = "Project Explorer",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when (drawerTab) {
+                            DrawerTab.FILES -> "Project Explorer"
+                            DrawerTab.SEARCH_ALL -> "Find in Files"
+                            DrawerTab.SYMBOLS -> "Workspace Symbols"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { drawerTab = DrawerTab.FILES }) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = "Files",
+                                tint = if (drawerTab == DrawerTab.FILES) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { drawerTab = DrawerTab.SEARCH_ALL }) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Find in Files",
+                                tint = if (drawerTab == DrawerTab.SEARCH_ALL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { drawerTab = DrawerTab.SYMBOLS }) {
+                            Icon(
+                                imageVector = Icons.Default.Code,
+                                contentDescription = "Workspace Symbols",
+                                tint = if (drawerTab == DrawerTab.SYMBOLS) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider()
-                ProjectTreeView(rootDir = project.root, onFileClick = { file ->
-                    openFile(file)
-                    scope.launch { drawerState.close() }
-                }, onExecuteFile = {
-                    scope.launch { drawerState.close() }
-                })
+                when (drawerTab) {
+                    DrawerTab.FILES -> {
+                        ProjectTreeView(rootDir = project.root, onFileClick = { file ->
+                            openFile(file)
+                            scope.launch { drawerState.close() }
+                        }, onExecuteFile = {
+                            scope.launch { drawerState.close() }
+                        })
+                    }
+                    DrawerTab.SEARCH_ALL -> {
+                        WorkspaceTextSearchView(
+                            project = project,
+                            onNavigate = { file, line, col, length ->
+                                pendingNavigationTarget = org.cosmicide.editor.navigation.NavigationTarget(
+                                    file = file,
+                                    startLine = line,
+                                    startColumn = col,
+                                    endLine = line,
+                                    endColumn = col + length
+                                )
+                                openFile(file)
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+                    }
+                    DrawerTab.SYMBOLS -> {
+                        WorkspaceSymbolSearchView(
+                            project = project,
+                            activeEditor = activeEditorSession?.editor,
+                            onNavigate = { target ->
+                                val file = target.file ?: org.cosmicide.editor.lsp.LspNavigationService.uriToFile(target.uri)
+                                if (file != null) {
+                                    pendingNavigationTarget = org.cosmicide.editor.navigation.NavigationTarget(
+                                        file = file,
+                                        startLine = target.range.start.line,
+                                        startColumn = target.range.start.character,
+                                        endLine = target.range.end.line,
+                                        endColumn = target.range.end.character
+                                    )
+                                    openFile(file)
+                                }
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+                    }
+                }
             }
         },
         gesturesEnabled = drawerState.isOpen
@@ -328,6 +414,9 @@ fun EditorScreen(
                         onRunEditorAction = onRunEditorAction,
                         onOpenTerminal = {
                             openTerminalSession("Terminal", "bash", listOf("-i"))
+                        },
+                        onFindInFile = {
+                            showInFileSearch = !showInFileSearch
                         }
                     )
 
@@ -342,38 +431,29 @@ fun EditorScreen(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             divider = { HorizontalDivider() }) {
                             openFiles.forEach { file ->
-                                val isSelected = file == activeFile
-                                Tab(
-                                    selected = isSelected, onClick = { openFile(file) }) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(
-                                            start = 8.dp,
-                                            end = 8.dp,
-                                            bottom = 8.dp
-                                        )
-                                    ) {
-                                        Text(
-                                            file.name, style = MaterialTheme.typography.labelMedium
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        IconButton(
-                                            onClick = {
-                                                viewModel.closeTab(file, currentEditorContent())
-                                                editorSessions.remove(file)?.release()
-                                            }, modifier = Modifier.size(18.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = "Close Tab",
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                EditorFileTab(
+                                    file = file,
+                                    isSelected = file == activeFile,
+                                    onSelect = { openFile(file) },
+                                    onClose = {
+                                        viewModel.closeTab(file, currentEditorContent())
+                                        editorSessions.remove(file)?.release()
                                     }
-                                }
+                                )
                             }
                         }
                         HorizontalDivider(thickness = 0.5.dp)
+                    }
+
+                    if (activeFile != null && !isPreviewOnly) {
+                        val session = activeEditorSession
+                        if (session != null) {
+                            DocumentBreadcrumbBar(
+                                file = activeFile,
+                                editor = session.editor
+                            )
+                            HorizontalDivider(thickness = 0.5.dp)
+                        }
                     }
                 }
             },
@@ -419,7 +499,53 @@ fun EditorScreen(
                         }
                     }
                 )
+
+                if (showInFileSearch && activeFile != null && !isPreviewOnly) {
+                    InFileSearchBar(
+                        editor = activeEditorSession?.editor,
+                        onDismiss = { showInFileSearch = false },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
             }
         }
     }
 }
+
+private enum class DrawerTab {
+    FILES, SEARCH_ALL, SYMBOLS
+}
+
+@Composable
+private fun EditorFileTab(
+    file: File,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Tab(
+        selected = isSelected,
+        onClick = onSelect,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+        ) {
+            Text(file.name, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(18.dp)
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Close Tab",
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+

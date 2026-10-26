@@ -63,16 +63,15 @@ dependency and configuration. The prod flavor builds without that Firebase depen
 
 ## Module map
 
-| Module                 | Type            | Responsibility                                                   |
-|------------------------|-----------------|------------------------------------------------------------------|
-| `:app`                 | Android app     | Compose UI, navigation, editor, built-in providers, setup        |
-| `:common`              | Android library | Shared preferences, analytics flavor boundary, editor data types |
-| `:util`                | Android library | Persistent data roots and archive/filesystem helpers             |
-| `:exec`                | Android/native  | glibc command runner, plain process facade, PTY JNI transport    |
-| `:feature:sdk-manager` | JVM library     | Foojay JDK metadata/download client                              |
-| `:plugin-api`          | Android library | Plugin descriptors, lifecycle, registries, services              |
-| `:plugin-runtime`      | Android library | Plugin discovery, dex loading, activation, and cleanup           |
-| `:ide-api`             | Android library | Editor-language, LSP, and formatter extension contracts          |
+| Module           | Type            | Responsibility                                                                                 |
+|------------------|-----------------|------------------------------------------------------------------------------------------------|
+| `:app`           | Android app     | Compose UI, navigation, editor, built-in providers, setup                                      |
+| `:common`        | Android library | Shared preferences, analytics flavor boundary, editor data types                               |
+| `:util`          | Android library | Persistent data roots and archive/filesystem helpers                                           |
+| `:exec`          | Android/native  | glibc command runner, plain process facade, PTY JNI transport, shell environment capture       |
+| `:plugin-api`    | Android library | Plugin descriptors, lifecycle, registries, services                                            |
+| `:plugin-runtime`| Android library | Plugin discovery, dex loading, activation, and cleanup                                         |
+| `:ide-api`       | Android library | Editor-language, LSP, and formatter extension contracts                                        |
 
 Dependencies exposed to plugin authors belong in `:plugin-api` or `:ide-api`. Application and Sora
 implementation types stay in `:app`. Launch external Linux tools through `:exec`, never a bare
@@ -109,7 +108,7 @@ extraction sequence are tracked in [App module refactoring](app-module-refactori
 ./gradlew :app:testProdDebugUnitTest :common:testProdDebugUnitTest \
   :exec:testProdDebugUnitTest :ide-api:testProdDebugUnitTest \
   :plugin-runtime:testProdDebugUnitTest :util:testDebugUnitTest \
-  :plugin-api:testDebugUnitTest :feature:sdk-manager:test
+  :plugin-api:test
 
 # Run app production unit tests only
 ./gradlew :app:testProdDebugUnitTest
@@ -121,9 +120,9 @@ extraction sequence are tracked in [App module refactoring](app-module-refactori
 ./gradlew tasks
 ```
 
-The CI Android workflow currently requests `assembleDevDebug`, builds the glibc asset first, and
-uploads ABI-specific and universal APKs. Keep workflow flavor assumptions synchronized with the
-analytics dependencies.
+The CI Android workflow currently requests `assembleProdDebug`, builds the glibc asset and the Pine
+artifacts first, and uploads the arm64-v8a debug APK. Keep workflow flavor assumptions synchronized
+with the analytics dependencies.
 
 ## Generated and packaged artifacts
 
@@ -163,6 +162,21 @@ copy inside an existing glibc archive. Verify both packaging paths.
 The `:exec` module builds JNI code using its configured CMake and NDK versions. Android Gradle tasks
 invoke CMake as needed. Test process launch, interactive input, Ctrl+C, resize, termination,
 reaping, and repeated open/close after native changes.
+
+### Pine hooking library
+
+Pine is never committed as a binary. `./scripts/build-pine.sh` clones a validated upstream commit
+to a temp dir, applies two minimal compatibility patches (a `<cstddef>` include and removal of the
+Rikka cxx prefab dependency), builds `libpine.so` with NDK/CMake, and packs the ARM64 AAR:
+
+```sh
+./scripts/build-pine.sh              # outputs libpine.so + app/libs/core-0.3.0.aar
+PINE_REF=master ./scripts/build-pine.sh   # track upstream instead of the pinned commit
+```
+
+Both outputs land directly in `app/src/main/jniLibs/arm64-v8a` and `app/libs`, where the Gradle
+build consumes them as a `files(...)` dependency. Run the script once after a fresh clone and after
+updating the pin; CI (GitHub Actions and the F-Droid build recipe) runs it before the Gradle build.
 
 ## Source layout and ownership
 
@@ -211,11 +225,11 @@ Tests live with the module that owns the behavior:
 | `:common`              | Defensive parsing and bounds for persisted numeric preferences                                                                                                                                                                                                              |
 | `:util`                | Persistent directory initialization, ZIP round trips/traversal/prefix/overwrite rules, and JDK executable repair                                                                                                                                                            |
 | `:exec`                | Shell-like command tokenization, empty arguments, executable resolution, and missing-command failures                                                                                                                                                                       |
-| `:feature:project`     | Language lookup/serialization, project paths, source-set precedence, argument persistence, and project serialization                                                                                                                                                        |
-| `:feature:sdk-manager` | Foojay platform aliases, request parameters, response filtering/mapping, failures, downloads, and progress contract using a mock HTTP engine                                                                                                                                |
+| Project model logic    | Language lookup/serialization, project paths, source-set precedence, argument persistence, and project serialization (integrated)                                                                      |
+| `:util` / app logic     | JDK discovery and download metadata (Foojay)                                                                                                                                    |
 | `:ide-api`             | Validation and semantics of plugin forms, commands, progress, actions, and LSP definitions                                                                                                                                                                                  |
 
-`:feature:code-navigation` remains an integration boundary around Kotlin/Java compiler PSI.
+Code navigation remains integrated as an extension boundary around Kotlin/Java compiler PSI.
 Meaningful tests require a compiler analysis environment and representative parsed source; testing
 only its navigation data classes would mirror constructors without protecting behavior. `:common`
 editor widgets and `:plugin-runtime` dex/hook adapters similarly require Android/Sora or runtime

@@ -138,14 +138,13 @@ dependencies {
     implementation(libs.lsp4j)
 
     //noinspection Aligned16KB
-    implementation(libs.termux.terminal.emulator)
     implementation(libs.termux.terminal.view)
 
     implementation(libs.markdown.renderer)
     implementation(libs.markdown.renderer.m3)
 
     //noinspection Aligned16KB
-    implementation(libs.pine.core)
+    implementation(files("libs/core-0.3.0.aar"))
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.hiddenapibypass)
@@ -153,7 +152,6 @@ dependencies {
 
     implementation(projects.common)
     implementation(projects.ideApi)
-    implementation(projects.feature.sdkManager)
     implementation(projects.pluginRuntime)
     implementation(projects.util)
     implementation(projects.exec)

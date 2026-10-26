@@ -26,7 +26,7 @@ jobs:
           java-version: '17'
 
       - name: Install patch tools
-        run: brew install binutils jq ncurses zstd gnu-tar python
+        run: brew install binutils jq ncurses zstd gnu-tar python cmake
 
       - name: Give permission to executable
         run: chmod +x gradlew
@@ -36,6 +36,9 @@ jobs:
 
       - name: Generate glibc.tar.zst
         run: bash ./scripts/build-glibc.sh
+
+      - name: Build Pine (libpine.so + core AAR)
+        run: bash ./scripts/build-pine.sh
 
       - name: Build with gradle
         run:

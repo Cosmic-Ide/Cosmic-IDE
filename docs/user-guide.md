@@ -21,7 +21,7 @@ glibc runtime -> selected JDK -> bundled language-server setup -> project home
 1. **Environment Init** extracts the packaged glibc runtime into application storage.
 2. **Toolchains** downloads and installs a Linux/aarch64 JDK selected through Foojay.
 3. **Language-server setup** opens an interactive terminal script for Kotlin Language Server,
-   Eclipse JDT LS, Metals/Coursier, and optional Android SDK components.
+   Eclipse JDT LS and optional Android SDK components.
 4. The **Projects** screen appears when readiness checks pass.
 
 The setup terminal can download substantial archives. Keep the app in the foreground, use a stable
@@ -56,10 +56,10 @@ New projects use Gradle's `init` task, executed in a temporary project terminal.
 
 | Choice           | Current options                                                                |
 |------------------|--------------------------------------------------------------------------------|
-| Language         | Java, Kotlin, Scala                                                            |
+| Language         | Java, Kotlin                                                                   |
 | Build script DSL | Kotlin, Groovy                                                                 |
 | Structure        | Single module, split project                                                   |
-| Tests            | JUnit or TestNG for Java; JUnit or Kotlin Test for Kotlin; ScalaTest for Scala |
+| Tests            | JUnit or TestNG for Java; JUnit or Kotlin Test for Kotlin                      |
 
 Project titles may contain letters, numbers, dots, underscores, and hyphens. Package names must
 follow Java-style dotted identifiers. Creation output is shown in the form. The workspace opens
@@ -87,7 +87,7 @@ project cards, or Settings > Extensions > Git. It features four tabs:
   `git` binary status.
 
 Cosmic detects an existing project's main language from `src/main/<language>` or
-`app/src/main/<language>`. If no Java, Kotlin, or Scala directory exists, the list falls back to
+`app/src/main/<language>`. If no Java or Kotlin directory exists, the list falls back to
 Kotlin metadata. This does not prevent custom language-server routing for individual file
 extensions.
 
@@ -211,7 +211,7 @@ language-specific servers running in the background.
 
 | Category            | Example Tools                                                 |
 |---------------------|---------------------------------------------------------------|
-| **JVM**             | Eclipse JDT LS (Java), Kotlin Language Server, Metals (Scala) |
+| **JVM**             | Eclipse JDT LS (Java), Kotlin Language Server                 |
 | **Native**          | rust-analyzer (Rust), clangd (C/C++), Go, Gleam               |
 | **Web & Scripting** | Python, LuaLS (Lua)                                           |
 
@@ -258,7 +258,7 @@ to stderr.
 
 Only one custom server can be enabled per normalized extension. Enabling or saving an entry with any
 overlapping file type disables the previous one. A custom entry takes priority over the bundled
-Java, Kotlin, or Scala provider. Disable it to restore bundled behavior.
+Java or Kotlin provider. Disable it to restore bundled behavior.
 
 ### Linked TextMate grammars
 

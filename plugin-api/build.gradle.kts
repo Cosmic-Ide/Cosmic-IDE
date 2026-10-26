@@ -39,7 +39,7 @@ android {
 }
 
 dependencies {
-    api(libs.pine.core)
+    api(files("${rootProject.projectDir}/app/libs/core-0.3.0.aar"))
     api(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
 }

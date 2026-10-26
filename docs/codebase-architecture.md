@@ -23,8 +23,8 @@ subprocesses.
 | `:plugin-api`          | Stable plugin lifecycle, registry, service, and descriptor contracts                          |
 | `:ide-api`             | Editor, theme, preview, action, plugin screen, settings UI, formatter, and LSP contracts      |
 | `:plugin-runtime`      | Android plugin discovery, dex loading, activation, and cleanup                                |
-| `:feature:project`     | Serializable project/language model and templates                                             |
-| `:feature:sdk-manager` | JDK artifact discovery and download metadata                                                  |
+| project/model logic    | Serializable `Project` and `Language` model (integrated)                                              |
+| JDK management       | Foojay JDK discovery and download metadata (integrated)                                         |
 | `:common`, `:util`     | Shared preferences/data types and low-level filesystem/archive helpers                        |
 
 Plugin-facing code must depend on `:plugin-api` and `:ide-api`, not `:app` or `:plugin-runtime`.

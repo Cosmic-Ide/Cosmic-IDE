@@ -55,11 +55,10 @@ separate Linux filesystem tree.
 |----------------------------|-------------------------------------|---------------------------------------|
 | Kotlin Language Server     | `files/kotlin-lsp`                  | `bin/intellij-server` is a file       |
 | Eclipse JDT LS             | `files/jdtls`                       | Equinox launcher JAR under `plugins`  |
-| Coursier and Metals        | `files/coursier`, `files/scala/bin` | `scala/bin/metals` is a file          |
+| Coursier                    | `files/coursier`                   | `coursier/coursier` is a file          |
 | Android command-line tools | `files/Android/sdk`                 | `cmdline-tools/latest/bin/sdkmanager` |
 
-Kotlin and JDT LS are extracted from upstream archives. Coursier installs the Scala toolchain and
-Metals. Android setup selects the latest stable platform and build tools, then uses the external
+Kotlin and JDT LS are extracted from upstream archives. Android setup selects the latest stable platform and build tools, then uses the external
 Android ARM build-tools installer and writes the `aapt2` override to the user's Gradle properties.
 
 The setup prompts are optional, while `isLanguageServerSetupIncomplete` currently requires all three

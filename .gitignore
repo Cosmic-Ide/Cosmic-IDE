@@ -4,6 +4,10 @@
 *.ap_
 *.aab
 
+# Pine is built from source at build time (./scripts/build-pine.sh), never committed
+/app/libs/
+/app/src/main/jniLibs/arm64-v8a/libpine.so
+
 # Files for the ART/Dalvik VM
 *.dex
 !app/src/main/assets/*.dex
@@ -93,3 +97,4 @@ gpkg-cache/
 glibc/
 /AGENTS.md
 /scripts/yay-arm64
+/repo/

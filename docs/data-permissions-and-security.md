@@ -51,7 +51,7 @@ The app's private `filesDir` owns executable environment state:
 | `jdks/`               | installed JDK distributions                   |
 | `kotlin-lsp/`         | Official Kotlin LSP                           |
 | `jdtls/`              | Eclipse JDT LS                                |
-| `scala/`, `coursier/` | Metals and Scala/Coursier tools               |
+| `coursier/`           | Coursier tools                               |
 | `Android/sdk/`        | optional Android command-line SDK             |
 | `gradle-tooling.jar`  | runtime copy of the packaged tooling provider |
 | `setup.sh`            | refreshed language/tool setup script          |

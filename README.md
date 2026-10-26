@@ -109,7 +109,7 @@ plugins:
 
 | Category                    | Languages & Tools Supported                               |
 |-----------------------------|-----------------------------------------------------------|
-| **JVM Stack**               | Java (JDT LS), Kotlin (Kotlin LS), Scala (Metals)         |
+| **JVM Stack**               | Java (JDT LS), Kotlin (Kotlin LS)                        |
 | **System & Native**         | Rust (`rust-analyzer`), C/C++ (`clangd`), Go, Gleam       |
 | **Scripting & Web**         | Python (`pyright`), Lua (`LuaLS`), HTML, Markdown         |
 | **Build Tools**             | Gradle, Maven, Cargo, CMake, npm, custom project types    |

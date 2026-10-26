@@ -3,7 +3,7 @@
 ## Purpose
 
 The editor has one routing layer for built-in and plugin-provided language behavior. The UI does not
-select Java, Kotlin, Scala, or custom servers itself; it asks registered providers to configure the
+select Java, Kotlin, or custom servers itself; it asks registered providers to configure the
 current file.
 
 ```text

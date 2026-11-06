@@ -12,6 +12,7 @@ import android.os.Build
 import io.github.rosemoe.sora.langs.textmate.registry.FileProviderRegistry
 import io.github.rosemoe.sora.langs.textmate.registry.GrammarRegistry
 import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
+import io.github.rosemoe.sora.lsp.client.languageserver.serverdefinition.LanguageServerDefinition
 import io.github.rosemoe.sora.lsp.client.languageserver.wrapper.LanguageServerWrapper
 import io.github.rosemoe.sora.lsp.editor.LspProject
 import io.github.rosemoe.sora.lsp.events.EventContext
@@ -364,5 +365,35 @@ class App : Application() {
                 param.result = null
             }
         })
+
+        HookManager.registerHook(object : Hook(
+            method = "getServerDefinitions",
+            argTypes = arrayOf(String::class.java, String::class.java),
+            type = LspProject::class.java
+        ) {
+            private val definitionsField = runCatching {
+                LspProject::class.java.getDeclaredField("definitions").apply { isAccessible = true }
+            }.getOrNull()
+
+            override fun before(param: Pine.CallFrame) {
+                val project = param.thisObject as? LspProject ?: return
+                val ext = param.args[0] as? String ?: return
+                val languageId = param.args[1] as? String
+
+                val definitionsMap = runCatching {
+                    @Suppress("UNCHECKED_CAST")
+                    definitionsField?.get(project) as? Map<*, LanguageServerDefinition>
+                }.getOrNull() ?: return
+
+                param.result = definitionsMap.values
+                    .filter { definition ->
+                        definition.exts.any { it.equals(ext, ignoreCase = true) } ||
+                            definition.ext.equals(ext, ignoreCase = true) ||
+                            (languageId != null && definition.languageId.equals(languageId, ignoreCase = true))
+                    }
+                    .distinctBy { it.name }
+            }
+        })
     }
 }
+

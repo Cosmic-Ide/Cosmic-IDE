@@ -396,4 +396,3 @@ class App : Application() {
         })
     }
 }
-

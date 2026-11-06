@@ -49,4 +49,3 @@ interface PluginManager {
         val KEY = ServiceKey("org.cosmicide.plugin.manager", PluginManager::class.java)
     }
 }
-

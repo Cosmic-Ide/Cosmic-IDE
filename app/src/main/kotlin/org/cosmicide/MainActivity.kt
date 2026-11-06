@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme.equals("cosmic", ignoreCase = true) && uri.host.equals("install", ignoreCase = true)) {
             val license = uri.getQueryParameter("license") ?: uri.getQueryParameter("licenseKey")
             val token = uri.getQueryParameter("token").orEmpty()
-            val marketplace = uri.getQueryParameter("marketplace") 
+            val marketplace = uri.getQueryParameter("marketplace")
                 ?: "https://plugins.ide.invokevirtual.org"
 
             if (!license.isNullOrBlank()) {

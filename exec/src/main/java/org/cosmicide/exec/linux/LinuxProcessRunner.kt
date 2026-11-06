@@ -382,7 +382,7 @@ object LinuxProcessRunner {
         )
     }
 
-    private fun runtimeDir(context: Context, setup: Boolean): File {
+    fun runtimeDir(context: Context, setup: Boolean): File {
         return context.filesDir.resolve(if (setup) "glibc" else "arch")
     }
 

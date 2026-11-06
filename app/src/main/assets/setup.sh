@@ -130,7 +130,7 @@ setup_paru() {
     install_makepkg_wrappers
 
     echo "Setting up paru..."
-    pacman -S --needed --noconfirm pkgconf
+    pacman -Sy --needed --noconfirm pkgconf
 
     local build_dir="$ARCH_ROOT/tmp/paru-build"
     rm -rf "$build_dir"
@@ -288,6 +288,7 @@ EOF
         curl \
         git \
         pigz \
+        zip \
         tar \
         unzip
 

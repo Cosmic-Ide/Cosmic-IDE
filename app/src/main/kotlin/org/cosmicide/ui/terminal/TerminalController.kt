@@ -582,7 +582,7 @@ private fun createTerminalConfig(
     }
 
     val pathEntries = LinuxProcessRunner.getPathEntries(
-        context.filesDir.resolve("arch")
+        LinuxProcessRunner.runtimeDir(context, setup)
     )
 
     val binary = LinuxProcessRunner.resolveExecutable(

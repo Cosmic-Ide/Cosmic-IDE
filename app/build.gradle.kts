@@ -124,6 +124,7 @@ dependencies {
     implementation("com.github.luben:zstd-jni:1.5.7-24@aar")
 
     implementation(libs.core.ktx)
+    implementation(libs.androidx.browser)
     implementation(libs.documentfile)
     implementation(libs.lifecycle.runtime.ktx)
     implementation(libs.lifecycle.viewmodel.ktx)

@@ -8,7 +8,9 @@
 package org.cosmicide
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -20,6 +22,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
@@ -30,16 +36,20 @@ import org.cosmicide.common.Prefs
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.lsp.LspEditorLanguageProvider
 import org.cosmicide.plugin.CosmicPluginHost
+import org.cosmicide.plugin.PluginMarketplace
 import org.cosmicide.service.KeepAliveService
 import org.cosmicide.ui.IDENavigation
 import org.cosmicide.ui.donation.DonationPromptTracker
 import org.cosmicide.ui.editor.resolveTheme
+import org.cosmicide.ui.plugin.DeeplinkInstallRequest
 import org.cosmicide.ui.theme.IDETheme
 import org.cosmicide.ui.theme.isDeviceInDarkTheme
 import org.cosmicide.util.PreferenceKeys
 import org.eclipse.tm4e.core.registry.IThemeSource
 
 class MainActivity : ComponentActivity() {
+
+    private var activeInstallRequest by mutableStateOf<DeeplinkInstallRequest?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +60,7 @@ class MainActivity : ComponentActivity() {
             DonationPromptTracker.recordLaunch(applicationContext)
         }
         startKeepAliveService()
+        handleInstallDeeplink(intent)
         val appContainer = AppContainer(applicationContext)
 
         setContent {
@@ -60,8 +71,35 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(colorScheme, darkTheme) {
                         loadEditorThemes(colorScheme, darkTheme)
                     }
-                    IDENavigation()
+                    IDENavigation(
+                        activeInstallRequest = activeInstallRequest,
+                        onDismissInstallRequest = { activeInstallRequest = null }
+                    )
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleInstallDeeplink(intent)
+    }
+
+    private fun handleInstallDeeplink(intent: Intent?) {
+        val uri: Uri = intent?.data ?: return
+        if (uri.scheme.equals("cosmic", ignoreCase = true) && uri.host.equals("install", ignoreCase = true)) {
+            val license = uri.getQueryParameter("license") ?: uri.getQueryParameter("licenseKey")
+            val token = uri.getQueryParameter("token").orEmpty()
+            val marketplace = uri.getQueryParameter("marketplace") 
+                ?: "https://plugins.ide.invokevirtual.org"
+
+            if (!license.isNullOrBlank()) {
+                activeInstallRequest = DeeplinkInstallRequest(
+                    licenseKey = license,
+                    token = token,
+                    marketplaceUrl = marketplace
+                )
             }
         }
     }

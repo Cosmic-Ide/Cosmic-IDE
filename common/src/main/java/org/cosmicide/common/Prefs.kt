@@ -79,20 +79,11 @@ object Prefs {
     val editorTheme: String
         get() = prefs.getString("editor_theme", "auto") ?: "auto"
 
-    val repositories: String
-        get() = prefs.getString("repos", "") ?: """
-            Maven Central: https://repo1.maven.org/maven2
-            Google Maven: https://maven.google.com
-            Jitpack: https://jitpack.io
-            Sonatype Snapshots: https://s01.oss.sonatype.org/content/repositories/snapshots
-            JCenter: https://jcenter.bintray.com
-        """.trimIndent()
-
     val pluginRepository: String
         get() = prefs.getString(
             "plugin_repository",
-            "https://raw.githubusercontent.com/Cosmic-IDE/plugins-repo/main/plugins.json",
-        ) ?: "https://raw.githubusercontent.com/Cosmic-IDE/plugins-repo/main/plugins.json"
+            "https://plugins.ide.invokevirtual.org/api/plugins",
+        ) ?: "https://plugins.ide.invokevirtual.org/api/plugins"
 
     val editorFontSize: Float
         get() {

@@ -20,6 +20,7 @@ import org.cosmicide.plugin.runtime.PluginManifestReader
 import org.cosmicide.util.FileUtil
 import java.io.File
 import java.net.URI
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -28,7 +29,14 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.request.header
 import io.ktor.http.userAgent
+
+data class PluginDependencyEntry(
+    val id: String,
+    val optional: Boolean = false,
+    val minVersion: String = ""
+)
 
 data class PluginRepositoryEntry(
     val id: String,
@@ -39,13 +47,42 @@ data class PluginRepositoryEntry(
     val detailedDescription: String,
     val source: String,
     val downloadUrl: String,
-    val sha256: String
+    val sha256: String,
+    val price: Double = 0.0,
+    val formattedPrice: String = "Free",
+    val category: String = "",
+    val isOfficial: Boolean = false,
+    val downloadsCount: Int = 0,
+    val capabilities: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val dependencies: List<PluginDependencyEntry> = emptyList()
 )
+
+fun getMarketplaceWebUrl(repositoryUrl: String): String {
+    return runCatching {
+        val uri = URI(repositoryUrl)
+        "${uri.scheme}://${uri.authority}"
+    }.getOrDefault("https://plugins.ide.invokevirtual.org")
+}
+
+fun getPluginWebUrl(repositoryUrl: String, pluginId: String): String {
+    val base = getMarketplaceWebUrl(repositoryUrl).trimEnd('/')
+    return "$base/plugin/$pluginId"
+}
 
 data class PluginInstallResult(
     val plugin: PluginHandle,
     val firstInstall: Boolean,
     val setupActions: List<PluginSetupAction>
+)
+
+data class PluginMetadata(
+    val id: String,
+    val name: String,
+    val version: String,
+    val author: String,
+    val description: String,
+    val price: Double = 0.0
 )
 
 class PluginMarketplace(
@@ -54,7 +91,20 @@ class PluginMarketplace(
 ) {
     private val appContext = context.applicationContext
 
-    private val httpClient = HttpClient(CIO)
+    private val httpClient = HttpClient(CIO) {
+        engine {
+            requestTimeout = 30000
+            endpoint.connectTimeout = 10000
+            endpoint.keepAliveTime = 5000
+            dnsResolver = { hostname ->
+                runCatching {
+                    val addrs = java.net.InetAddress.getAllByName(hostname).mapNotNull { it.hostAddress }
+                    // Filter out unreachable Cloudflare anycast ranges (e.g. 172.67.* which Indian ISPs drop)
+                    addrs.sortedBy { if (it.startsWith("172.67.")) 1 else 0 }
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
 
     suspend fun fetch(repositoryUrl: String): List<PluginRepositoryEntry> =
         withContext(AppDispatchers.IO) {
@@ -62,7 +112,117 @@ class PluginMarketplace(
             parsePluginRepository(json)
         }
 
-    suspend fun install(entry: PluginRepositoryEntry): PluginInstallResult =
+    suspend fun fetchPluginMetadata(licenseKey: String, marketplaceUrl: String): PluginMetadata? =
+        withContext(AppDispatchers.IO) {
+            runCatching {
+                val normalizedMarketplace = marketplaceUrl.trimEnd('/')
+                val encodedLicense = URLEncoder.encode(licenseKey.trim(), "UTF-8")
+                val response = httpClient.get("$normalizedMarketplace/api/license/validate?license=$encodedLicense") {
+                    userAgent("Cosmic-IDE-Plugin-Marketplace")
+                }
+                if (response.status.value in 200..299) {
+                    val json = JsonParser.parseString(response.bodyAsText()).asJsonObject
+                    val plugin = json.getAsJsonObject("plugin") ?: return@runCatching null
+                    PluginMetadata(
+                        id = plugin.get("id")?.asString.orEmpty(),
+                        name = plugin.get("name")?.asString.orEmpty(),
+                        version = plugin.get("version")?.asString.orEmpty(),
+                        author = plugin.get("author")?.asString.orEmpty(),
+                        description = plugin.get("description")?.asString.orEmpty(),
+                        price = plugin.get("price")?.asDouble ?: 0.0
+                    )
+                } else null
+            }.getOrNull()
+        }
+
+    suspend fun installFromDeeplink(
+        licenseKey: String,
+        token: String = "",
+        marketplaceUrl: String
+    ): PluginInstallResult = withContext(AppDispatchers.IO) {
+        val pluginManager = checkNotNull(manager()) { "Plugin runtime is not initialized" }
+        val pluginRoot = FileUtil.pluginDir.apply { mkdirs() }
+        val localToken = UUID.randomUUID().toString()
+        val archive = appContext.cacheDir.resolve("plugin-dl-$localToken.zip")
+        val staging = pluginRoot.resolve(".install-dl-$localToken")
+
+        val normalizedMarketplace = marketplaceUrl.trimEnd('/')
+        val encodedLicense = URLEncoder.encode(licenseKey.trim(), "UTF-8")
+        val encodedToken = URLEncoder.encode(token.trim(), "UTF-8")
+        val downloadEndpoint = buildString {
+            append("$normalizedMarketplace/api/download?license=$encodedLicense")
+            if (token.isNotBlank()) {
+                append("&token=$encodedToken")
+            }
+        }
+
+        try {
+            // Directly call the download API. It verifies the license and session token, then streams the package or returns error.
+            downloadFile(downloadEndpoint, archive, licenseKey = licenseKey.trim(), userToken = token.trim())
+
+            check(staging.mkdirs()) { "Could not create plugin staging directory" }
+            extractPluginArchive(archive, staging)
+            val descriptor = PluginManifestReader.read(staging)
+                ?: error("Plugin package is missing ${PluginManifestReader.MANIFEST_FILE}")
+
+            val target = pluginRoot.resolve(descriptor.id)
+            val backup = pluginRoot.resolve(".backup-${descriptor.id}-$token")
+            val firstInstall = !target.exists()
+            val existingHandle = pluginManager.plugins.firstOrNull { it.descriptor.id == descriptor.id }
+            require(
+                target.isDirectory ||
+                        existingHandle == null ||
+                        existingHandle.state == PluginState.FAILED
+            ) {
+                "Bundled plugin ${descriptor.id} cannot be replaced from the marketplace"
+            }
+
+            val artifacts = if (descriptor.classPath.isNotEmpty()) {
+                descriptor.classPath.map { path ->
+                    require(!File(path).isAbsolute) { "Marketplace plugin artifacts must use package-relative paths" }
+                    staging.resolve(path).canonicalFile.also { artifact ->
+                        require(artifact.toPath().startsWith(staging.canonicalFile.toPath())) {
+                            "Plugin artifact is outside the package"
+                        }
+                    }
+                }
+            } else {
+                listOf("plugin.apk", "plugin.dex", "plugin.jar").map(staging::resolve)
+            }
+            val loadableArtifacts = artifacts.filter(File::isFile)
+            require(loadableArtifacts.isNotEmpty()) { "Plugin package has no loadable artifact" }
+            makeArtifactsReadOnly(loadableArtifacts)
+
+            installStagedPlugin(
+                manager = pluginManager,
+                descriptor = descriptor,
+                staging = staging,
+                target = target,
+                backup = backup
+            )
+
+            val handle = pluginManager.plugins.firstOrNull {
+                it.descriptor.id == descriptor.id
+            } ?: error("Plugin was installed but did not become active")
+            check(
+                handle.descriptor == descriptor &&
+                        handle.state == PluginState.ACTIVE
+            ) {
+                "Plugin was installed but did not become active"
+            }
+
+            PluginInstallResult(
+                plugin = handle,
+                firstInstall = firstInstall,
+                setupActions = handle.setupActions
+            )
+        } finally {
+            archive.delete()
+            if (staging.exists()) staging.deleteRecursively()
+        }
+    }
+
+    suspend fun install(entry: PluginRepositoryEntry, licenseKey: String? = null): PluginInstallResult =
         withContext(AppDispatchers.IO) {
             val pluginManager = checkNotNull(manager()) { "Plugin runtime is not initialized" }
             val pluginRoot = FileUtil.pluginDir.apply { mkdirs() }
@@ -84,10 +244,12 @@ class PluginMarketplace(
             }
 
             try {
-                downloadFile(entry.downloadUrl, archive)
+                downloadFile(entry.downloadUrl, archive, licenseKey)
                 val actualDigest = archive.sha256()
-                check(actualDigest.equals(entry.sha256, ignoreCase = true)) {
-                    "Plugin checksum mismatch"
+                if (entry.sha256.isNotBlank()) {
+                    check(actualDigest.equals(entry.sha256, ignoreCase = true)) {
+                        "Plugin checksum mismatch"
+                    }
                 }
 
                 check(staging.mkdirs()) { "Could not create plugin staging directory" }
@@ -118,7 +280,7 @@ class PluginMarketplace(
                 PluginInstallResult(
                     plugin = handle,
                     firstInstall = firstInstall,
-                    setupActions = handle.setupActions.takeIf { firstInstall }.orEmpty()
+                    setupActions = handle.setupActions
                 )
             } finally {
                 archive.delete()
@@ -235,9 +397,31 @@ class PluginMarketplace(
         return response.bodyAsText()
     }
 
-    private suspend fun downloadFile(url: String, target: File) {
+    private suspend fun downloadFile(
+        url: String,
+        target: File,
+        licenseKey: String? = null,
+        userToken: String? = null
+    ) {
         val response = httpClient.get(url) {
             userAgent("Cosmic-IDE-Plugin-Marketplace")
+            if (!licenseKey.isNullOrBlank()) {
+                headers.append("X-License-Key", licenseKey)
+            }
+            if (!userToken.isNullOrBlank()) {
+                headers.append("Authorization", "Bearer $userToken")
+            }
+        }
+
+        if (response.status.value !in 200..299) {
+            val errorText = runCatching { response.bodyAsText() }.getOrNull()
+            val message = try {
+                val json = JsonParser.parseString(errorText).asJsonObject
+                json.get("error")?.asString ?: "HTTP ${response.status.value}"
+            } catch (_: Throwable) {
+                errorText?.take(200)?.ifBlank { null } ?: "HTTP ${response.status.value}"
+            }
+            error("Download failed ($message)")
         }
 
         target.writeBytes(response.bodyAsBytes())
@@ -296,6 +480,26 @@ private fun JsonObject.toRepositoryEntry(index: Int): PluginRepositoryEntry {
         "Plugin $id must provide a SHA-256 checksum"
     }
 
+    val price = get("price")?.takeIf { it.isJsonPrimitive }?.asDouble ?: 0.0
+    val formattedPrice = optional("formattedPrice") ?: if (price > 0) "$$price" else "Free"
+    val category = optional("category").orEmpty()
+    val isOfficial = get("isOfficial")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+    val downloadsCount = get("downloadsCount")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+    val capabilities = get("capabilities")?.takeIf { it.isJsonArray }?.asJsonArray
+        ?.mapNotNull { if (it.isJsonPrimitive) it.asString else null } ?: emptyList()
+    val tags = get("tags")?.takeIf { it.isJsonArray }?.asJsonArray
+        ?.mapNotNull { if (it.isJsonPrimitive) it.asString else null } ?: emptyList()
+    val dependencies = get("dependencies")?.takeIf { it.isJsonArray }?.asJsonArray
+        ?.mapNotNull { depElement ->
+            if (depElement.isJsonObject) {
+                val depObj = depElement.asJsonObject
+                val depId = depObj.get("id")?.asString ?: return@mapNotNull null
+                val optional = depObj.get("optional")?.asBoolean ?: false
+                val minVersion = depObj.get("minVersion")?.asString.orEmpty()
+                PluginDependencyEntry(depId, optional, minVersion)
+            } else null
+        } ?: emptyList()
+
     return PluginRepositoryEntry(
         id = id,
         name = required("name"),
@@ -308,7 +512,15 @@ private fun JsonObject.toRepositoryEntry(index: Int): PluginRepositoryEntry {
             ?: optional("shortDescription").orEmpty(),
         source = source,
         downloadUrl = downloadUrl,
-        sha256 = sha256
+        sha256 = sha256,
+        price = price,
+        formattedPrice = formattedPrice,
+        category = category,
+        isOfficial = isOfficial,
+        downloadsCount = downloadsCount,
+        capabilities = capabilities,
+        tags = tags,
+        dependencies = dependencies
     )
 }
 

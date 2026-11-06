@@ -11,8 +11,12 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import org.cosmicide.plugin.CosmicPluginHost
+import org.cosmicide.plugin.PluginMarketplace
 import org.cosmicide.ui.editor.EditorScreen
 import org.cosmicide.ui.home.HomeScreen
+import org.cosmicide.ui.plugin.DeeplinkInstallRequest
+import org.cosmicide.ui.plugin.PluginDeeplinkInstallDialog
 import org.cosmicide.ui.plugin.PluginScreenContent
 import org.cosmicide.ui.resource.InstallResourcesScreen
 import org.cosmicide.ui.settings.AboutSettingsScreen
@@ -40,7 +44,10 @@ private fun commandWithExit(command: String): String {
 
 @ExperimentalMaterial3Api
 @Composable
-fun IDENavigation() {
+fun IDENavigation(
+    activeInstallRequest: DeeplinkInstallRequest? = null,
+    onDismissInstallRequest: () -> Unit = {}
+) {
     val context = LocalContext.current
     val initialScreen: Screen = when {
         ResourceUtil.isBootstrapIncomplete() -> InstallResourceScreen
@@ -192,5 +199,24 @@ fun IDENavigation() {
                 Text("Unknown screen: $key")
             }
         }
+    }
+
+    activeInstallRequest?.let { req ->
+        val marketplace = remember {
+            PluginMarketplace(context.applicationContext) { CosmicPluginHost.pluginManager }
+        }
+        PluginDeeplinkInstallDialog(
+            request = req,
+            marketplace = marketplace,
+            onDismiss = onDismissInstallRequest,
+            onRunSetupInTerminal = { command ->
+                backStack.add(
+                    TerminalSession(
+                        command = commandWithExit(command),
+                        workingDirectory = context.filesDir.absolutePath
+                    )
+                )
+            }
+        )
     }
 }

@@ -45,6 +45,8 @@ internal interface ExtensionsSettingsRepository {
     fun pluginRepository(): String
 
     fun setPluginRepository(repository: String)
+
+    fun marketplace(): PluginMarketplace
 }
 
 internal class AndroidExtensionsSettingsRepository(context: Context) :
@@ -113,4 +115,6 @@ internal class AndroidExtensionsSettingsRepository(context: Context) :
     override fun setPluginRepository(repository: String) {
         preferences.edit { putString(PreferenceKeys.PLUGIN_REPOSITORY, repository) }
     }
+
+    override fun marketplace(): PluginMarketplace = pluginMarketplace
 }

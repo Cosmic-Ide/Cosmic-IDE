@@ -21,8 +21,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build Pine (libpine.so + core AAR)
-        run: bash ./scripts/build-pine.sh
+      - name: Build Dependencies
+        run: bash ./scripts/build-deps.sh
 
       - name: Run tests
         run:

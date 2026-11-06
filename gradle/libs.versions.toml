@@ -23,7 +23,6 @@ lifecycle = "2.11.0"
 startup = "1.2.0"
 rosemoe = "0.24.7"
 lsp4j = "1.0.0"
-termux = "v0.119.0-beta.3"
 markdown-renderer = "0.46.0"
 coroutines = "1.11.0"
 hiddenapibypass = "6.2"
@@ -63,7 +62,6 @@ lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version.ref = "lsp4j" 
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown-renderer" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown-renderer" }
 
-termux-terminal-view = { module = "com.github.termux.termux-app:terminal-view", version.ref = "termux" }
 
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }

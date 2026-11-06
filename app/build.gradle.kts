@@ -138,7 +138,7 @@ dependencies {
     implementation(libs.lsp4j)
 
     //noinspection Aligned16KB
-    implementation(libs.termux.terminal.view)
+    implementation(files("libs/terminal-view.aar"))
 
     implementation(libs.markdown.renderer)
     implementation(libs.markdown.renderer.m3)

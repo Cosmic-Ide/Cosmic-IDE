@@ -37,8 +37,8 @@ jobs:
       - name: Generate glibc.tar.zst
         run: bash ./scripts/build-glibc.sh
 
-      - name: Build Pine (libpine.so + core AAR)
-        run: bash ./scripts/build-pine.sh
+      - name: Build Dependencies
+        run: bash ./scripts/build-deps.sh
 
       - name: Build with gradle
         run:

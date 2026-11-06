@@ -9,6 +9,9 @@ package org.cosmicide.plugin.api
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Registers a contribution under this plugin's id and tracks its disposable for cleanup. */
@@ -42,3 +45,51 @@ val PluginContext.settings: PluginSettings
 /** Isolated data and cache directories for this plugin context. */
 val PluginContext.storage: PluginStorage
     get() = services.require(PluginStorage.KEY)
+
+/** Owned services hub for inter-plugin service sharing. */
+val PluginContext.ownedServices: OwnedServices?
+    get() = services.get(OwnedServices.KEY)
+
+/**
+ * Publishes a service under [key] using [OwnedServices].
+ * Automatically tracks the registration for cleanup when the plugin context closes.
+ */
+fun <T : Any> PluginContext.publishService(key: ServiceKey<T>, instance: T): Disposable {
+    val owned = services.require(OwnedServices.KEY)
+    val disposable = owned.publish(key, instance)
+    return registerDisposable(disposable)
+}
+
+/**
+ * Obtains a lease for an owned service published by a declared dependency.
+ */
+fun <T : Any> PluginContext.leaseService(key: ServiceKey<T>): ServiceLease<T>? =
+    ownedServices?.lease(key)
+
+/**
+ * Gets the current active instance of an owned service, or null if unavailable.
+ */
+fun <T : Any> PluginContext.getService(key: ServiceKey<T>): T? =
+    leaseService(key)?.get()
+
+/**
+ * Observes availability of an owned service as a cold Flow.
+ */
+fun <T : Any> PluginContext.observeService(key: ServiceKey<T>): Flow<T?> =
+    ownedServices?.observe(key)?.map { it?.get() } ?: emptyFlow()
+
+/**
+ * Checks if a specific plugin is currently loaded and active.
+ */
+fun PluginContext.isPluginActive(pluginId: String): Boolean {
+    val manager = services.get(PluginManager.KEY) ?: return false
+    return manager.plugins.any { it.descriptor.id == pluginId && it.state == PluginState.ACTIVE }
+}
+
+/**
+ * Returns the plugin handle for [pluginId], or null if not discovered.
+ */
+fun PluginContext.getPlugin(pluginId: String): PluginHandle? {
+    val manager = services.get(PluginManager.KEY) ?: return null
+    return manager.plugins.firstOrNull { it.descriptor.id == pluginId }
+}

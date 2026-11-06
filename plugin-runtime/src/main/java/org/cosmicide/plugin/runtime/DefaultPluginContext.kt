@@ -26,6 +26,7 @@ import org.cosmicide.plugin.api.PluginIds
 import org.cosmicide.plugin.api.PluginEvents
 import org.cosmicide.plugin.api.PluginSettings
 import org.cosmicide.plugin.api.PluginStorage
+import org.cosmicide.plugin.api.OwnedServices
 import org.cosmicide.plugins.AndroidPluginServices
 
 class DefaultPluginContext(
@@ -33,6 +34,7 @@ class DefaultPluginContext(
     extensions: MutableExtensionRegistry,
     services: ServiceRegistry,
     override val logger: PluginLogger = AndroidPluginLogger(descriptor.id),
+    private val ownedServices: OwnedServices? = null
 ) : PluginContext {
 
     private val lock = Any()
@@ -82,6 +84,10 @@ class DefaultPluginContext(
                         DefaultPluginStorage(context, descriptor.id)
                     key.type.cast(lazyStorage)
                 } else null
+            } else if (key == OwnedServices.KEY) {
+                val existing = services.get(OwnedServices.KEY) ?: ownedServices
+                if (existing != null) return key.type.cast(existing)
+                null
             } else {
                 services.get(key)
             }
@@ -148,6 +154,7 @@ class DefaultPluginContext(
     }
 
     fun disposeAll() {
+        (ownedServices as? OwnedServicesHub.ContextOwnedServices)?.close()
         val pending = synchronized(lock) {
             if (closed) return
             closed = true

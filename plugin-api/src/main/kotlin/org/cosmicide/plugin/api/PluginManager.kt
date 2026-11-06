@@ -43,4 +43,10 @@ interface PluginManager {
     fun load(descriptor: PluginDescriptor): PluginLoadResult
 
     fun unload(pluginId: String)
+
+    companion object {
+        @JvmField
+        val KEY = ServiceKey("org.cosmicide.plugin.manager", PluginManager::class.java)
+    }
 }
+

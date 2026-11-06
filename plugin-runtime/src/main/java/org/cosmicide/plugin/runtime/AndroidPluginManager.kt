@@ -15,6 +15,7 @@ import org.cosmicide.plugin.api.MutableServiceRegistry
 import org.cosmicide.plugin.api.PluginDescriptor
 import org.cosmicide.plugin.api.PluginHandle
 import org.cosmicide.plugin.api.PluginLoadResult
+import org.cosmicide.plugin.api.PluginEvents
 import org.cosmicide.plugin.api.PluginManager
 import org.cosmicide.plugin.runtime.loading.PluginClassLoaderFactory
 import org.cosmicide.plugins.AndroidPluginServices
@@ -29,6 +30,7 @@ class AndroidPluginManager(
     private val appContext = context.applicationContext
     private val classLoaderFactory = PluginClassLoaderFactory(appContext)
     private val runtime = PluginRuntimeController(extensionRegistry)
+    private val ownedServicesHub = OwnedServicesHub()
 
     override val plugins: List<PluginHandle> get() = runtime.plugins
 
@@ -45,11 +47,20 @@ class AndroidPluginManager(
     suspend fun loadBuiltinsAsync(plugins: List<Pair<PluginDescriptor, CosmicPlugin>>): List<PluginLoadResult> =
         runtime.executeAsync { loadBuiltins(plugins) }
 
-    suspend fun unloadAsync(pluginId: String) = runtime.unloadAsync(pluginId)
+    suspend fun unloadAsync(pluginId: String) {
+        runtime.unloadAsync(pluginId)
+        classLoaderFactory.unregisterClassLoader(pluginId)
+    }
 
     init {
         pluginRoot.mkdirs()
         serviceRegistry.register(AndroidPluginServices.APPLICATION_CONTEXT, appContext)
+        if (serviceRegistry.get(PluginEvents.KEY) == null) {
+            serviceRegistry.register(PluginEvents.KEY, DefaultPluginEvents())
+        }
+        if (serviceRegistry.get(PluginManager.KEY) == null) {
+            serviceRegistry.register(PluginManager.KEY, this)
+        }
     }
 
     /** Includes filesystem replacement in the lifecycle gate; never invoke from plugin callbacks. */
@@ -89,6 +100,10 @@ class AndroidPluginManager(
         runtime.exclusive {
             discover()
             plugins.forEach { (descriptor, plugin) ->
+                classLoaderFactory.registerClassLoader(
+                    descriptor.id,
+                    plugin::class.java.classLoader ?: appContext.classLoader
+                )
                 runtime.register(
                     PluginRuntimeController.Candidate(
                         descriptor,
@@ -98,26 +113,33 @@ class AndroidPluginManager(
                             DefaultPluginContext(
                                 descriptor,
                                 extensionRegistry,
-                                serviceRegistry,
-                                AndroidPluginLogger(descriptor.id)
+                                LayeredServiceRegistry(serviceRegistry),
+                                AndroidPluginLogger(descriptor.id),
+                                ownedServices = ownedServicesHub.forContext(descriptor)
                             )
                         })
                 )
-        }
+            }
             plugins.sortedBy { it.first.id }.map { runtime.load(it.first.id) }
         }
 
-    override fun unload(pluginId: String) = runtime.unload(pluginId)
+    override fun unload(pluginId: String) {
+        runtime.unload(pluginId)
+        classLoaderFactory.unregisterClassLoader(pluginId)
+    }
 
     /** Package deletion belongs to the marketplace, after a successful unload. */
-    fun forget(pluginId: String) = runtime.forget(pluginId)
+    fun forget(pluginId: String) {
+        runtime.forget(pluginId)
+        classLoaderFactory.unregisterClassLoader(pluginId)
+    }
 
     private fun discover(): List<PluginDiscoveryResult> =
         PluginDiscovery.discover(pluginRoot).also { results ->
             results.filterIsInstance<PluginDiscoveryResult.Valid>().forEach {
                 registerInstalled(it.metadata, it.directory)
+            }
         }
-    }
 
     private fun registerInstalled(metadata: PluginManifestMetadata, directory: File) {
         val descriptor = metadata.descriptor
@@ -129,23 +151,27 @@ class AndroidPluginManager(
         runtime.register(
             PluginRuntimeController.Candidate(
                 descriptor,
-            "installed:${directory.absolutePath}",
-            create = {
-                // Revalidate immediately before class loading, even for dependency-driven activation.
-                validateInstalledPlugin(pluginRoot, descriptor)
-                classLoaderFactory.create(directory, descriptor).loadClass(descriptor.entryClass)
-                    .getDeclaredConstructor().newInstance() as CosmicPlugin
-            },
-            context = {
-                DefaultPluginContext(
-                    descriptor, extensionRegistry,
-                    serviceRegistry.copy()
-                        .apply { register(AndroidPluginServices.PLUGIN_DIRECTORY, directory) },
-                    AndroidPluginLogger(descriptor.id)
-                )
-            },
-            failure = compatibilityFailure
-        )
+                "installed:${directory.absolutePath}",
+                create = {
+                    // Revalidate immediately before class loading, even for dependency-driven activation.
+                    validateInstalledPlugin(pluginRoot, descriptor)
+                    classLoaderFactory.create(directory, descriptor).loadClass(descriptor.entryClass)
+                        .getDeclaredConstructor().newInstance() as CosmicPlugin
+                },
+                context = {
+                    val localServices = LayeredServiceRegistry(serviceRegistry).apply {
+                        register(AndroidPluginServices.PLUGIN_DIRECTORY, directory)
+                    }
+                    DefaultPluginContext(
+                        descriptor,
+                        extensionRegistry,
+                        localServices,
+                        AndroidPluginLogger(descriptor.id),
+                        ownedServices = ownedServicesHub.forContext(descriptor)
+                    )
+                },
+                failure = compatibilityFailure
+            )
         )
     }
 }

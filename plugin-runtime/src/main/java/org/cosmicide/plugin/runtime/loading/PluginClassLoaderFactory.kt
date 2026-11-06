@@ -80,13 +80,32 @@ class PluginClassLoaderFactory(
             it.absolutePath
         }
 
-        return DexClassLoader(
+        val dependencyLoaders = {
+            descriptor.dependencies.mapNotNull { activeClassLoaders[it.id] }
+        }
+
+        val loader = DelegatingPluginClassLoader(
             dexPath,
             optimizedDirectory.absolutePath,
             resolveNativeLibraryPath(canonicalPluginDir),
-            appClassLoader
+            appClassLoader,
+            dependencyLoaders
         )
+        activeClassLoaders[descriptor.id] = loader
+        return loader
     }
+
+    private val activeClassLoaders = java.util.concurrent.ConcurrentHashMap<String, ClassLoader>()
+
+    fun registerClassLoader(pluginId: String, classLoader: ClassLoader) {
+        activeClassLoaders[pluginId] = classLoader
+    }
+
+    fun unregisterClassLoader(pluginId: String) {
+        activeClassLoaders.remove(pluginId)
+    }
+
+    fun getClassLoader(pluginId: String): ClassLoader? = activeClassLoaders[pluginId]
 
     private fun computeContentHash(artifacts: List<File>): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -218,3 +237,26 @@ private val KNOWN_ARTIFACT_NAMES = listOf(
 private val SUPPORTED_ARTIFACT_EXTENSIONS = setOf(
     "apk", "dex", "jar"
 )
+
+class DelegatingPluginClassLoader(
+    dexPath: String,
+    optimizedDirectory: String?,
+    librarySearchPath: String?,
+    parent: ClassLoader,
+    private val dependencyLoaders: () -> List<ClassLoader> = { emptyList() }
+) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
+
+    override fun findClass(name: String): Class<*> {
+        return try {
+            super.findClass(name)
+        } catch (e: ClassNotFoundException) {
+            for (loader in dependencyLoaders()) {
+                try {
+                    return loader.loadClass(name)
+                } catch (_: ClassNotFoundException) {
+                }
+            }
+            throw e
+        }
+    }
+}

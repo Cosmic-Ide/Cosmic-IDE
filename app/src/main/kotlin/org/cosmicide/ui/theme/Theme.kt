@@ -44,6 +44,7 @@ fun IDETheme(
 
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        typography = Typography,
         shapes = shapes,
         content = content
     )

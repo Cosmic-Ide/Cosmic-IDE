@@ -126,7 +126,7 @@ fun EditorSettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             item {
@@ -134,9 +134,9 @@ fun EditorSettingsScreen(
                     Text(
                         text = "Theme & Typography",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+                        modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
                     )
 
                     val themeThemes = remember {
@@ -256,9 +256,9 @@ fun EditorSettingsScreen(
                     Text(
                         text = "Code Editing",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+                        modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
                     )
 
                     SwitchPreference(

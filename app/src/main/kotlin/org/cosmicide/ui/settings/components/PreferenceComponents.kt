@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -47,9 +48,7 @@ fun PreferenceItem(
     count: Int = 1,
     shapes: ListItemShapes = ListItemDefaults.segmentedShapes(index, count),
     colors: ListItemColors = ListItemDefaults.segmentedColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(
-            0.7f
-        )
+        containerColor = MaterialTheme.colorScheme.surface
     ),
     onClick: () -> Unit = {},
 ) {
@@ -60,6 +59,7 @@ fun PreferenceItem(
         colors = colors,
         leadingContent = icon,
         trailingContent = trailingContent,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         supportingContent = summary?.let {
             {
                 Text(
@@ -92,9 +92,7 @@ fun SwitchPreference(
         modifier = Modifier.fillMaxWidth(),
         shapes = ListItemDefaults.segmentedShapes(index, count),
         colors = ListItemDefaults.segmentedColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(
-                0.7f
-            )
+            containerColor = MaterialTheme.colorScheme.surface
         ),
         verticalAlignment = Alignment.CenterVertically,
         supportingContent = summary?.let {
@@ -108,7 +106,8 @@ fun SwitchPreference(
         },
         trailingContent = {
             Switch(checked = checked, onCheckedChange = onCheckedChange)
-        }
+        },
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Text(
             text = title,
@@ -127,11 +126,8 @@ fun SingleChoicePreference(
     onItemSelected: (String) -> Unit,
     index: Int = 0,
     count: Int = 1,
-    shapes: ListItemShapes = ListItemDefaults.segmentedShapes(index, count),
     colors: ListItemColors = ListItemDefaults.segmentedColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(
-            0.7f
-        )
+        containerColor = MaterialTheme.colorScheme.surface
     )
 ) {
     var showDialog by remember { mutableStateOf(false) }
@@ -141,7 +137,6 @@ fun SingleChoicePreference(
         summary = summary,
         index = index,
         count = count,
-        shapes = shapes,
         colors = colors,
         onClick = { showDialog = true }
     )
@@ -211,7 +206,6 @@ fun MultiChoicePreference(
     onItemsSelected: (Set<String>) -> Unit,
     index: Int = 0,
     count: Int = 1,
-    shapes: ListItemShapes = ListItemDefaults.segmentedShapes(index, count),
     colors: ListItemColors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surface)
 ) {
     var showDialog by remember { mutableStateOf(false) }
@@ -222,7 +216,6 @@ fun MultiChoicePreference(
         summary = if (selectedItems.isEmpty()) "None" else summary,
         index = index,
         count = count,
-        shapes = shapes,
         colors = colors,
         onClick = { showDialog = true }
     )
@@ -370,7 +363,6 @@ fun EditTextPreference(
     onValueChange: (String) -> Unit,
     index: Int = 0,
     count: Int = 1,
-    shapes: ListItemShapes = ListItemDefaults.segmentedShapes(index, count),
     colors: ListItemColors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surface)
 ) {
     var showDialog by remember { mutableStateOf(false) }
@@ -381,7 +373,6 @@ fun EditTextPreference(
         summary = if (value.isEmpty()) "Not set" else summary,
         index = index,
         count = count,
-        shapes = shapes,
         colors = colors,
         onClick = { showDialog = true }
     )

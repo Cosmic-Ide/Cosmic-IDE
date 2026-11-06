@@ -50,9 +50,17 @@ fun ExtensionsSettingsScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text("Extensions") },
+                    title = {
+                        Text(
+                            "Extensions",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        IconButton(
+                            onClick = onBack,
+                            shapes = androidx.compose.material3.IconButtonDefaults.shapes()
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     },

@@ -38,6 +38,8 @@ import org.cosmicide.common.AppDispatchers
 import org.cosmicide.editor.LspServerConnection
 import org.cosmicide.editor.LspServerDefinition
 import org.cosmicide.editor.LspServerRequest
+import org.cosmicide.editor.lsp.semantic.LspSemanticLanguage
+import org.cosmicide.editor.lsp.semantic.LspSemanticTokensCoordinator
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.ShowDocumentParams
 import org.eclipse.lsp4j.ShowDocumentResult
@@ -94,12 +96,10 @@ fun CodeEditor.configureLspLanguage(
         }
 
         synchronized(lspProject) {
-            if (
-                lspProject.getServerDefinition(
-                    serverDefinition.ext,
-                    serverDefinition.name
-                ) == null
-            ) {
+            val alreadyRegistered = fileExtensions.any { ext ->
+                lspProject.getServerDefinition(ext, serverDefinition.name) != null
+            }
+            if (!alreadyRegistered) {
                 lspProject.addServerDefinition(serverDefinition)
             }
         }
@@ -125,7 +125,8 @@ fun CodeEditor.configureLspLanguage(
             } ?: EmptyLanguage()
         }
 
-        lspEditor.wrapperLanguage = wrapperLanguage
+        val semanticLanguage = LspSemanticLanguage(wrapperLanguage)
+        lspEditor.wrapperLanguage = semanticLanguage
         lspEditor.isEnableInlayHint = definition.enableInlayHints
         lspEditor.isEnableSignatureHelp = definition.enableSignatureHelp
 
@@ -150,6 +151,11 @@ fun CodeEditor.configureLspLanguage(
 
         try {
             lspEditor.connectWithTimeout()
+            val semanticCoordinator = LspSemanticTokensCoordinator(
+                lspEditor = lspEditor,
+                analyzeManager = semanticLanguage.semanticAnalyzeManager
+            ).apply { start() }
+
             withContext(Dispatchers.Main) {
                 editable = true
                 lspEditor.hoverWindow?.layout = HoverLayout()
@@ -162,6 +168,7 @@ fun CodeEditor.configureLspLanguage(
                     it.subscription.unsubscribe()
                     it.window.dismiss()
                     it.window.unregister()
+                    it.semanticCoordinator?.dispose()
                 }
                 val symbolActionWindow = LspSymbolActionWindow(
                     this@configureLspLanguage,
@@ -174,7 +181,11 @@ fun CodeEditor.configureLspLanguage(
                     }
                 }
                 symbolActionRegistrations[this@configureLspLanguage] =
-                    SymbolActionRegistration(symbolActionWindow, longPressSubscription)
+                    SymbolActionRegistration(
+                        symbolActionWindow,
+                        longPressSubscription,
+                        semanticCoordinator
+                    )
             }
             previousEditors.forEach(LspEditor::dispose)
             LspLogStore.info(definition.displayName, "Language server connected")
@@ -199,7 +210,8 @@ fun CodeEditor.configureLspLanguage(
 
 private data class SymbolActionRegistration(
     val window: LspSymbolActionWindow,
-    val subscription: SubscriptionReceipt<LongPressEvent>
+    val subscription: SubscriptionReceipt<LongPressEvent>,
+    val semanticCoordinator: LspSemanticTokensCoordinator? = null
 )
 
 private val symbolActionRegistrations = ConcurrentHashMap<CodeEditor, SymbolActionRegistration>()
@@ -209,6 +221,7 @@ fun CodeEditor.disposeLspLanguage() {
         it.subscription.unsubscribe()
         it.window.dismiss()
         it.window.unregister()
+        it.semanticCoordinator?.dispose()
     }
     val lspEditors = LspProjects.editorsFor(this)
     CoroutineScope(AppDispatchers.IO).launch {

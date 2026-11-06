@@ -22,6 +22,7 @@ subprocesses.
 | `:exec`                | The only supported way to launch GNU/Linux tools, with plain-process and PTY transports       |
 | `:plugin-api`          | Stable plugin lifecycle, registry, service, and descriptor contracts                          |
 | `:ide-api`             | Editor, theme, preview, action, plugin screen, settings UI, formatter, and LSP contracts      |
+| `:editor-lsp-semantic` | LSP semantic tokens decoding, TextMate theme mapping, and Sora Editor span enhancement         |
 | `:plugin-runtime`      | Android plugin discovery, dex loading, activation, and cleanup                                |
 | project/model logic    | Serializable `Project` and `Language` model (integrated)                                              |
 | JDK management       | Foojay JDK discovery and download metadata (integrated)                                         |

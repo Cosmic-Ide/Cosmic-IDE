@@ -112,6 +112,25 @@ a packaged grammar scope or provide a linked grammar. If neither is present, or 
 fails to load without a valid cache, its wrapper uses plain highlighting while allowing the LSP to
 connect.
 
+## Semantic highlighting
+
+LSP integration supports semantic tokens (`textDocument/semanticTokens/full`) implemented in the
+`:editor-lsp-semantic` module:
+
+- `LspSemanticLanguage` operates standalone or wraps any base analyzer, completely decoupled from
+  TextMate or tm4e dependencies.
+- `LspSemanticTokensCoordinator` checks server capabilities on connect, queries semantic tokens safely
+  via the underlying server's `TextDocumentService`, and debounces document edits.
+- `SemanticTokensDecoder` decodes LSP 3.16+ delta-encoded 5-tuples and delta edits into line-indexed
+  tokens.
+- `SemanticColorMapper` maps token types and modifiers (e.g. `class`, `variable.readonly`,
+  `parameter`, `deprecated`, `static`, `declaration`) directly to Sora's native `EditorColorScheme`
+  IDs with cached $O(1)$ style resolution. No regex or TextMate grammar parsing overhead.
+- `FastSpanBuilder` constructs contiguous, non-overlapping Sora `Span`s linearly in a single $O(N)$
+  pass directly from decoded semantic tokens.
+- `SpanMerger` optionally merges base syntax spans with semantic tokens on a line-by-line basis when
+  a base analyzer is present, enriching identifiers with compiler-accurate semantics.
+
 ## Formatting status
 
 The formatter router filters disabled providers, calls matching providers by priority, logs

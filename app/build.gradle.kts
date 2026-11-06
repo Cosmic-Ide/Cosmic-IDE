@@ -152,6 +152,7 @@ dependencies {
 
     implementation(projects.common)
     implementation(projects.ideApi)
+    implementation(projects.editorLspSemantic)
     implementation(projects.pluginRuntime)
     implementation(projects.util)
     implementation(projects.exec)

@@ -50,7 +50,10 @@ dependencies {
     api(libs.rosemoe.editor.lsp)
     api(libs.lsp4j)
 
+    compileOnly(libs.rosemoe.language.textmate)
+
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.rosemoe.language.textmate)
 }

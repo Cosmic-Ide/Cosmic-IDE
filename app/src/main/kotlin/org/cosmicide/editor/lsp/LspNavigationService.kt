@@ -1,15 +1,18 @@
 package org.cosmicide.editor.lsp
 
-import io.github.rosemoe.sora.lsp.client.languageserver.requestmanager.AggregatedRequestManager
+import androidx.compose.runtime.Immutable
 import io.github.rosemoe.sora.lsp.client.languageserver.requestmanager.DefaultRequestManager
 import io.github.rosemoe.sora.lsp.editor.LspEditor
 import io.github.rosemoe.sora.lsp.requests.Timeout
 import io.github.rosemoe.sora.lsp.requests.Timeouts
 import io.github.rosemoe.sora.lsp.utils.createTextDocumentIdentifier
+import io.github.rosemoe.sora.text.batchEdit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.cosmicide.common.Prefs
+import org.cosmicide.util.FileUtil
 import org.eclipse.lsp4j.CallHierarchyIncomingCall
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
 import org.eclipse.lsp4j.CallHierarchyItem
@@ -20,33 +23,53 @@ import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CodeActionTriggerKind
+import org.eclipse.lsp4j.CodeLens
+import org.eclipse.lsp4j.CodeLensParams
+import org.eclipse.lsp4j.Color
+import org.eclipse.lsp4j.ColorInformation
+import org.eclipse.lsp4j.ColorPresentation
+import org.eclipse.lsp4j.ColorPresentationParams
 import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.DeclarationParams
-import org.eclipse.lsp4j.DefinitionParams
+import org.eclipse.lsp4j.DocumentColorParams
+import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentHighlight
+import org.eclipse.lsp4j.DocumentHighlightParams
+import org.eclipse.lsp4j.DocumentLink
+import org.eclipse.lsp4j.DocumentLinkParams
+import org.eclipse.lsp4j.DocumentOnTypeFormattingParams
+import org.eclipse.lsp4j.DocumentRangeFormattingParams
 import org.eclipse.lsp4j.DocumentSymbol
 import org.eclipse.lsp4j.DocumentSymbolParams
+import org.eclipse.lsp4j.ExecuteCommandParams
+import org.eclipse.lsp4j.FoldingRange
+import org.eclipse.lsp4j.FoldingRangeRequestParams
+import org.eclipse.lsp4j.FormattingOptions
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.HoverParams
 import org.eclipse.lsp4j.ImplementationParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.PrepareRenameDefaultBehavior
+import org.eclipse.lsp4j.PrepareRenameResult
 import org.eclipse.lsp4j.Range
-import org.eclipse.lsp4j.ReferenceContext
-import org.eclipse.lsp4j.ReferenceParams
-import org.eclipse.lsp4j.RenameParams
-import org.eclipse.lsp4j.SemanticTokens
+import org.eclipse.lsp4j.SelectionRange
+import org.eclipse.lsp4j.SelectionRangeParams
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.SymbolInformation
 import org.eclipse.lsp4j.SymbolKind
+import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.TypeDefinitionParams
+import org.eclipse.lsp4j.TypeHierarchyItem
+import org.eclipse.lsp4j.TypeHierarchyPrepareParams
+import org.eclipse.lsp4j.TypeHierarchySubtypesParams
+import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.WorkspaceEdit
-import org.eclipse.lsp4j.WorkspaceSymbol
 import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.messages.Either
-import androidx.compose.runtime.Immutable
-import org.cosmicide.util.FileUtil
+import org.eclipse.lsp4j.jsonrpc.messages.Either3
 import java.io.File
 import java.net.URI
 import kotlin.time.Duration.Companion.milliseconds
@@ -122,6 +145,13 @@ object LspNavigationService {
         }.getOrNull()
     }
 
+    fun isPositionInRange(line: Int, column: Int, range: Range): Boolean {
+        if (line < range.start.line || line > range.end.line) return false
+        if (line == range.start.line && column < range.start.character) return false
+        if (line == range.end.line && column > range.end.character) return false
+        return true
+    }
+
     fun resolvePreviewText(
         file: File?,
         line: Int,
@@ -175,18 +205,13 @@ object LspNavigationService {
     ): List<LspNavTarget> = withContext(Dispatchers.IO) {
         val currentFile = lspEditor.uri.toFile()
         val currentContent = lspEditor.editorContent
-        val params = DefinitionParams(
-            lspEditor.uri.createTextDocumentIdentifier(),
-            Position(line, column)
-        )
         runCatching {
-            withTimeout(Timeout[Timeouts.DEFINITION].toLong().milliseconds.coerceAtLeast(8.seconds)) {
-                val result = lspEditor.requestManager.definition(params)?.await() ?: return@withTimeout emptyList()
-                if (result.isLeft) {
-                    result.left.orEmpty().map { it.toNavTarget(currentFile, currentContent) }
-                } else {
-                    result.right.orEmpty().map { it.toNavTarget(currentFile, currentContent) }
-                }
+            val result = lspEditor.requestDefinition(Position(line, column))
+                ?: return@runCatching emptyList()
+            if (result.isLeft) {
+                result.left.orEmpty().map { it.toNavTarget(currentFile, currentContent) }
+            } else {
+                result.right.orEmpty().map { it.toNavTarget(currentFile, currentContent) }
             }
         }.getOrDefault(emptyList())
     }
@@ -267,16 +292,11 @@ object LspNavigationService {
     ): List<LspNavTarget> = withContext(Dispatchers.IO) {
         val currentFile = lspEditor.uri.toFile()
         val currentContent = lspEditor.editorContent
-        val params = ReferenceParams(
-            lspEditor.uri.createTextDocumentIdentifier(),
-            Position(line, column),
-            ReferenceContext(true)
-        )
         runCatching {
-            withTimeout(Timeout[Timeouts.REFERENCES].toLong().milliseconds.coerceAtLeast(10.seconds)) {
-                val result = lspEditor.requestManager.references(params)?.await().orEmpty()
-                result.filterNotNull().map { it.toNavTarget(currentFile, currentContent) }
-            }
+            val result =
+                lspEditor.requestReferences(Position(line, column), includeDeclaration = true)
+                    .orEmpty()
+            result.filterNotNull().map { it.toNavTarget(currentFile, currentContent) }
         }.getOrDefault(emptyList())
     }
 
@@ -286,16 +306,52 @@ object LspNavigationService {
         column: Int,
         newName: String
     ): WorkspaceEdit? = withContext(Dispatchers.IO) {
-        val params = RenameParams(
-            lspEditor.uri.createTextDocumentIdentifier(),
-            Position(line, column),
-            newName
-        )
         runCatching {
-            withTimeout(8.seconds) {
-                lspEditor.requestManager.rename(params)?.await()
-            }
+            lspEditor.requestRename(newName, Position(line, column))
         }.getOrNull()
+    }
+
+    suspend fun queryPrepareRename(
+        lspEditor: LspEditor,
+        line: Int,
+        column: Int
+    ): Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                lspEditor.requestPrepareRename(Position(line, column))
+        }.getOrNull()
+    }
+
+    fun sendNotification(
+        lspEditor: LspEditor,
+        method: String,
+        params: Any? = null
+    ) {
+        lspEditor.notify(method, params)
+    }
+
+    suspend fun sendRequest(
+        lspEditor: LspEditor,
+        method: String,
+        params: Any? = null
+    ): Any? = withContext(Dispatchers.IO) {
+        runCatching {
+            lspEditor.request(method, params).await()
+        }.getOrNull()
+    }
+
+    suspend fun cancelProgress(
+        lspEditor: LspEditor,
+        token: Either<String, Int>
+    ) {
+        lspEditor.cancelProgress(token)
+    }
+
+    suspend fun setTrace(
+        lspEditor: LspEditor,
+        value: String
+    ) {
+        lspEditor.setTrace(value)
     }
 
     suspend fun queryCodeActions(
@@ -560,6 +616,474 @@ object LspNavigationService {
         }
         return result
     }
+
+    suspend fun queryDocumentFormatting(
+        lspEditor: LspEditor,
+        options: FormattingOptions = FormattingOptions(Prefs.tabSize, Prefs.useSpaces)
+    ): List<TextEdit> = withContext(Dispatchers.IO) {
+        val params = DocumentFormattingParams().apply {
+            textDocument = lspEditor.uri.createTextDocumentIdentifier()
+            this.options = options
+        }
+        runCatching {
+            withTimeout(Timeout[Timeouts.FORMATTING].toLong().milliseconds.coerceAtLeast(10.seconds)) {
+                val managers = getActiveManagers(lspEditor)
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsFormatting()) {
+                        val future = mgr.server?.textDocumentService?.formatting(params)
+                            ?: mgr.formatting(params)
+                        val edits = future?.await()
+                        if (!edits.isNullOrEmpty()) {
+                            return@withTimeout edits
+                        }
+                    }
+                }
+                lspEditor.requestManager.formatting(params)?.await().orEmpty()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryRangeFormatting(
+        lspEditor: LspEditor,
+        range: Range,
+        options: FormattingOptions = FormattingOptions(Prefs.tabSize, Prefs.useSpaces)
+    ): List<TextEdit> = withContext(Dispatchers.IO) {
+        val params = DocumentRangeFormattingParams().apply {
+            textDocument = lspEditor.uri.createTextDocumentIdentifier()
+            this.range = range
+            this.options = options
+        }
+        runCatching {
+            withTimeout(Timeout[Timeouts.FORMATTING].toLong().milliseconds.coerceAtLeast(10.seconds)) {
+                val managers = getActiveManagers(lspEditor)
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsRangeFormatting()) {
+                        val future = mgr.server?.textDocumentService?.rangeFormatting(params)
+                            ?: mgr.rangeFormatting(params)
+                        val edits = future?.await()
+                        if (!edits.isNullOrEmpty()) {
+                            return@withTimeout edits
+                        }
+                    }
+                }
+                lspEditor.requestManager.rangeFormatting(params)?.await().orEmpty()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryDocumentHighlights(
+        lspEditor: LspEditor,
+        line: Int,
+        column: Int
+    ): List<DocumentHighlight> = withContext(Dispatchers.IO) {
+        val params = DocumentHighlightParams(
+            lspEditor.uri.createTextDocumentIdentifier(),
+            Position(line, column)
+        )
+        runCatching {
+            withTimeout(Timeout[Timeouts.DOC_HIGHLIGHT].toLong().milliseconds.coerceAtLeast(4.seconds)) {
+                val managers = getActiveManagers(lspEditor)
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsDocumentHighlight()) {
+                        val future = mgr.server?.textDocumentService?.documentHighlight(params)
+                            ?: mgr.documentHighlight(params)
+                        val highlights = future?.await()
+                        if (highlights != null) {
+                            return@withTimeout highlights
+                        }
+                    }
+                }
+                lspEditor.requestManager.documentHighlight(params)?.await().orEmpty()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun querySelectionRanges(
+        lspEditor: LspEditor,
+        positions: List<Position>
+    ): List<SelectionRange> = withContext(Dispatchers.IO) {
+        val params = SelectionRangeParams(
+            lspEditor.uri.createTextDocumentIdentifier(),
+            positions
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsSelectionRange()) {
+                        val future = mgr.server?.textDocumentService?.selectionRange(params)
+                            ?: mgr.selectionRange(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            return@withTimeout res
+                        }
+                    }
+                }
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryDocumentLinks(
+        lspEditor: LspEditor
+    ): List<DocumentLink> = withContext(Dispatchers.IO) {
+        val params = DocumentLinkParams(
+            lspEditor.uri.createTextDocumentIdentifier()
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val results = mutableListOf<DocumentLink>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsDocumentLink()) {
+                        val future = mgr.server?.textDocumentService?.documentLink(params)
+                            ?: mgr.documentLink(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            results.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                results
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun resolveDocumentLink(
+        lspEditor: LspEditor,
+        link: DocumentLink
+    ): DocumentLink = withContext(Dispatchers.IO) {
+        if (link.target != null) return@withContext link
+        val managers = getActiveManagers(lspEditor)
+        for (mgr in managers) {
+            if (mgr.capabilities.supportsDocumentLink() && mgr.capabilities.documentLinkProvider?.resolveProvider == true) {
+                val resolved = runCatching {
+                    withTimeout(5.seconds) {
+                        mgr.server?.textDocumentService?.documentLinkResolve(link)?.await()
+                    }
+                }.getOrNull()
+                if (resolved?.target != null) return@withContext resolved
+            }
+        }
+        link
+    }
+
+    suspend fun queryDocumentColors(
+        lspEditor: LspEditor
+    ): List<ColorInformation> = withContext(Dispatchers.IO) {
+        val params = DocumentColorParams(
+            lspEditor.uri.createTextDocumentIdentifier()
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val results = mutableListOf<ColorInformation>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsDocumentColor()) {
+                        val future = mgr.server?.textDocumentService?.documentColor(params)
+                            ?: mgr.documentColor(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            results.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                results
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryColorPresentations(
+        lspEditor: LspEditor,
+        color: Color,
+        range: Range
+    ): List<ColorPresentation> = withContext(Dispatchers.IO) {
+        val params = ColorPresentationParams(
+            lspEditor.uri.createTextDocumentIdentifier(),
+            color,
+            range
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val results = mutableListOf<ColorPresentation>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsDocumentColor()) {
+                        val future = mgr.server?.textDocumentService?.colorPresentation(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            results.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                results
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun prepareTypeHierarchy(
+        lspEditor: LspEditor,
+        line: Int,
+        column: Int
+    ): List<TypeHierarchyItem> = withContext(Dispatchers.IO) {
+        val params = TypeHierarchyPrepareParams(
+            lspEditor.uri.createTextDocumentIdentifier(),
+            Position(line, column)
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val items = mutableListOf<TypeHierarchyItem>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsTypeHierarchy()) {
+                        val future = mgr.server?.textDocumentService?.prepareTypeHierarchy(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            items.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                items
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun querySupertypes(
+        lspEditor: LspEditor,
+        item: TypeHierarchyItem
+    ): List<TypeHierarchyItem> = withContext(Dispatchers.IO) {
+        val params = TypeHierarchySupertypesParams(item)
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val items = mutableListOf<TypeHierarchyItem>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsTypeHierarchy()) {
+                        val future =
+                            mgr.server?.textDocumentService?.typeHierarchySupertypes(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            items.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                items
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun querySubtypes(
+        lspEditor: LspEditor,
+        item: TypeHierarchyItem
+    ): List<TypeHierarchyItem> = withContext(Dispatchers.IO) {
+        val params = TypeHierarchySubtypesParams(item)
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val items = mutableListOf<TypeHierarchyItem>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsTypeHierarchy()) {
+                        val future = mgr.server?.textDocumentService?.typeHierarchySubtypes(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            items.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                items
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryFoldingRanges(
+        lspEditor: LspEditor
+    ): List<FoldingRange> = withContext(Dispatchers.IO) {
+        val params = FoldingRangeRequestParams(
+            lspEditor.uri.createTextDocumentIdentifier()
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val results = mutableListOf<FoldingRange>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsFoldingRange()) {
+                        val future = mgr.server?.textDocumentService?.foldingRange(params)
+                            ?: mgr.foldingRange(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            results.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                results
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryOnTypeFormatting(
+        lspEditor: LspEditor,
+        line: Int,
+        column: Int,
+        ch: String,
+        tabSize: Int = 4,
+        insertSpaces: Boolean = true
+    ): List<TextEdit> = withContext(Dispatchers.IO) {
+        val options = FormattingOptions(tabSize, insertSpaces)
+        val params = DocumentOnTypeFormattingParams(
+            lspEditor.uri.createTextDocumentIdentifier(),
+            options,
+            Position(line, column),
+            ch
+        )
+        runCatching {
+            withTimeout(5.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val edits = mutableListOf<TextEdit>()
+                for (mgr in managers) {
+                    val onTypeCaps = mgr.capabilities?.documentOnTypeFormattingProvider
+                    if (onTypeCaps != null) {
+                        val triggers = buildSet {
+                            add(onTypeCaps.firstTriggerCharacter)
+                            onTypeCaps.moreTriggerCharacter?.let { addAll(it) }
+                        }
+                        if (ch in triggers) {
+                            val future = mgr.server?.textDocumentService?.onTypeFormatting(params)
+                                ?: mgr.onTypeFormatting(params)
+                            val res = future?.await()
+                            if (!res.isNullOrEmpty()) {
+                                edits.addAll(res.filterNotNull())
+                            }
+                        }
+                    }
+                }
+                edits
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun queryCodeLenses(
+        lspEditor: LspEditor
+    ): List<CodeLens> = withContext(Dispatchers.IO) {
+        val params = CodeLensParams(
+            lspEditor.uri.createTextDocumentIdentifier()
+        )
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                val results = mutableListOf<CodeLens>()
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsCodeLens()) {
+                        val future = mgr.server?.textDocumentService?.codeLens(params)
+                            ?: mgr.codeLens(params)
+                        val res = future?.await()
+                        if (!res.isNullOrEmpty()) {
+                            results.addAll(res.filterNotNull())
+                        }
+                    }
+                }
+                results
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun resolveCodeLens(
+        lspEditor: LspEditor,
+        codeLens: CodeLens
+    ): CodeLens = withContext(Dispatchers.IO) {
+        if (codeLens.command != null) return@withContext codeLens
+        runCatching {
+            withTimeout(5.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                for (mgr in managers) {
+                    if (mgr.capabilities.supportsCodeLens()) {
+                        val future = mgr.server?.textDocumentService?.resolveCodeLens(codeLens)
+                            ?: mgr.resolveCodeLens(codeLens)
+                        val res = future?.await()
+                        if (res != null) {
+                            return@withTimeout res
+                        }
+                    }
+                }
+                codeLens
+            }
+        }.getOrDefault(codeLens)
+    }
+
+    suspend fun executeCommand(
+        lspEditor: LspEditor,
+        command: String,
+        arguments: List<Any>? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val params = ExecuteCommandParams(command, arguments ?: emptyList())
+        runCatching {
+            withTimeout(8.seconds) {
+                val managers = getActiveManagers(lspEditor)
+                for (mgr in managers) {
+                    val future = mgr.server?.workspaceService?.executeCommand(params)
+                        ?: mgr.executeCommand(params)
+                    future?.await()
+                }
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    fun calculateIndices(
+        content: io.github.rosemoe.sora.text.Content,
+        range: Range
+    ): Pair<Int, Int> {
+        val startLine = range.start.line.coerceIn(0, (content.lineCount - 1).coerceAtLeast(0))
+        val startCol = range.start.character.coerceIn(0, content.getColumnCount(startLine))
+        val startIndex = content.getCharIndex(startLine, startCol)
+
+        val endLine = range.end.line.coerceIn(0, (content.lineCount - 1).coerceAtLeast(0))
+        val endCol = range.end.character.coerceIn(0, content.getColumnCount(endLine))
+        val endIndex = content.getCharIndex(endLine, endCol)
+
+        return if (startIndex <= endIndex) {
+            startIndex to endIndex
+        } else {
+            endIndex to startIndex
+        }
+    }
+
+    fun comparePositions(a: Position, b: Position): Int {
+        val lineDiff = a.line.compareTo(b.line)
+        return if (lineDiff != 0) lineDiff else a.character.compareTo(b.character)
+    }
+
+    fun applyTextEdits(content: io.github.rosemoe.sora.text.Content, edits: List<TextEdit>) {
+        if (edits.isEmpty()) return
+        val sorted = edits.withIndex().sortedWith { a, b ->
+            val endCmp = comparePositions(b.value.range.end, a.value.range.end)
+            if (endCmp != 0) endCmp
+            else {
+                val startCmp = comparePositions(b.value.range.start, a.value.range.start)
+                if (startCmp != 0) startCmp else b.index.compareTo(a.index)
+            }
+        }
+        content.batchEdit {
+            sorted.forEach { indexedEdit ->
+                val (startIdx, endIdx) = calculateIndices(content, indexedEdit.value.range)
+                content.replace(startIdx, endIdx, indexedEdit.value.newText)
+            }
+        }
+    }
+}
+
+fun ServerCapabilities?.supportsFormatting(): Boolean {
+    val p = this?.documentFormattingProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
+}
+
+fun ServerCapabilities?.supportsRangeFormatting(): Boolean {
+    val p = this?.documentRangeFormattingProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
+}
+
+fun ServerCapabilities?.supportsDocumentHighlight(): Boolean {
+    val p = this?.documentHighlightProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
 }
 
 fun ServerCapabilities?.supportsDefinition(): Boolean {
@@ -592,6 +1116,11 @@ fun ServerCapabilities?.supportsRename(): Boolean {
     return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
 }
 
+fun ServerCapabilities?.supportsPrepareRename(): Boolean {
+    val p = this?.renameProvider ?: return false
+    return p.isRight && p.right?.prepareProvider == true
+}
+
 fun ServerCapabilities?.supportsCodeAction(): Boolean {
     val p = this?.codeActionProvider ?: return false
     return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
@@ -617,6 +1146,25 @@ fun ServerCapabilities?.supportsCallHierarchy(): Boolean {
     return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
 }
 
+fun ServerCapabilities?.supportsTypeHierarchy(): Boolean {
+    val p = this?.typeHierarchyProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
+}
+
+fun ServerCapabilities?.supportsSelectionRange(): Boolean {
+    val p = this?.selectionRangeProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
+}
+
+fun ServerCapabilities?.supportsDocumentLink(): Boolean {
+    return this?.documentLinkProvider != null
+}
+
+fun ServerCapabilities?.supportsDocumentColor(): Boolean {
+    val p = this?.colorProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
+}
+
 fun ServerCapabilities?.supportsInlayHints(): Boolean {
     val p = this?.inlayHintProvider ?: return false
     return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
@@ -626,10 +1174,25 @@ fun ServerCapabilities?.supportsSemanticTokens(): Boolean {
     return this?.semanticTokensProvider != null
 }
 
+fun ServerCapabilities?.supportsFoldingRange(): Boolean {
+    val p = this?.foldingRangeProvider ?: return false
+    return (p.isLeft && p.left == true) || (p.isRight && p.right != null)
+}
+
+fun ServerCapabilities?.supportsCodeLens(): Boolean {
+    return this?.codeLensProvider != null
+}
+
+fun ServerCapabilities?.supportsOnTypeFormatting(): Boolean {
+    return this?.documentOnTypeFormattingProvider != null
+}
+
 fun ServerCapabilities?.hasAnySymbolAction(): Boolean {
     return supportsDefinition() || supportsDeclaration() || supportsImplementation() ||
             supportsTypeDefinition() || supportsReferences() || supportsRename() ||
-            supportsCodeAction() || supportsHover() || supportsCallHierarchy()
+            supportsCodeAction() || supportsHover() || supportsCallHierarchy() ||
+            supportsTypeHierarchy() || supportsDocumentLink() || supportsDocumentColor() ||
+            supportsCodeLens()
 }
 
 fun io.github.rosemoe.sora.text.Content.getIdentifierRangeAt(line: Int, column: Int): Range? {

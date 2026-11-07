@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -39,8 +41,10 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
@@ -50,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,7 +64,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -103,11 +107,17 @@ import org.eclipse.lsp4j.ApplyWorkspaceEditParams
 import org.eclipse.lsp4j.CallHierarchyIncomingCall
 import org.eclipse.lsp4j.CallHierarchyOutgoingCall
 import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeLens
+import org.eclipse.lsp4j.ColorInformation
+import org.eclipse.lsp4j.ColorPresentation
 import org.eclipse.lsp4j.Command
+import org.eclipse.lsp4j.DocumentLink
 import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TypeHierarchyItem
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import android.graphics.Color as AndroidColor
 
@@ -168,6 +178,39 @@ class LspSymbolActionWindow(
                         onSelectWord = {
                             dismiss()
                             codeEditor.selectWord(currentLine, currentColumn)
+                        },
+                        onFormatDocument = {
+                            dismiss()
+                            codeEditor.formatCodeAsync()
+                        },
+                        onSmartExpand = {
+                            dismiss()
+                            lspEditor.coroutineScope.launch {
+                                codeEditor.selectionRangeCoordinator?.expandSelection()
+                            }
+                        },
+                        onOpenLink = { link ->
+                            dismiss()
+                            codeEditor.documentLinkCoordinator?.openLink(
+                                codeEditor.context,
+                                link,
+                                lspEditor.coroutineScope
+                            )
+                        },
+                        onApplyColorPresentation = { colorInfo, presentation ->
+                            dismiss()
+                            codeEditor.documentColorCoordinator?.applyColorPresentation(
+                                colorInfo,
+                                presentation
+                            )
+                        },
+                        onCodeLensClick = { lens ->
+                            dismiss()
+                            codeEditor.codeLensCoordinator?.executeLens(lens)
+                        },
+                        onToggleFold = {
+                            dismiss()
+                            codeEditor.foldingRangeCoordinator?.toggleFold(currentLine)
                         },
                         onCopySymbol = ::copySymbolNameToClipboard,
                         onContentChanged = ::resizeWindow
@@ -243,9 +286,41 @@ class LspSymbolActionWindow(
     }
 
     private fun startRename() {
-        // Rename is hosted in its own dialog window. Keeping the card itself non-focusable
-        // avoids the focus/IME teardown that made the keyboard disappear and reappear.
-        uiState = uiState.copy(isRenaming = true)
+        val caps = lspEditor.requestManager.capabilities
+        if (caps.supportsPrepareRename()) {
+            lspEditor.coroutineScope.launch {
+                val prepareResult =
+                    LspNavigationService.queryPrepareRename(lspEditor, currentLine, currentColumn)
+                withContext(Dispatchers.Main) {
+                    if (prepareResult != null) {
+                        val initialName = when {
+                            prepareResult.isFirst -> {
+                                val range = prepareResult.first
+                                val lineText = codeEditor.text.getLineString(range.start.line)
+                                if (range.start.line == range.end.line && range.end.character <= lineText.length) {
+                                    lineText.substring(range.start.character, range.end.character)
+                                } else uiState.symbolName
+                            }
+
+                            prepareResult.isSecond -> {
+                                prepareResult.second.placeholder ?: uiState.symbolName
+                            }
+
+                            else -> uiState.symbolName
+                        }
+                        uiState = uiState.copy(isRenaming = true, symbolName = initialName)
+                    } else {
+                        android.widget.Toast.makeText(
+                            codeEditor.context,
+                            "Cannot rename this symbol",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        } else {
+            uiState = uiState.copy(isRenaming = true)
+        }
     }
 
     private fun cancelRename() {
@@ -261,7 +336,9 @@ class LspSymbolActionWindow(
         uiState = SymbolDetailsState(
             symbolName = symbolName,
             isLoading = true,
-            canRename = caps.supportsRename()
+            canRename = caps.supportsRename(),
+            canFormat = caps.supportsFormatting() || caps.supportsRangeFormatting(),
+            canSmartExpand = caps.supportsSelectionRange()
         )
 
         loadJob?.cancel()
@@ -306,6 +383,57 @@ class LspSymbolActionWindow(
                     Pair(incoming, outgoing)
                 } else Pair(emptyList<CallHierarchyIncomingCall>(), emptyList<CallHierarchyOutgoingCall>())
             }
+            val typeHierarchyDeferred = async(Dispatchers.IO) {
+                if (caps.supportsTypeHierarchy()) {
+                    val items = LspNavigationService.prepareTypeHierarchy(lspEditor, line, column)
+                    val supertypes = mutableListOf<TypeHierarchyItem>()
+                    val subtypes = mutableListOf<TypeHierarchyItem>()
+                    for (item in items) {
+                        supertypes.addAll(LspNavigationService.querySupertypes(lspEditor, item))
+                        subtypes.addAll(LspNavigationService.querySubtypes(lspEditor, item))
+                    }
+                    Pair(supertypes, subtypes)
+                } else Pair(emptyList<TypeHierarchyItem>(), emptyList<TypeHierarchyItem>())
+            }
+            val linksDeferred = async(Dispatchers.IO) {
+                if (caps.supportsDocumentLink()) {
+                    val allLinks = LspNavigationService.queryDocumentLinks(lspEditor)
+                    allLinks.filter {
+                        LspDocumentLinkCoordinator.isPositionInRange(
+                            line,
+                            column,
+                            it.range
+                        )
+                    }
+                } else emptyList()
+            }
+            val colorDeferred = async(Dispatchers.IO) {
+                if (caps.supportsDocumentColor()) {
+                    val allColors = LspNavigationService.queryDocumentColors(lspEditor)
+                    val match = allColors.firstOrNull {
+                        LspDocumentColorCoordinator.isPositionInRange(
+                            line,
+                            column,
+                            it.range
+                        )
+                    }
+                    if (match != null) {
+                        val presentations = LspNavigationService.queryColorPresentations(
+                            lspEditor,
+                            match.color,
+                            match.range
+                        )
+                        Pair(match, presentations)
+                    } else null
+                } else null
+            }
+            val codeLensDeferred = async(Dispatchers.IO) {
+                if (caps.supportsCodeLens()) {
+                    val allLenses = codeEditor.codeLensCoordinator?.getCodeLenses()
+                        ?: LspNavigationService.queryCodeLenses(lspEditor)
+                    allLenses.filter { line in it.range.start.line..it.range.end.line }
+                } else emptyList()
+            }
 
             val defs = defDeferred.await()
             val decls = declDeferred.await()
@@ -315,6 +443,13 @@ class LspSymbolActionWindow(
             val cas = caDeferred.await()
             val hover = hoverDeferred.await()
             val (incoming, outgoing) = callHierarchyDeferred.await()
+            val (supertypes, subtypes) = typeHierarchyDeferred.await()
+            val links = linksDeferred.await()
+            val colorMatch = colorDeferred.await()
+            val lenses = codeLensDeferred.await()
+            val isFolded = codeEditor.foldingRangeCoordinator?.isLineFolded(line) == true
+            val canFold =
+                isFolded || (codeEditor.foldingRangeCoordinator?.getFoldingRangeAt(line) != null)
 
             // Servers often answer definition, declaration, type definition and implementation
             // with the same destination. Keep the most specific section (definition first) and
@@ -340,7 +475,18 @@ class LspSymbolActionWindow(
                     references = distinctRefs,
                     incomingCalls = incoming,
                     outgoingCalls = outgoing,
-                    codeActions = cas
+                    supertypes = supertypes,
+                    subtypes = subtypes,
+                    documentLinks = links,
+                    colorInfo = colorMatch?.first,
+                    colorPresentations = colorMatch?.second.orEmpty(),
+                    codeLenses = lenses,
+                    codeActions = cas,
+                    canRename = caps.supportsRename(),
+                    canFormat = caps.supportsFormatting() || caps.supportsRangeFormatting(),
+                    canSmartExpand = caps.supportsSelectionRange(),
+                    isFolded = isFolded,
+                    canFold = canFold
                 )
             }
         }
@@ -501,8 +647,18 @@ data class SymbolDetailsState(
     val references: List<LspNavTarget> = emptyList(),
     val incomingCalls: List<CallHierarchyIncomingCall> = emptyList(),
     val outgoingCalls: List<CallHierarchyOutgoingCall> = emptyList(),
+    val supertypes: List<TypeHierarchyItem> = emptyList(),
+    val subtypes: List<TypeHierarchyItem> = emptyList(),
+    val documentLinks: List<DocumentLink> = emptyList(),
+    val colorInfo: ColorInformation? = null,
+    val colorPresentations: List<ColorPresentation> = emptyList(),
+    val codeLenses: List<CodeLens> = emptyList(),
     val codeActions: List<Either<Command, CodeAction>> = emptyList(),
     val canRename: Boolean = false,
+    val canFormat: Boolean = false,
+    val canSmartExpand: Boolean = false,
+    val isFolded: Boolean = false,
+    val canFold: Boolean = false,
     val isRenaming: Boolean = false,
     val isApplyingRename: Boolean = false
 ) {
@@ -511,7 +667,10 @@ data class SymbolDetailsState(
                 declarations.isEmpty() && implementations.isEmpty() &&
                 typeDefinitions.isEmpty() && references.isEmpty() &&
                 incomingCalls.isEmpty() && outgoingCalls.isEmpty() &&
-                codeActions.isEmpty() && !canRename
+                supertypes.isEmpty() && subtypes.isEmpty() &&
+                documentLinks.isEmpty() && colorInfo == null &&
+                codeLenses.isEmpty() && codeActions.isEmpty() &&
+                !canRename && !canFormat && !canSmartExpand && !canFold
 }
 
 @Composable
@@ -524,6 +683,12 @@ private fun SymbolActionCard(
     onRenameConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
     onSelectWord: () -> Unit,
+    onFormatDocument: () -> Unit,
+    onSmartExpand: () -> Unit,
+    onOpenLink: (DocumentLink) -> Unit,
+    onApplyColorPresentation: (ColorInformation, ColorPresentation) -> Unit,
+    onCodeLensClick: (CodeLens) -> Unit,
+    onToggleFold: () -> Unit,
     onCopySymbol: () -> Unit,
     onContentChanged: () -> Unit
 ) {
@@ -682,6 +847,108 @@ private fun SymbolActionCard(
                         onTargetClick = onTargetClick
                     )
 
+                    val supertypeTargets = remember(state.supertypes) {
+                        state.supertypes.map { item ->
+                            val f = LspNavigationService.uriToFile(item.uri)
+                            val preview = LspNavigationService.resolvePreviewText(
+                                f,
+                                item.selectionRange.start.line
+                            ) ?: item.detail
+                            LspNavTarget(item.uri, item.selectionRange, f, preview ?: item.name)
+                        }
+                    }
+                    val subtypeTargets = remember(state.subtypes) {
+                        state.subtypes.map { item ->
+                            val f = LspNavigationService.uriToFile(item.uri)
+                            val preview = LspNavigationService.resolvePreviewText(
+                                f,
+                                item.selectionRange.start.line
+                            ) ?: item.detail
+                            LspNavTarget(item.uri, item.selectionRange, f, preview ?: item.name)
+                        }
+                    }
+
+                    NavigationGroup(
+                        title = "Supertypes (Base Types)",
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        targets = supertypeTargets,
+                        onTargetClick = onTargetClick
+                    )
+                    NavigationGroup(
+                        title = "Subtypes (Derived Types)",
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        targets = subtypeTargets,
+                        onTargetClick = onTargetClick
+                    )
+
+                    if (state.documentLinks.isNotEmpty()) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                        state.documentLinks.forEach { link ->
+                            val label = link.target ?: link.tooltip ?: "Open Document Link"
+                            MenuActionRow(
+                                icon = Icons.Rounded.Link,
+                                label = "Open Link: $label",
+                                onClick = { onOpenLink(link) }
+                            )
+                        }
+                    }
+
+                    if (state.colorInfo != null) {
+                        val info = state.colorInfo
+                        val c = info.color
+                        val a = (c.alpha * 255f).roundToInt().coerceIn(0, 255)
+                        val r = (c.red * 255f).roundToInt().coerceIn(0, 255)
+                        val g = (c.green * 255f).roundToInt().coerceIn(0, 255)
+                        val b = (c.blue * 255f).roundToInt().coerceIn(0, 255)
+                        val composeColor = androidx.compose.ui.graphics.Color(r, g, b, a)
+                        val hex = String.format("#%02X%02X%02X%02X", a, r, g, b)
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(24.dp),
+                                shape = RoundedCornerShape(4.dp),
+                                color = composeColor,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {}
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Color: $hex",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (state.colorPresentations.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                state.colorPresentations.forEach { pres ->
+                                    SuggestionChip(
+                                        onClick = { onApplyColorPresentation(info, pres) },
+                                        label = {
+                                            Text(
+                                                pres.label,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (state.codeActions.isNotEmpty()) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 4.dp),
@@ -689,6 +956,21 @@ private fun SymbolActionCard(
                         )
                         state.codeActions.forEach { either ->
                             CodeActionRow(either) { onCodeActionClick(either) }
+                        }
+                    }
+
+                    if (state.codeLenses.isNotEmpty()) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                        state.codeLenses.forEach { lens ->
+                            val title = lens.command?.title ?: "Action"
+                            MenuActionRow(
+                                icon = Icons.Rounded.Code,
+                                label = "Code Lens: $title",
+                                onClick = { onCodeLensClick(lens) }
+                            )
                         }
                     }
 
@@ -705,6 +987,27 @@ private fun SymbolActionCard(
                             icon = Icons.Filled.Edit,
                             label = "Rename",
                             onClick = onStartRename
+                        )
+                    }
+                    if (state.canFormat) {
+                        MenuActionRow(
+                            icon = Icons.AutoMirrored.Filled.FormatAlignLeft,
+                            label = "Format Document",
+                            onClick = onFormatDocument
+                        )
+                    }
+                    if (state.canSmartExpand) {
+                        MenuActionRow(
+                            icon = Icons.Rounded.ZoomOutMap,
+                            label = "Expand Selection",
+                            onClick = onSmartExpand
+                        )
+                    }
+                    if (state.canFold) {
+                        MenuActionRow(
+                            icon = if (state.isFolded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                            label = if (state.isFolded) "Unfold Region" else "Fold Region",
+                            onClick = onToggleFold
                         )
                     }
                     MenuActionRow(

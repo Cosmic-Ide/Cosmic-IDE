@@ -15,7 +15,7 @@ class ProjectRepositoryTest {
     @Test
     fun `deletes only direct child projects`() = withProjects { root ->
         val projectRoot = root.resolve("sample").apply { mkdirs() }
-        val repository = FileSystemProjectRepository(root)
+        val repository = ProjectRepository(root)
 
         repository.delete(Project(projectRoot, Language.Empty))
 
@@ -47,7 +47,7 @@ class ProjectRepositoryTest {
             }
         }
 
-        val project = FileSystemProjectRepository(root) { listOf(rustProvider) }
+        val project = ProjectRepository(root) { listOf(rustProvider) }
             .projects()
             .single()
 

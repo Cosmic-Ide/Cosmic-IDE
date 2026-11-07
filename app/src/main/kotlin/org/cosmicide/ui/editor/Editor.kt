@@ -75,6 +75,7 @@ fun CodeEditor.applyEditorSettings(project: Project, file: File, theme: ColorSch
     props.stickyScroll = Prefs.stickyScroll
     props.symbolPairAutoCompletion = Prefs.bracketPairAutocomplete
     props.showMinimap = Prefs.minimap
+    props.sideIconSizeFactor = 0.65f
     props.formatPastedText = true
 
     colorScheme = TextMateColorScheme.create(

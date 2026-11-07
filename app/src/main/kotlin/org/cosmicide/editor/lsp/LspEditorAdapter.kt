@@ -4,7 +4,11 @@ import android.content.Context
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.net.toUri
+import io.github.rosemoe.sora.event.LongPressEvent
+import io.github.rosemoe.sora.event.SubscriptionReceipt
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
@@ -24,23 +28,25 @@ import io.github.rosemoe.sora.lsp.requests.Timeouts
 import io.github.rosemoe.sora.lsp.utils.FileUri
 import io.github.rosemoe.sora.lsp.utils.toFileUri
 import io.github.rosemoe.sora.lsp.utils.toURI
-import io.github.rosemoe.sora.event.LongPressEvent
-import io.github.rosemoe.sora.event.SubscriptionReceipt
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.component.EditorDiagnosticTooltipWindow
 import io.github.rosemoe.sora.widget.getComponent
+import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.subscribeAlways
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.cosmicide.common.AppDispatchers
+import org.cosmicide.common.Prefs
 import org.cosmicide.editor.LspServerConnection
 import org.cosmicide.editor.LspServerDefinition
 import org.cosmicide.editor.LspServerRequest
 import org.cosmicide.editor.lsp.semantic.LspSemanticLanguage
 import org.cosmicide.editor.lsp.semantic.LspSemanticTokensCoordinator
+import org.cosmicide.editor.lsp.semantic.SemanticColorMapper
 import org.eclipse.lsp4j.DidChangeConfigurationParams
+import org.eclipse.lsp4j.FormattingOptions
 import org.eclipse.lsp4j.ShowDocumentParams
 import org.eclipse.lsp4j.ShowDocumentResult
 import org.eclipse.tm4e.core.registry.IGrammarSource
@@ -51,7 +57,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
 import java.net.URL
-
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -125,7 +130,12 @@ fun CodeEditor.configureLspLanguage(
             } ?: EmptyLanguage()
         }
 
-        val semanticLanguage = LspSemanticLanguage(wrapperLanguage)
+        val semanticLanguage = LspSemanticLanguage(
+            baseLanguage = wrapperLanguage,
+            colorMapper = SemanticColorMapper(
+                colorSchemeSupplier = { this@configureLspLanguage.colorScheme }
+            )
+        )
         lspEditor.wrapperLanguage = semanticLanguage
         lspEditor.isEnableInlayHint = definition.enableInlayHints
         lspEditor.isEnableSignatureHelp = definition.enableSignatureHelp
@@ -164,11 +174,62 @@ fun CodeEditor.configureLspLanguage(
                 getComponent<EditorDiagnosticTooltipWindow>().layout =
                     LspDiagnosticTooltipLayout(lspEditor, colorScheme)
 
+                val highlightCoordinator = LspDocumentHighlightCoordinator(
+                    this@configureLspLanguage,
+                    lspEditor
+                ).apply { start() }
+
+                val isDark = colorScheme.surface.luminance() < 0.5f
+                val highlightBg = if (isDark) {
+                    colorScheme.primary.copy(alpha = 0.22f).toArgb()
+                } else {
+                    colorScheme.primary.copy(alpha = 0.18f).toArgb()
+                }
+                val highlightBorder = if (isDark) {
+                    colorScheme.primary.copy(alpha = 0.55f).toArgb()
+                } else {
+                    colorScheme.primary.copy(alpha = 0.45f).toArgb()
+                }
+                val highlightStrongBg = if (isDark) {
+                    colorScheme.tertiary.copy(alpha = 0.30f).toArgb()
+                } else {
+                    colorScheme.tertiary.copy(alpha = 0.25f).toArgb()
+                }
+                val highlightStrongBorder = if (isDark) {
+                    colorScheme.tertiary.copy(alpha = 0.70f).toArgb()
+                } else {
+                    colorScheme.tertiary.copy(alpha = 0.60f).toArgb()
+                }
+
+                this@configureLspLanguage.colorScheme.setColor(
+                    EditorColorScheme.TEXT_HIGHLIGHT_BACKGROUND,
+                    highlightBg
+                )
+                this@configureLspLanguage.colorScheme.setColor(
+                    EditorColorScheme.TEXT_HIGHLIGHT_BORDER,
+                    highlightBorder
+                )
+                this@configureLspLanguage.colorScheme.setColor(
+                    EditorColorScheme.TEXT_HIGHLIGHT_STRONG_BACKGROUND,
+                    highlightStrongBg
+                )
+                this@configureLspLanguage.colorScheme.setColor(
+                    EditorColorScheme.TEXT_HIGHLIGHT_STRONG_BORDER,
+                    highlightStrongBorder
+                )
+
                 symbolActionRegistrations.remove(this@configureLspLanguage)?.let {
                     it.subscription.unsubscribe()
                     it.window.dismiss()
                     it.window.unregister()
                     it.semanticCoordinator?.dispose()
+                    it.highlightCoordinator?.dispose()
+                    it.selectionCoordinator?.dispose()
+                    it.linkCoordinator?.dispose()
+                    it.colorCoordinator?.dispose()
+                    it.foldingCoordinator?.dispose()
+                    it.onTypeFormattingCoordinator?.dispose()
+                    it.codeLensCoordinator?.dispose()
                 }
                 val symbolActionWindow = LspSymbolActionWindow(
                     this@configureLspLanguage,
@@ -180,11 +241,48 @@ fun CodeEditor.configureLspLanguage(
                         event.intercept()
                     }
                 }
+                val caps = lspEditor.requestManager.capabilities
+                val selectionCoordinator = LspSelectionRangeCoordinator(
+                    this@configureLspLanguage
+                ) { lspEditor }
+                val linkCoordinator = if (caps.supportsDocumentLink()) {
+                    LspDocumentLinkCoordinator(
+                        this@configureLspLanguage,
+                        lspEditor
+                    ).also { it.start() }
+                } else null
+                val colorCoordinator = if (caps.supportsDocumentColor()) {
+                    LspDocumentColorCoordinator(
+                        this@configureLspLanguage,
+                        lspEditor
+                    ).also { it.start() }
+                } else null
+                val foldingCoordinator = LspFoldingRangeCoordinator(
+                    this@configureLspLanguage,
+                    lspEditor
+                ).also { it.start() }
+                val onTypeFormattingCoordinator = if (caps.supportsOnTypeFormatting()) {
+                    LspOnTypeFormattingCoordinator(
+                        this@configureLspLanguage,
+                        lspEditor
+                    ).also { it.start() }
+                } else null
+                val codeLensCoordinator = if (caps.supportsCodeLens()) {
+                    LspCodeLensCoordinator(this@configureLspLanguage, lspEditor).also { it.start() }
+                } else null
+
                 symbolActionRegistrations[this@configureLspLanguage] =
                     SymbolActionRegistration(
                         symbolActionWindow,
                         longPressSubscription,
-                        semanticCoordinator
+                        semanticCoordinator,
+                        highlightCoordinator,
+                        selectionCoordinator,
+                        linkCoordinator,
+                        colorCoordinator,
+                        foldingCoordinator,
+                        onTypeFormattingCoordinator,
+                        codeLensCoordinator
                     )
             }
             previousEditors.forEach(LspEditor::dispose)
@@ -194,6 +292,10 @@ fun CodeEditor.configureLspLanguage(
                 lspEditor.requestManager.didChangeConfiguration(
                     DidChangeConfigurationParams(it)
                 )
+            }
+            lspEditor.eventManager.getOption(FormattingOptions::class.java)?.apply {
+                tabSize = Prefs.tabSize
+                isInsertSpaces = Prefs.useSpaces
             }
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
@@ -211,10 +313,35 @@ fun CodeEditor.configureLspLanguage(
 private data class SymbolActionRegistration(
     val window: LspSymbolActionWindow,
     val subscription: SubscriptionReceipt<LongPressEvent>,
-    val semanticCoordinator: LspSemanticTokensCoordinator? = null
+    val semanticCoordinator: LspSemanticTokensCoordinator? = null,
+    val highlightCoordinator: LspDocumentHighlightCoordinator? = null,
+    val selectionCoordinator: LspSelectionRangeCoordinator? = null,
+    val linkCoordinator: LspDocumentLinkCoordinator? = null,
+    val colorCoordinator: LspDocumentColorCoordinator? = null,
+    val foldingCoordinator: LspFoldingRangeCoordinator? = null,
+    val onTypeFormattingCoordinator: LspOnTypeFormattingCoordinator? = null,
+    val codeLensCoordinator: LspCodeLensCoordinator? = null
 )
 
 private val symbolActionRegistrations = ConcurrentHashMap<CodeEditor, SymbolActionRegistration>()
+
+val CodeEditor.selectionRangeCoordinator: LspSelectionRangeCoordinator?
+    get() = symbolActionRegistrations[this]?.selectionCoordinator
+
+val CodeEditor.documentLinkCoordinator: LspDocumentLinkCoordinator?
+    get() = symbolActionRegistrations[this]?.linkCoordinator
+
+val CodeEditor.documentColorCoordinator: LspDocumentColorCoordinator?
+    get() = symbolActionRegistrations[this]?.colorCoordinator
+
+val CodeEditor.foldingRangeCoordinator: LspFoldingRangeCoordinator?
+    get() = symbolActionRegistrations[this]?.foldingCoordinator
+
+val CodeEditor.onTypeFormattingCoordinator: LspOnTypeFormattingCoordinator?
+    get() = symbolActionRegistrations[this]?.onTypeFormattingCoordinator
+
+val CodeEditor.codeLensCoordinator: LspCodeLensCoordinator?
+    get() = symbolActionRegistrations[this]?.codeLensCoordinator
 
 fun CodeEditor.disposeLspLanguage() {
     symbolActionRegistrations.remove(this)?.let {
@@ -222,6 +349,13 @@ fun CodeEditor.disposeLspLanguage() {
         it.window.dismiss()
         it.window.unregister()
         it.semanticCoordinator?.dispose()
+        it.highlightCoordinator?.dispose()
+        it.selectionCoordinator?.dispose()
+        it.linkCoordinator?.dispose()
+        it.colorCoordinator?.dispose()
+        it.foldingCoordinator?.dispose()
+        it.onTypeFormattingCoordinator?.dispose()
+        it.codeLensCoordinator?.dispose()
     }
     val lspEditors = LspProjects.editorsFor(this)
     CoroutineScope(AppDispatchers.IO).launch {

@@ -18,7 +18,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,9 +51,12 @@ import androidx.compose.ui.unit.dp
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.subscribeAlways
+import kotlinx.coroutines.launch
 import me.saket.cascade.CascadeColumnScope
 import me.saket.cascade.CascadeDropdownMenu
 import org.cosmicide.editor.EditorAction
+import org.cosmicide.editor.lsp.foldingRangeCoordinator
+import org.cosmicide.editor.lsp.selectionRangeCoordinator
 import org.cosmicide.project.Project
 import org.cosmicide.project.ProjectCommand
 import org.cosmicide.project.ProjectCommandKind
@@ -114,6 +122,7 @@ internal fun EditorToolbar(
     var selectedTaskProvider by remember(project.root.absolutePath) {
         mutableStateOf<ProjectTaskProvider?>(null)
     }
+    val coroutineScope = rememberCoroutineScope()
 
     fun editorCanUndo(): Boolean {
         return editor.text.undoManager.canUndo()
@@ -308,7 +317,7 @@ internal fun EditorToolbar(
                             showMenu = false
                         })
                     DropdownMenuItem(
-                        text = { Text("Format") },
+                        text = { Text(if (editor.cursor.isSelected) "Format Selection" else "Format") },
                         leadingIcon = {
                             Icon(
                                 Icons.AutoMirrored.Filled.FormatAlignLeft,
@@ -316,9 +325,104 @@ internal fun EditorToolbar(
                             )
                         },
                         onClick = {
-                            editor.formatCodeAsync()
+                            if (editor.cursor.isSelected) {
+                                editor.formatCodeAsync(editor.cursor.left(), editor.cursor.right())
+                            } else {
+                                editor.formatCodeAsync()
+                            }
                             showMenu = false
                         })
+                    DropdownMenuItem(
+                        text = { Text("Expand Selection") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.ZoomOutMap,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            coroutineScope.launch {
+                                editor.selectionRangeCoordinator?.expandSelection()
+                            }
+                            showMenu = false
+                        })
+                    if (editor.selectionRangeCoordinator?.canShrink() == true) {
+                        DropdownMenuItem(
+                            text = { Text("Shrink Selection") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.SelectAll,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                editor.selectionRangeCoordinator?.shrinkSelection()
+                                showMenu = false
+                            })
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Code Folding") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null
+                            )
+                        },
+                        children = {
+                            DropdownMenuItem(
+                                text = { Text("Fold All") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    editor.foldingRangeCoordinator?.foldAll()
+                                    showMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Unfold All") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    editor.foldingRangeCoordinator?.unfoldAll()
+                                    showMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Fold Imports") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Code,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    editor.foldingRangeCoordinator?.foldImports()
+                                    showMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Fold Comments") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Code,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    editor.foldingRangeCoordinator?.foldComments()
+                                    showMenu = false
+                                }
+                            )
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Go To Line") },
                         leadingIcon = {

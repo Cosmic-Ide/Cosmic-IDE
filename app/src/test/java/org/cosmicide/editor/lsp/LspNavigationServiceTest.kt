@@ -6,6 +6,7 @@ import org.cosmicide.editor.navigation.NavigationTarget
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.ServerCapabilities
+import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +46,16 @@ class LspNavigationServiceTest {
         assertFalse(emptyCaps.supportsCallHierarchy())
         assertFalse(emptyCaps.supportsInlayHints())
         assertFalse(emptyCaps.supportsSemanticTokens())
+        assertFalse(emptyCaps.supportsFormatting())
+        assertFalse(emptyCaps.supportsRangeFormatting())
+        assertFalse(emptyCaps.supportsDocumentHighlight())
+        assertFalse(emptyCaps.supportsSelectionRange())
+        assertFalse(emptyCaps.supportsDocumentLink())
+        assertFalse(emptyCaps.supportsDocumentColor())
+        assertFalse(emptyCaps.supportsTypeHierarchy())
+        assertFalse(emptyCaps.supportsFoldingRange())
+        assertFalse(emptyCaps.supportsCodeLens())
+        assertFalse(emptyCaps.supportsOnTypeFormatting())
         assertFalse(emptyCaps.hasAnySymbolAction())
 
         val fullCaps = ServerCapabilities().apply {
@@ -61,6 +72,17 @@ class LspNavigationServiceTest {
             callHierarchyProvider = Either.forLeft(true)
             inlayHintProvider = Either.forLeft(true)
             semanticTokensProvider = org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions()
+            documentFormattingProvider = Either.forLeft(true)
+            documentRangeFormattingProvider = Either.forLeft(true)
+            documentHighlightProvider = Either.forLeft(true)
+            selectionRangeProvider = Either.forLeft(true)
+            documentLinkProvider = org.eclipse.lsp4j.DocumentLinkOptions()
+            colorProvider = Either.forLeft(true)
+            typeHierarchyProvider = Either.forLeft(true)
+            foldingRangeProvider = Either.forLeft(true)
+            codeLensProvider = org.eclipse.lsp4j.CodeLensOptions()
+            documentOnTypeFormattingProvider =
+                org.eclipse.lsp4j.DocumentOnTypeFormattingOptions(";", listOf("}", "\n"))
         }
 
         assertTrue(fullCaps.supportsDefinition())
@@ -76,6 +98,16 @@ class LspNavigationServiceTest {
         assertTrue(fullCaps.supportsCallHierarchy())
         assertTrue(fullCaps.supportsInlayHints())
         assertTrue(fullCaps.supportsSemanticTokens())
+        assertTrue(fullCaps.supportsFormatting())
+        assertTrue(fullCaps.supportsRangeFormatting())
+        assertTrue(fullCaps.supportsDocumentHighlight())
+        assertTrue(fullCaps.supportsSelectionRange())
+        assertTrue(fullCaps.supportsDocumentLink())
+        assertTrue(fullCaps.supportsDocumentColor())
+        assertTrue(fullCaps.supportsTypeHierarchy())
+        assertTrue(fullCaps.supportsFoldingRange())
+        assertTrue(fullCaps.supportsCodeLens())
+        assertTrue(fullCaps.supportsOnTypeFormatting())
         assertTrue(fullCaps.hasAnySymbolAction())
     }
 
@@ -209,5 +241,41 @@ class LspNavigationServiceTest {
         // Outside class
         val path3 = org.cosmicide.ui.editor.findEnclosingSymbolPath(listOf(classSym), 2, 0)
         assertTrue(path3.isEmpty())
+    }
+
+    @Test
+    fun `applyTextEdits applies multiple edits correctly from end to start`() {
+        val content = Content("val a = 1\nval b = 2\nval c = 3")
+        // Edit 1: change "val a = 1" to "val a = 10" (line 0, col 8..9 -> "10")
+        // Edit 2: change "val c = 3" to "val c = 300" (line 2, col 8..9 -> "300")
+        val edits = listOf(
+            TextEdit(Range(Position(0, 8), Position(0, 9)), "10"),
+            TextEdit(Range(Position(2, 8), Position(2, 9)), "300")
+        )
+        LspNavigationService.applyTextEdits(content, edits)
+        assertEquals("val a = 10\nval b = 2\nval c = 300", content.toString())
+    }
+
+    @Test
+    fun `applyTextEdits applies range insertion and replacement`() {
+        val content = Content("hello world")
+        val edits = listOf(
+            TextEdit(Range(Position(0, 5), Position(0, 5)), ","),
+            TextEdit(Range(Position(0, 6), Position(0, 11)), "universe")
+        )
+        LspNavigationService.applyTextEdits(content, edits)
+        assertEquals("hello, universe", content.toString())
+    }
+
+    @Test
+    fun `isPositionInRange checks inclusion correctly`() {
+        val range = Range(Position(5, 4), Position(5, 12))
+        assertTrue(LspNavigationService.isPositionInRange(5, 4, range))
+        assertTrue(LspNavigationService.isPositionInRange(5, 8, range))
+        assertTrue(LspNavigationService.isPositionInRange(5, 12, range))
+        assertFalse(LspNavigationService.isPositionInRange(5, 3, range))
+        assertFalse(LspNavigationService.isPositionInRange(5, 13, range))
+        assertFalse(LspNavigationService.isPositionInRange(4, 8, range))
+        assertFalse(LspNavigationService.isPositionInRange(6, 8, range))
     }
 }

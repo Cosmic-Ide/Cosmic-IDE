@@ -9,9 +9,6 @@ package org.cosmicide
 
 import android.app.Application
 import android.os.Build
-import io.github.rosemoe.sora.langs.textmate.registry.FileProviderRegistry
-import io.github.rosemoe.sora.langs.textmate.registry.GrammarRegistry
-import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
 import io.github.rosemoe.sora.lsp.client.languageserver.serverdefinition.LanguageServerDefinition
 import io.github.rosemoe.sora.lsp.client.languageserver.wrapper.LanguageServerWrapper
 import io.github.rosemoe.sora.lsp.editor.LspProject
@@ -37,21 +34,24 @@ import org.cosmicide.plugin.api.hook.Hook
 import org.cosmicide.plugin.api.hook.HookManager
 import org.cosmicide.util.FileUtil
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams
+import org.eclipse.lsp4j.CallHierarchyCapabilities
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CodeActionCapabilities
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionKindCapabilities
 import org.eclipse.lsp4j.CodeActionLiteralSupportCapabilities
+import org.eclipse.lsp4j.CodeLensCapabilities
 import org.eclipse.lsp4j.ColorProviderCapabilities
-import org.eclipse.lsp4j.CallHierarchyCapabilities
 import org.eclipse.lsp4j.CompletionCapabilities
 import org.eclipse.lsp4j.CompletionItemCapabilities
 import org.eclipse.lsp4j.DefinitionCapabilities
 import org.eclipse.lsp4j.DiagnosticCapabilities
 import org.eclipse.lsp4j.DidChangeWatchedFilesCapabilities
 import org.eclipse.lsp4j.DocumentHighlightCapabilities
+import org.eclipse.lsp4j.DocumentLinkCapabilities
 import org.eclipse.lsp4j.DocumentSymbolCapabilities
 import org.eclipse.lsp4j.ExecuteCommandCapabilities
+import org.eclipse.lsp4j.FoldingRangeCapabilities
 import org.eclipse.lsp4j.FormattingCapabilities
 import org.eclipse.lsp4j.HoverCapabilities
 import org.eclipse.lsp4j.InitializeParams
@@ -62,6 +62,7 @@ import org.eclipse.lsp4j.PublishDiagnosticsCapabilities
 import org.eclipse.lsp4j.RangeFormattingCapabilities
 import org.eclipse.lsp4j.ReferencesCapabilities
 import org.eclipse.lsp4j.RenameCapabilities
+import org.eclipse.lsp4j.SelectionRangeCapabilities
 import org.eclipse.lsp4j.SemanticTokensCapabilities
 import org.eclipse.lsp4j.SemanticTokensClientCapabilitiesRequests
 import org.eclipse.lsp4j.ShowDocumentCapabilities
@@ -73,8 +74,9 @@ import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.SymbolKindCapabilities
 import org.eclipse.lsp4j.SynchronizationCapabilities
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
-import org.eclipse.lsp4j.TokenFormat
 import org.eclipse.lsp4j.TextEdit
+import org.eclipse.lsp4j.TokenFormat
+import org.eclipse.lsp4j.TypeHierarchyCapabilities
 import org.eclipse.lsp4j.WindowClientCapabilities
 import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import org.eclipse.lsp4j.WorkspaceEdit
@@ -256,6 +258,11 @@ class App : Application() {
                         listOf(TokenFormat.Relative)
                     )
                     colorProvider = ColorProviderCapabilities()
+                    documentLink = DocumentLinkCapabilities(true, true)
+                    selectionRange = SelectionRangeCapabilities()
+                    typeHierarchy = TypeHierarchyCapabilities()
+                    foldingRange = FoldingRangeCapabilities()
+                    codeLens = CodeLensCapabilities()
                     inlayHint = InlayHintCapabilities()
                     formatting = FormattingCapabilities()
                     hover = HoverCapabilities(markupKinds, true)

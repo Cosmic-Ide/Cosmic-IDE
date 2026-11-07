@@ -99,4 +99,25 @@ class SemanticColorMapperTest {
         val style3 = mapper.resolveStyle(token)
         assertEquals(style1, style3)
     }
+
+    @Test
+    fun `resolveStyle resolves colors from TextMate theme when available`() {
+        val rule = org.eclipse.tm4e.core.internal.theme.ParsedThemeRule(
+            "entity.name.function",
+            null,
+            0,
+            0,
+            "#61AFEF",
+            null
+        )
+        val theme =
+            org.eclipse.tm4e.core.internal.theme.Theme.createFromParsedTheme(listOf(rule), null)
+        val mapper = SemanticColorMapper(themeSupplier = { theme })
+
+        val funcToken = SemanticToken(0, 0, 8, "function")
+        val style = mapper.resolveStyle(funcToken)
+        val colorId = TextStyle.getForegroundColorId(style)
+
+        assertTrue("Expected colorId >= 255 for TextMate theme, got $colorId", colorId >= 255)
+    }
 }

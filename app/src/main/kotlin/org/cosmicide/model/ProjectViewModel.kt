@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 import org.cosmicide.project.Project
 
 class ProjectViewModel(
-    private val repository: ProjectRepository = FileSystemProjectRepository()
+    private val repository: ProjectRepository = ProjectRepository()
 ) : ViewModel() {
 
     private val _projects = MutableStateFlow<List<Project>>(emptyList())

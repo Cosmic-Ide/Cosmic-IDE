@@ -55,6 +55,7 @@ import org.cosmicide.editor.EditorActionContext
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.EditorPreviewPresentation
 import org.cosmicide.editor.lsp.disposeLspLanguage
+import org.cosmicide.editor.lsp.foldingRangeCoordinator
 import org.cosmicide.editor.preview.EditorPreviews
 import org.cosmicide.model.EditorViewModel
 import org.cosmicide.plugin.CosmicPluginHost
@@ -86,7 +87,11 @@ private fun createEditorTabSession(
     val session = EditorTabSession(editor)
     val receipt = editor.subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
         if (!session.isApplyingInitialContent) {
-            viewModel.onDocumentContentChanged(file, editor.text.toString())
+            val coordinator = editor.foldingRangeCoordinator
+            if (coordinator?.isFoldingInternalUpdate != true) {
+                val cleanContent = coordinator?.getCleanText() ?: editor.text.toString()
+                viewModel.onDocumentContentChanged(file, cleanContent)
+            }
         }
     }
     session.unsubscribeContentChanges = receipt::unsubscribe

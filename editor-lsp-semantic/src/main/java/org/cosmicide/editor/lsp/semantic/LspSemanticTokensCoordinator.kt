@@ -10,7 +10,6 @@ package org.cosmicide.editor.lsp.semantic
 import android.util.Log
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.SubscriptionReceipt
-import io.github.rosemoe.sora.lsp.client.languageserver.requestmanager.DefaultRequestManager
 import io.github.rosemoe.sora.lsp.editor.LspEditor
 import io.github.rosemoe.sora.lsp.utils.createTextDocumentIdentifier
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -102,10 +101,8 @@ class LspSemanticTokensCoordinator(
             val tokenModifiers = legend?.tokenModifiers ?: SemanticTokensDecoder.DEFAULT_TOKEN_MODIFIERS
 
             val params = SemanticTokensParams(lspEditor.uri.createTextDocumentIdentifier())
-            val textDocumentService = (manager as? DefaultRequestManager)?.server?.textDocumentService
-
             val future = runCatching {
-                textDocumentService?.semanticTokensFull(params) ?: manager.semanticTokensFull(params)
+                manager.semanticTokensFull(params)
             }.onFailure { e ->
                 Log.d(TAG, "Server did not provide semantic tokens: ${e.message}")
             }.getOrNull() ?: return@withContext

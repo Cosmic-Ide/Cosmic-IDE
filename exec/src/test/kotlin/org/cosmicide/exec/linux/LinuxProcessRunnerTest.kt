@@ -105,6 +105,63 @@ class LinuxProcessRunnerTest {
         }
     }
 
+    @Test
+    fun `resolveDefaultShell resolves valid shell from etc passwd`() = withTempDirectory { root ->
+        val etc = root.resolve("etc").apply { mkdirs() }
+        val bin = root.resolve("bin").apply { mkdirs() }
+        val customShell = bin.resolve("zsh").apply { writeText("mock-shell") }
+
+        etc.resolve("passwd").writeText(
+            """
+            root:x:0:0:root:/root:/bin/bash
+            user:x:1000:1000:user:/home/user:/bin/zsh
+            """.trimIndent()
+        )
+
+        assertEquals(customShell, LinuxProcessRunner.resolveDefaultShell(root))
+    }
+
+    @Test
+    fun `resolveDefaultShell falls back to bin bash when etc passwd missing or invalid`() = withTempDirectory { root ->
+        val etc = root.resolve("etc").apply { mkdirs() }
+        val expected = root.resolve("bin/bash")
+
+        // Missing passwd file
+        assertEquals(expected, LinuxProcessRunner.resolveDefaultShell(root))
+
+        // nologin shell
+        etc.resolve("passwd").writeText("user:x:1000:1000:user:/home/user:/sbin/nologin\n")
+        assertEquals(expected, LinuxProcessRunner.resolveDefaultShell(root))
+
+        // Non-existent shell file
+        etc.resolve("passwd").writeText("user:x:1000:1000:user:/home/user:/bin/nonexistent\n")
+        assertEquals(expected, LinuxProcessRunner.resolveDefaultShell(root))
+    }
+
+    @Test
+    fun `isShell verifies command against etc shells or known shells`() = withTempDirectory { root ->
+        val etc = root.resolve("etc").apply { mkdirs() }
+        etc.resolve("shells").writeText(
+            """
+            # Valid shells
+            /bin/bash
+            /bin/zsh
+            /usr/bin/fish
+            """.trimIndent()
+        )
+
+        assertTrue(LinuxProcessRunner.isShell("fish", root))
+        assertTrue(LinuxProcessRunner.isShell("/usr/bin/fish", root))
+        assertTrue(LinuxProcessRunner.isShell("zsh", root))
+        assertFalse(LinuxProcessRunner.isShell("git", root))
+
+        // Without etc/shells file
+        etc.resolve("shells").delete()
+        assertTrue(LinuxProcessRunner.isShell("bash", root))
+        assertTrue(LinuxProcessRunner.isShell("sh", root))
+        assertFalse(LinuxProcessRunner.isShell("python", root))
+    }
+
     private fun createMockElf(file: File, hasInterpreter: Boolean) {
         val phnum = if (hasInterpreter) 2 else 1
         val buffer =

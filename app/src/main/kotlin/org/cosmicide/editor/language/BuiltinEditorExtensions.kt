@@ -1,7 +1,6 @@
 package org.cosmicide.editor.language
 
 import android.content.Context
-import io.github.rosemoe.sora.lang.EmptyLanguage
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.EditorLanguageProvider
 import org.cosmicide.editor.EditorLanguageRequest
@@ -53,7 +52,6 @@ private object EmptyEditorLanguageProvider : EditorLanguageProvider {
     }
 
     override fun configure(request: EditorLanguageRequest): Boolean {
-        request.editor.setEditorLanguage(EmptyLanguage())
         return true
     }
 }

@@ -49,7 +49,5 @@ dependencies {
 //    "prodImplementation"("io.appwrite:sdk-for-android:25.0.0")
 //    "devImplementation"("com.google.firebase:firebase-analytics-ktx:22.5.0")
 
-    api(libs.rosemoe.editor)
-    api(libs.rosemoe.language.textmate)
     testImplementation(libs.junit)
 }

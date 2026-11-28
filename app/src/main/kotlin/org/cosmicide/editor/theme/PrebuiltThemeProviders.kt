@@ -7,12 +7,12 @@
 
 package org.cosmicide.editor.theme
 
-import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
+import androidx.compose.ui.graphics.Color
+import org.cosmicide.core.editor.theme.EditorTheme
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.EditorThemeProvider
 import org.cosmicide.plugin.api.MutableExtensionRegistry
 import org.cosmicide.plugin.api.PluginIds
-import org.eclipse.tm4e.core.registry.IThemeSource
 
 fun registerBuiltinThemeProviders(registry: MutableExtensionRegistry) {
     listOf(
@@ -34,216 +34,87 @@ object OneDarkThemeProvider : EditorThemeProvider {
     override val isDark = true
     override val canDisable = false
 
-    override fun createTheme(): ThemeModel = themeModel(
+    override fun createTheme(): EditorTheme = EditorTheme(
         name = "One Dark",
-        palette = Palette(
-            background = "#282c34",
-            foreground = "#abb2bf",
-            caret = "#528bff",
-            selection = "#3e4451",
-            lineHighlight = "#2c313c",
-            comment = "#5c6370",
-            keyword = "#c678dd",
-            type = "#e5c07b",
-            function = "#61afef",
-            variable = "#e06c75",
-            constant = "#d19a66",
-            string = "#98c379",
-            escape = "#56b6c2",
-            punctuation = "#abb2bf",
-            separator = "#5c6370",
-            tag = "#e06c75",
-            attribute = "#d19a66",
-            invalid = "#f44747"
-        )
+        background = Color(0xFF282C34),
+        text = Color(0xFFABB2BF),
+        gutterBackground = Color(0xFF21252B),
+        gutterText = Color(0xFF5C6370),
+        gutterActiveText = Color(0xFFC678DD),
+        currentLineBackground = Color(0x1F2C313C),
+        selectionColor = Color(0x403E4451),
+        cursorColor = Color(0xFF528BFF),
+        indentGuideColor = Color(0x20ABB2BF),
+        bracketMatchColor = Color(0x3561AFEF),
+        foldChevronColor = Color(0xFF61AFEF)
     )
 }
 
 object NordThemeProvider : EditorThemeProvider {
     override val id = "org.cosmicide.editor.theme.nord"
     override val displayName = "Nord"
-    override val description = "Nord color scheme for the code editor."
+    override val description = "An arctic, north-bluish clean and elegant color scheme."
     override val isDark = true
     override val canDisable = false
 
-    override fun createTheme(): ThemeModel = themeModel(
+    override fun createTheme(): EditorTheme = EditorTheme(
         name = "Nord",
-        palette = Palette(
-            background = "#2e3440",
-            foreground = "#d8dee9",
-            caret = "#88c0d0",
-            selection = "#434c5e",
-            lineHighlight = "#3b4252",
-            comment = "#616e88",
-            keyword = "#81a1c1",
-            type = "#8fbcbb",
-            function = "#88c0d0",
-            variable = "#d8dee9",
-            constant = "#d08770",
-            string = "#a3be8c",
-            escape = "#ebcb8b",
-            punctuation = "#d8dee9",
-            separator = "#616e88",
-            tag = "#81a1c1",
-            attribute = "#d08770",
-            invalid = "#bf616a"
-        )
+        background = Color(0xFF2E3440),
+        text = Color(0xFFD8DEE9),
+        gutterBackground = Color(0xFF242933),
+        gutterText = Color(0xFF4C566A),
+        gutterActiveText = Color(0xFF88C0D0),
+        currentLineBackground = Color(0x1F3B4252),
+        selectionColor = Color(0x40434C5E),
+        cursorColor = Color(0xFF88C0D0),
+        indentGuideColor = Color(0x20D8DEE9),
+        bracketMatchColor = Color(0x3588C0D0),
+        foldChevronColor = Color(0xFF81A1C1)
     )
 }
 
 object DraculaThemeProvider : EditorThemeProvider {
     override val id = "org.cosmicide.editor.theme.dracula"
     override val displayName = "Dracula"
-    override val description = "Dracula color scheme for the code editor."
+    override val description = "A dark theme for vampires."
     override val isDark = true
     override val canDisable = false
 
-    override fun createTheme(): ThemeModel = themeModel(
+    override fun createTheme(): EditorTheme = EditorTheme(
         name = "Dracula",
-        palette = Palette(
-            background = "#282a36",
-            foreground = "#f8f8f2",
-            caret = "#f8f8f2",
-            selection = "#44475a",
-            lineHighlight = "#313341",
-            comment = "#6272a4",
-            keyword = "#ff79c6",
-            type = "#8be9fd",
-            function = "#50fa7b",
-            variable = "#f8f8f2",
-            constant = "#bd93f9",
-            string = "#f1fa8c",
-            escape = "#ffb86c",
-            punctuation = "#f8f8f2",
-            separator = "#6272a4",
-            tag = "#ff79c6",
-            attribute = "#50fa7b",
-            invalid = "#ff5555"
-        )
+        background = Color(0xFF282A36),
+        text = Color(0xFFF8F8F2),
+        gutterBackground = Color(0xFF21222C),
+        gutterText = Color(0xFF6272A4),
+        gutterActiveText = Color(0xFFFF79C6),
+        currentLineBackground = Color(0x1F44475A),
+        selectionColor = Color(0x4044475A),
+        cursorColor = Color(0xFFF8F8F2),
+        indentGuideColor = Color(0x20F8F8F2),
+        bracketMatchColor = Color(0x35BD93F9),
+        foldChevronColor = Color(0xFFBD93F9)
     )
 }
 
 object MonokaiThemeProvider : EditorThemeProvider {
     override val id = "org.cosmicide.editor.theme.monokai"
     override val displayName = "Monokai"
-    override val description = "Monokai color scheme for the code editor."
+    override val description = "Classic Monokai theme with vibrant colors."
     override val isDark = true
     override val canDisable = false
 
-    override fun createTheme(): ThemeModel = themeModel(
+    override fun createTheme(): EditorTheme = EditorTheme(
         name = "Monokai",
-        palette = Palette(
-            background = "#272822",
-            foreground = "#f8f8f2",
-            caret = "#f8f8f0",
-            selection = "#49483e",
-            lineHighlight = "#2e2e27",
-            comment = "#75715e",
-            keyword = "#f92672",
-            type = "#66d9ef",
-            function = "#a6e22e",
-            variable = "#f8f8f2",
-            constant = "#ae81ff",
-            string = "#e6db74",
-            escape = "#fd971f",
-            punctuation = "#f8f8f2",
-            separator = "#75715e",
-            tag = "#f92672",
-            attribute = "#a6e22e",
-            invalid = "#fd971f"
-        )
+        background = Color(0xFF272822),
+        text = Color(0xFFF8F8F2),
+        gutterBackground = Color(0xFF1E1F1C),
+        gutterText = Color(0xFF75715E),
+        gutterActiveText = Color(0xFFA6E22E),
+        currentLineBackground = Color(0x1F3E3D32),
+        selectionColor = Color(0x4049483E),
+        cursorColor = Color(0xFFF8F8F0),
+        indentGuideColor = Color(0x20F8F8F2),
+        bracketMatchColor = Color(0x35FD971F),
+        foldChevronColor = Color(0xFF66D9EF)
     )
-}
-
-private data class Palette(
-    val background: String,
-    val foreground: String,
-    val caret: String,
-    val selection: String,
-    val lineHighlight: String,
-    val comment: String,
-    val keyword: String,
-    val type: String,
-    val function: String,
-    val variable: String,
-    val constant: String,
-    val string: String,
-    val escape: String,
-    val punctuation: String,
-    val separator: String,
-    val tag: String,
-    val attribute: String,
-    val invalid: String
-)
-
-private fun themeModel(name: String, palette: Palette): ThemeModel =
-    ThemeModel(
-        IThemeSource.fromString(IThemeSource.ContentType.JSON, themeJson(name, palette)),
-        name
-    ).apply { isDark = true }
-
-private fun themeJson(name: String, p: Palette): String = buildString {
-    appendLine("{")
-    appendLine("""  "name": "$name",""")
-    appendLine("  \"settings\": [")
-    appendLine("    {")
-    appendLine("      \"settings\": {")
-    appendLine("        \"background\": \"${p.background}\",")
-    appendLine("        \"foreground\": \"${p.foreground}\",")
-    appendLine("        \"caret\": \"${p.caret}\",")
-    appendLine("        \"selection\": \"${p.selection}\",")
-    appendLine("        \"lineHighlight\": \"${p.lineHighlight}\",")
-    appendLine("        \"inactiveSelection\": \"${p.selection}\"")
-    appendLine("      }")
-    appendLine("    },")
-    val tokens = listOf(
-        token("comment", p.comment, italic = true),
-        token("keyword, keyword.control, keyword.operator, storage", p.keyword),
-        token(
-            "storage.type, entity.name.type, entity.name.class, entity.name.struct, support.type",
-            p.type
-        ),
-        token("entity.name.function, entity.name.method, support.function", p.function),
-        token("variable, variable.language, variable.parameter", p.variable),
-        token("constant, constant.language, constant.numeric, constant.character", p.constant),
-        token("constant.character.escape, string.escape", p.escape),
-        token("string, string.quoted, support.constant, constant.other", p.string),
-        token("punctuation, punctuation.definition, meta.brace", p.punctuation),
-        token("punctuation.separator, punctuation.definition.tag", p.separator),
-        token("entity.name.tag, meta.tag", p.tag),
-        token("entity.other.attribute-name", p.attribute),
-        token("invalid, invalid.illegal", p.invalid),
-        token("markup.heading", p.function, bold = true),
-        token("markup.bold", p.foreground, bold = true),
-        token("markup.italic", p.foreground, italic = true),
-        token("markup.quote", p.string),
-        token("markup.deleted", p.invalid),
-        token("markup.inserted", p.keyword),
-        token("markup.changed", p.constant)
-    )
-    tokens.forEachIndexed { index, line ->
-        appendLine("    $line${if (index < tokens.lastIndex) "," else ""}")
-    }
-    appendLine("  ]")
-    appendLine("}")
-}
-
-private fun token(
-    scope: String,
-    foreground: String,
-    italic: Boolean = false,
-    bold: Boolean = false
-): String {
-    val fontStyle = when {
-        bold && italic -> "bold italic"
-        bold -> "bold"
-        italic -> "italic"
-        else -> ""
-    }
-    val styleSuffix = if (fontStyle.isEmpty()) {
-        ""
-    } else {
-        """, "fontStyle": "$fontStyle""""
-    }
-    return """{ "scope": "$scope", "settings": { "foreground": "$foreground"$styleSuffix } }"""
 }

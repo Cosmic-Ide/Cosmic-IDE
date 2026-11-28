@@ -30,11 +30,18 @@ internal class AndroidCommandExecutionService(context: Context) :
 
     override fun isCommandAvailable(command: String, workingDirectory: File): Boolean {
         return runCatching {
-            LinuxProcessRunner.resolveExecutable(
-                commandName = command,
-                workingDir = workingDirectory,
-                pathEntries = LinuxProcessRunner.getPathEntries(appContext.filesDir.resolve("arch"))
-            ).isFile
+            val archRoot = appContext.filesDir.resolve("arch")
+            val shell = LinuxProcessRunner.resolveDefaultShell(archRoot)
+            val process = LinuxProcessRunner.start(
+                appContext,
+                LinuxProcessRunner.Configuration(
+                    binary = shell,
+                    arguments = listOf("-l", "-i", "+m", "-c", """command -v "$1" >/dev/null 2>&1""", "_", command),
+                    workingDir = workingDirectory,
+                    redirectErrorStream = false
+                )
+            )
+            process.waitFor() == 0
         }.getOrDefault(false)
     }
 
@@ -88,49 +95,16 @@ internal class AndroidCommandExecutionService(context: Context) :
             "Working directory does not exist: ${request.workingDirectory.absolutePath}"
         }
 
-        // Wrap all commands in bash with -l (login) flag to load startup files.
-        // The .bash_profile bridge created by LinuxProcessRunner sources .profile and .bashrc,
-        // dynamically loading all user shell environments, toolchains, and scripts beforehand.
-        // Append " && exit" to ensure the shell terminates properly.
-        val escapedCommand = escapeForBashDoubleQuotes(request.command)
-        val escapedArgs = if (request.arguments.isNotEmpty()) {
-            " " + request.arguments.joinToString(" ") { escapeForBashDoubleQuotes(it) }
-        } else {
-            ""
-        }
-        val commandLine = "$escapedCommand$escapedArgs && exit"
-        val finalCommand = "bash"
-        val finalArgs = listOf("-l", "-c", commandLine)
-
         return ProcessExecutor.startCommand(
             context = appContext,
-            command = finalCommand,
-            args = finalArgs,
+            command = request.command,
+            args = request.arguments,
             workingDir = request.workingDirectory,
             redirectErrorStream = redirectErrorStream,
             environmentOverrides = request.environment + mapOf(
                 APP_FILES_DIR_ENV to appContext.filesDir.resolve("arch").absolutePath
             )
         )
-    }
-
-    /**
-     * Escapes a string for use in a double-quoted bash -c command argument.
-     * Only escapes characters that would break the double-quoted string:
-     * - backslash (\\ -> \\\\)
-     * - double quote (" -> \\")
-     * - newline (\n -> \\n)
-     * - carriage return (\r -> \\r)
-     * 
-     * Note: We do NOT escape $, `, or other bash special characters because
-     * those should be interpreted by bash when executing the command.
-     */
-    private fun escapeForBashDoubleQuotes(s: String): String {
-        return s
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
     }
 
     private companion object {

@@ -7,7 +7,7 @@
 
 package org.cosmicide.editor
 
-import io.github.rosemoe.sora.text.TextRange
+import org.cosmicide.core.editor.model.TextRange
 import org.cosmicide.plugin.api.ConfigurableExtension
 import org.cosmicide.project.Project
 import java.io.File

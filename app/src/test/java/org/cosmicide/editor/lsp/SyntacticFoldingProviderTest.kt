@@ -18,7 +18,6 @@
 
 package org.cosmicide.editor.lsp
 
-import io.github.rosemoe.sora.text.Content
 import org.eclipse.lsp4j.FoldingRangeKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -52,10 +51,7 @@ class SyntacticFoldingProviderTest {
             |        pass
         """.trimMargin()
 
-        val content = Content()
-        content.insert(0, 0, code)
-
-        val ranges = SyntacticFoldingProvider.computeFoldingRanges(content)
+        val ranges = SyntacticFoldingProvider.computeFoldingRanges(code)
         assertTrue(ranges.isNotEmpty())
 
         val docstringRange =
@@ -102,10 +98,7 @@ class SyntacticFoldingProviderTest {
             |}
         """.trimMargin()
 
-        val content = Content()
-        content.insert(0, 0, code)
-
-        val ranges = SyntacticFoldingProvider.computeFoldingRanges(content)
+        val ranges = SyntacticFoldingProvider.computeFoldingRanges(code)
 
         val importRange = ranges.firstOrNull { it.kind == FoldingRangeKind.Imports }
         assertNotNull(importRange)

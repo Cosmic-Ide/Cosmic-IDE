@@ -44,8 +44,20 @@ data class LspServerDefinition(
     val enableSignatureHelp: Boolean = true,
     val initializationTimeoutMillis: Int = 10_000,
     val traceIncomingMessages: Boolean = false,
-    val textMateGrammarLink: String? = null
+    val textMateGrammarLink: String? = null,
+    val treeSitterHighlightQuery: String? = null,
+    val treeSitterLanguagePointer: Long = 0L,
+    val treeSitterHighlightQueries: Map<String, String> = emptyMap()
 ) {
+    /**
+     * Resolves the Tree-sitter highlight query for a specific file extension,
+     * falling back to the default [treeSitterHighlightQuery].
+     */
+    fun getTreeSitterHighlightQuery(extension: String): String? {
+        val ext = extension.lowercase().trimStart('.')
+        return treeSitterHighlightQueries[ext] ?: treeSitterHighlightQuery
+    }
+
     init {
         require(id.isNotBlank()) { "LSP definition id must not be blank" }
         require(fileExtensions.isNotEmpty()) {

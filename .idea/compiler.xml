@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
   <component name="CompilerConfiguration">
-    <bytecodeTargetLevel target="25">
+    <bytecodeTargetLevel target="27">
       <module name="Cosmic-Ide.android-compiler" target="21" />
       <module name="Cosmic-Ide.app" target="21" />
       <module name="Cosmic-Ide.buildSrc" target="21" />

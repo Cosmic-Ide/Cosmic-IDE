@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -37,9 +38,18 @@
 #error "Unsupported architecture for SIGSYS syscall trapping"
 #endif
 
-/* Go installs its own SIGSYS handler after preload constructors run. */
-#define SIGSYS_HANDOFF_ATTEMPTS 5000U
-#define SIGSYS_HANDOFF_INTERVAL_NS 1000000L
+static int (*real_sigaction_fn)(int, const struct sigaction *, struct sigaction *) = NULL;
+static struct sigaction saved_caller_sigsys_action;
+static int has_saved_caller_sigsys = 0;
+
+static int resolve_real_sigaction(void) {
+    if (__builtin_expect(real_sigaction_fn != NULL, 1)) {
+        return 0;
+    }
+    real_sigaction_fn = (int (*)(int, const struct sigaction *, struct sigaction *))
+        dlsym(RTLD_NEXT, "sigaction");
+    return real_sigaction_fn != NULL ? 0 : -1;
+}
 
 static long emulate_statx(
     int dirfd,
@@ -82,9 +92,18 @@ static long emulate_statx(
 }
 
 static void sigsys_handler(int signal_number, siginfo_t *info, void *uctx_raw) {
-    (void)signal_number;
-
     if (info == NULL || info->si_code != SYS_SECCOMP || uctx_raw == NULL) {
+        /* Forward non-seccomp SIGSYS to any registered application handler. */
+        if (has_saved_caller_sigsys) {
+            if ((saved_caller_sigsys_action.sa_flags & SA_SIGINFO) != 0 &&
+                saved_caller_sigsys_action.sa_sigaction != NULL) {
+                saved_caller_sigsys_action.sa_sigaction(signal_number, info, uctx_raw);
+            } else if (saved_caller_sigsys_action.sa_handler != SIG_DFL &&
+                       saved_caller_sigsys_action.sa_handler != SIG_IGN &&
+                       saved_caller_sigsys_action.sa_handler != NULL) {
+                saved_caller_sigsys_action.sa_handler(signal_number);
+            }
+        }
         return;
     }
 
@@ -111,21 +130,67 @@ static void sigsys_handler(int signal_number, siginfo_t *info, void *uctx_raw) {
 }
 
 static void install_sigsys_handler(void) {
+    if (resolve_real_sigaction() != 0) return;
+
     struct sigaction current;
-    if (sigaction(SIGSYS, NULL, &current) != 0) return;
+    if (real_sigaction_fn(SIGSYS, NULL, &current) != 0) return;
 
     if ((current.sa_flags & SA_SIGINFO) != 0 &&
         current.sa_sigaction == sigsys_handler) {
         return;
     }
 
+    if (current.sa_handler != SIG_DFL && current.sa_handler != SIG_IGN) {
+        saved_caller_sigsys_action = current;
+        has_saved_caller_sigsys = 1;
+    }
+
     struct sigaction action;
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = sigsys_handler;
-    action.sa_flags = SA_SIGINFO;
+    action.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigemptyset(&action.sa_mask);
-    (void)sigaction(SIGSYS, &action, NULL);
+    (void)real_sigaction_fn(SIGSYS, &action, NULL);
 }
+
+/*
+ * Interpose sigaction so libc callers (or runtimes that use libc sigaction)
+ * cannot accidentally overwrite our seccomp SIGSYS trap handler.
+ */
+int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact) {
+    if (resolve_real_sigaction() != 0) {
+        errno = ENOSYS;
+        return -1;
+    }
+
+    if (signum == SIGSYS) {
+        if (oldact != NULL) {
+            if (has_saved_caller_sigsys) {
+                *oldact = saved_caller_sigsys_action;
+            } else {
+                memset(oldact, 0, sizeof(*oldact));
+                oldact->sa_handler = SIG_DFL;
+            }
+        }
+        if (act != NULL) {
+            saved_caller_sigsys_action = *act;
+            has_saved_caller_sigsys = 1;
+        }
+        install_sigsys_handler();
+        return 0;
+    }
+
+    return real_sigaction_fn(signum, act, oldact);
+}
+
+/*
+ * Go's runtime installs its own SIGSYS handler via direct rt_sigaction syscall
+ * during runtime init (immediately after preload constructors run). A brief
+ * 50ms handoff window catches direct-syscall overrides without keeping a 5-second
+ * polling thread alive in every spawned process.
+ */
+#define SIGSYS_HANDOFF_ATTEMPTS 50U
+#define SIGSYS_HANDOFF_INTERVAL_NS 1000000L
 
 static void *maintain_sigsys_handler(void *unused) {
     (void)unused;

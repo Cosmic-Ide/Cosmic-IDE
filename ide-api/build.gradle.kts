@@ -25,6 +25,7 @@ android {
 
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     buildTypes {
@@ -67,8 +68,8 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.lsp4j)
 
-    api(libs.rosemoe.editor)
-    api(libs.rosemoe.language.textmate)
+    api(projects.core.editor)
+    api(projects.core.editorTreesitter)
 
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)
@@ -151,8 +152,24 @@ afterEvaluate {
                         url.set("https://github.com/Cosmic-Ide/Cosmic-IDE")
                     }
                 }
+
+                pom.withXml {
+                    val dependenciesNode = asNode().children().filterIsInstance<groovy.util.Node>()
+                        .firstOrNull { it.name().toString().endsWith("dependencies") }
+                    dependenciesNode?.children()?.filterIsInstance<groovy.util.Node>()?.toList()?.forEach { dep ->
+                        val groupId = dep.children().filterIsInstance<groovy.util.Node>()
+                            .firstOrNull { it.name().toString().endsWith("groupId") }?.text()
+                        if (groupId != null && groupId.startsWith("CosmicIDE")) {
+                            dependenciesNode.remove(dep)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    tasks.withType<GenerateModuleMetadata> {
+        enabled = false
     }
 
     configure<SigningExtension> {

@@ -1,5 +1,6 @@
 package org.cosmicide.ui.settings.extensions
 
+import android.content.ClipData
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingCart
-import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -65,8 +65,6 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -79,26 +77,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
 import kotlinx.coroutines.launch
 import me.saket.cascade.CascadeDropdownMenu
 import org.cosmicide.plugin.PluginRepositoryEntry
@@ -929,13 +919,14 @@ private fun PluginDetailsSheet(
     onOpenSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboardManager = LocalClipboard.current
     val toolbarColor = MaterialTheme.colorScheme.surface.toArgb()
     val webPluginUrl = getPluginWebUrl(repositoryUrl, plugin.id)
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
     val hasUpdate = installedPlugin != null &&
             (installedPlugin.descriptor.version != plugin.version)
     var copiedId by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1192,33 +1183,8 @@ private fun PluginDetailsSheet(
 
                 // Markdown Detailed Description
                 if (plugin.detailedDescription.isNotBlank()) {
-                    Markdown(
-                        content = plugin.detailedDescription,
-                        typography = markdownTypography(
-                            h1 = MaterialTheme.typography.titleLargeEmphasized.copy(fontWeight = FontWeight.ExtraBold),
-                            h2 = MaterialTheme.typography.titleLargeEmphasized.copy(fontWeight = FontWeight.Bold),
-                            h3 = MaterialTheme.typography.titleMediumEmphasized.copy(fontWeight = FontWeight.Bold),
-                            h4 = MaterialTheme.typography.titleSmallEmphasized.copy(fontWeight = FontWeight.Bold),
-                            h5 = MaterialTheme.typography.headlineLargeEmphasized.copy(fontWeight = FontWeight.Bold),
-                            h6 = MaterialTheme.typography.headlineMediumEmphasized.copy(fontWeight = FontWeight.Bold),
-                            text = MaterialTheme.typography.bodyMedium,
-                            code = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            inlineCode = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = TextUnit.Unspecified
-                            ),
-                            quote = MaterialTheme.typography.bodyMedium.plus(SpanStyle(fontStyle = FontStyle.Italic)),
-                            paragraph = MaterialTheme.typography.bodyMedium,
-                            ordered = MaterialTheme.typography.bodyMedium,
-                            bullet = MaterialTheme.typography.bodyMedium,
-                            list = MaterialTheme.typography.bodyMedium,
-                            textLink = TextLinkStyles(
-                                style = MaterialTheme.typography.bodyMediumEmphasized.copy(
-                                    textDecoration = TextDecoration.Underline
-                                ).toSpanStyle()
-                            ),
-                            table = MaterialTheme.typography.bodyMedium
-                        )
+                    org.cosmicide.core.markdown.ui.MarkdownView(
+                        content = plugin.detailedDescription
                     )
                 }
 
@@ -1304,7 +1270,16 @@ private fun PluginDetailsSheet(
                     )
                     SegmentedListItem(
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(plugin.id))
+                            scope.launch {
+                                clipboardManager.setClipEntry(
+                                    ClipEntry(
+                                        ClipData.newPlainText(
+                                            "Plugin ID",
+                                            plugin.id
+                                        )
+                                    )
+                                )
+                            }
                             copiedId = true
                         },
                         shapes = ListItemDefaults.segmentedShapes(0, 1),

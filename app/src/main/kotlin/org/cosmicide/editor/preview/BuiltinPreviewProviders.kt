@@ -87,39 +87,17 @@ internal object MarkdownPreviewProvider : EditorPreviewProvider {
 private fun MarkdownPreviewContent(content: String) {
     val scrollState = rememberScrollState()
     Surface(
-        modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface
     ) {
         SelectionContainer {
-            Markdown(
+            org.cosmicide.core.markdown.ui.MarkdownView(
                 content = content,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
                     .padding(18.dp),
-                typography = markdownTypography(
-                    h1 = MaterialTheme.typography.titleLargeEmphasized,
-                    h2 = MaterialTheme.typography.titleMediumEmphasized,
-                    h3 = MaterialTheme.typography.titleSmallEmphasized,
-                    h4 = MaterialTheme.typography.headlineMedium,
-                    h5 = MaterialTheme.typography.headlineSmall,
-                    h6 = MaterialTheme.typography.titleLarge,
-                    text = MaterialTheme.typography.bodyMedium,
-                    code = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    inlineCode = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace, fontSize = TextUnit.Unspecified
-                    ),
-                    quote = MaterialTheme.typography.bodyMedium.plus(SpanStyle(fontStyle = FontStyle.Italic)),
-                    paragraph = MaterialTheme.typography.bodyMedium,
-                    ordered = MaterialTheme.typography.bodyMedium,
-                    bullet = MaterialTheme.typography.bodyMedium,
-                    list = MaterialTheme.typography.bodyMedium,
-                    textLink = TextLinkStyles(
-                        style = MaterialTheme.typography.bodyMediumEmphasized.copy(
-                            textDecoration = TextDecoration.Underline
-                        ).toSpanStyle()
-                    ),
-                    table = MaterialTheme.typography.bodyMedium
-                )
+                showCodeLineNumbers = true
             )
         }
     }

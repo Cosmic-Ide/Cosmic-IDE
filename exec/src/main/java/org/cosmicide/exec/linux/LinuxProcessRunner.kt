@@ -19,7 +19,6 @@ object LinuxProcessRunner {
         val redirectErrorStream: Boolean = true,
         val setup: Boolean = false,
         val usePty: Boolean = false,
-        val loadShellStartupFiles: Boolean = usePty,
         val terminalRows: Int = 24,
         val terminalColumns: Int = 80
     )
@@ -241,51 +240,55 @@ object LinuxProcessRunner {
             .joinToString(":") { it.absolutePath }
     }
 
-    private fun GlibcRuntime.defaultShell(): File {
-        val root = File(glibcPath)
-
-        // Try to resolve from /etc/passwd first
-        val passwdFile = root.resolve("etc/passwd")
+    fun resolveDefaultShell(glibcRoot: File): File {
+        val passwdFile = glibcRoot.resolve("etc/passwd")
         if (passwdFile.exists()) {
             runCatching {
-                passwdFile.readLines().forEach { line ->
-                    if (line.isBlank() || line.startsWith("#")) return@forEach
-                    val parts = line.split(":")
-                    if (parts.size >= 7) {
-                        val shellPath = parts[6].trim()
-                        if (shellPath.isNotBlank() && shellPath != "/sbin/nologin" && shellPath != "/bin/false") {
-                            val resolved = if (shellPath.startsWith("/")) {
-                                root.resolve(shellPath.removePrefix("/"))
-                            } else {
-                                root.resolve(shellPath)
+                passwdFile.useLines { lines ->
+                    for (line in lines) {
+                        if (line.isBlank() || line.startsWith("#")) continue
+                        val parts = line.split(":")
+                        if (parts.size >= 7) {
+                            val shellPath = parts[6].trim()
+                            if (shellPath.isNotBlank() && shellPath != "/sbin/nologin" && shellPath != "/bin/false") {
+                                val resolved = if (shellPath.startsWith("/")) {
+                                    glibcRoot.resolve(shellPath.removePrefix("/"))
+                                } else {
+                                    glibcRoot.resolve(shellPath)
+                                }
+                                if (resolved.exists()) return resolved
                             }
-                            if (resolved.exists()) return resolved
                         }
                     }
                 }
             }
         }
 
-        // Try first entry in /etc/shells
+        return glibcRoot.resolve("usr/bin/bash").takeIf { it.exists() }
+            ?: glibcRoot.resolve("bin/bash")
+    }
+
+    fun isShell(command: String, root: File): Boolean {
         val shellsFile = root.resolve("etc/shells")
         if (shellsFile.exists()) {
-            runCatching {
-                shellsFile.readLines().forEach { line ->
-                    val shellPath = line.trim()
-                    if (shellPath.isEmpty() || shellPath.startsWith("#")) return@forEach
-                    val resolved = if (shellPath.startsWith("/")) {
-                        root.resolve(shellPath.removePrefix("/"))
-                    } else {
-                        root.resolve(shellPath)
+            val isKnown = runCatching {
+                shellsFile.useLines { lines ->
+                    lines.any { line ->
+                        val shellPath = line.trim()
+                        shellPath.isNotEmpty() && !shellPath.startsWith("#") &&
+                            (shellPath == command || File(shellPath).name == File(command).name)
                     }
-                    if (resolved.exists()) return resolved
                 }
-            }
+            }.getOrDefault(false)
+            if (isKnown) return true
         }
-
-        // Fallback
-        return root.resolve("bin/bash")
+        val name = File(command).name
+        return name in KNOWN_SHELLS
     }
+
+    private val KNOWN_SHELLS = setOf("bash", "sh", "zsh", "ash", "dash")
+
+    private fun GlibcRuntime.defaultShell(): File = resolveDefaultShell(File(glibcPath))
 
     internal fun File.isElfFile(): Boolean {
         return try {
@@ -357,8 +360,7 @@ object LinuxProcessRunner {
                 "/data/data/"
             )
         )
-        val homeDir = glibcRoot.resolve("home").apply { mkdirs() }
-        ensureBashStartupBridge(homeDir)
+        glibcRoot.resolve("home").mkdirs()
         val glibcPath = glibcRoot.absolutePath
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
 
@@ -386,63 +388,11 @@ object LinuxProcessRunner {
         return context.filesDir.resolve(if (setup) "glibc" else "arch")
     }
 
-    private fun ensureBashStartupBridge(homeDir: File) {
-        val bashProfile = homeDir.resolve(".bash_profile")
-        val bashLogin = homeDir.resolve(".bash_login")
-
-        // Bash login shells read only the first existing file from:
-        // .bash_profile, .bash_login, .profile.
-        // Update or create the bridge if it's generated by Cosmic IDE or doesn't exist.
-        if (bashProfile.exists()) {
-            val content = runCatching { bashProfile.readText() }.getOrDefault("")
-            if (!content.contains("# Generated by Cosmic IDE.")) {
-                return
-            }
-        } else if (bashLogin.exists()) {
-            return
-        }
-
-        bashProfile.writeTextIfChanged(
-            $$"""
-            # Generated by Cosmic IDE.
-            # Keep login-shell environment in .profile and interactive setup in .bashrc.
-            if [ -r "$HOME/.profile" ]; then
-                . "$HOME/.profile"
-            fi
-
-            if [ -r "$HOME/.bashrc" ]; then
-                _saved_opts="$-"
-                set -i
-                . "$HOME/.bashrc"
-                case "$_saved_opts" in
-                    *i*) ;;
-                    *) set +i 2>/dev/null ;;
-                esac
-                unset _saved_opts
-            fi
-            """.trimIndent() + "\n"
-        )
-    }
-
     fun getPathEntries(root: File): List<File> {
         return listOf(
             root.resolve("bin"),
             root.resolve("usr/bin")
         ).filter { it.exists() }
-    }
-
-    private fun File.writeTextIfChanged(content: String) {
-        parentFile?.mkdirs()
-
-        val oldContent = try {
-            if (isFile) readText() else null
-        } catch (_: Exception) {
-            null
-        }
-
-        if (oldContent != content) {
-            writeText(content)
-        }
     }
 
 
@@ -635,7 +585,6 @@ object LinuxProcessRunner {
         put("TEMP", tmpDir)
         put("TMP", tmpDir)
     }
-
 
     private const val ELF_CLASS_64: Byte = 2
     private const val ELF_DATA_LSB: Byte = 1

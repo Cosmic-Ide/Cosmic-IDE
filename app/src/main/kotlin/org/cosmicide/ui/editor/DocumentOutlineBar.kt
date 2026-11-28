@@ -62,70 +62,51 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.rosemoe.sora.event.ContentChangeEvent
-import io.github.rosemoe.sora.event.SelectionChangeEvent
-import io.github.rosemoe.sora.widget.CodeEditor
-import io.github.rosemoe.sora.widget.subscribeAlways
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.cosmicide.core.editor.model.TextPosition
+import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.editor.lsp.LspDocumentSymbolItem
 import org.cosmicide.editor.lsp.LspNavigationService
-import org.cosmicide.editor.lsp.LspProjects
+import org.cosmicide.editor.lsp.LspSessionManager
+import org.cosmicide.project.Project
 import org.eclipse.lsp4j.SymbolKind
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun DocumentBreadcrumbBar(
+    project: Project,
     file: File,
-    editor: CodeEditor,
+    editorState: EditorState?,
     modifier: Modifier = Modifier
 ) {
     var symbols by remember(file.absolutePath) { mutableStateOf<List<LspDocumentSymbolItem>>(emptyList()) }
-    var cursorLine by remember { mutableIntStateOf(editor.cursor.leftLine) }
-    var cursorColumn by remember { mutableIntStateOf(editor.cursor.leftColumn) }
+    val cursorPosition = editorState?.cursorPosition ?: TextPosition.Zero
+    val cursorLine = cursorPosition.line
+    val cursorColumn = cursorPosition.column
     var showOutlineDialog by remember { mutableStateOf(false) }
-
-    val lspEditor = remember(editor, file.absolutePath) {
-        LspProjects.findActiveEditor(editor)
-    }
+    val coroutineScope = rememberCoroutineScope()
 
     suspend fun refreshSymbols() {
-        val currentLsp = lspEditor ?: LspProjects.findActiveEditor(editor) ?: return
-        val queried = LspNavigationService.queryDocumentSymbols(currentLsp)
+        val session = LspSessionManager.getSessionAsync(project, file) ?: return
+        val queried = LspNavigationService.queryDocumentSymbols(session, file)
         if (queried.isNotEmpty()) {
             symbols = queried
         }
     }
 
-    LaunchedEffect(file.absolutePath, lspEditor) {
+    LaunchedEffect(file.absolutePath) {
         delay(300.milliseconds)
         refreshSymbols()
     }
 
-    DisposableEffect(editor) {
-        val selectionReceipt = editor.subscribeAlways<SelectionChangeEvent> { event ->
-            cursorLine = event.left.line
-            cursorColumn = event.left.column
-        }
-        val contentReceipt = editor.subscribeAlways<ContentChangeEvent> {
-            editor.postDelayed({
-                val currentLsp = lspEditor ?: LspProjects.findActiveEditor(editor) ?: return@postDelayed
-                currentLsp.coroutineScope.launchIfActive {
-                    val queried = LspNavigationService.queryDocumentSymbols(currentLsp)
-                    if (queried.isNotEmpty()) {
-                        symbols = queried
-                    }
-                }
-            }, 1000)
-        }
-
-        onDispose {
-            selectionReceipt.unsubscribe()
-            contentReceipt.unsubscribe()
-        }
+    LaunchedEffect(editorState?.contentVersion) {
+        delay(1000.milliseconds)
+        refreshSymbols()
     }
 
     val enclosingPath = remember(symbols, cursorLine, cursorColumn) {
@@ -133,9 +114,10 @@ fun DocumentBreadcrumbBar(
     }
 
     fun jumpToSymbol(symbol: LspDocumentSymbolItem) {
-        val targetLine = symbol.selectionRange.start.line.coerceIn(0, (editor.lineCount - 1).coerceAtLeast(0))
-        val targetCol = symbol.selectionRange.start.character.coerceIn(0, editor.text.getColumnCount(targetLine))
-        editor.setSelection(targetLine, targetCol, true)
+        if (editorState == null) return
+        val targetLine = symbol.selectionRange.start.line.coerceIn(0, (editorState.buffer.lineCount - 1).coerceAtLeast(0))
+        val targetCol = symbol.selectionRange.start.character.coerceIn(0, editorState.buffer.getLineLength(targetLine))
+        editorState.setCursor(TextPosition(targetLine, targetCol))
     }
 
     Surface(
@@ -194,9 +176,8 @@ fun DocumentBreadcrumbBar(
             IconButton(
                 onClick = {
                     showOutlineDialog = true
-                    val currentLsp = lspEditor ?: LspProjects.findActiveEditor(editor)
-                    if (currentLsp != null && symbols.isEmpty()) {
-                        currentLsp.coroutineScope.launchIfActive {
+                    if (symbols.isEmpty()) {
+                        coroutineScope.launch {
                             refreshSymbols()
                         }
                     }

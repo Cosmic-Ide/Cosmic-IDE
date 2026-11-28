@@ -97,6 +97,9 @@ object Prefs {
 
     val clientName: String
         get() = prefs.getString("client_name", null)?.replace(" ", "") ?: Build.ID
+
+    val isCustomComposeEditor: Boolean
+        get() = true
 }
 
 internal fun parseIntPreference(value: String?, default: Int): Int =

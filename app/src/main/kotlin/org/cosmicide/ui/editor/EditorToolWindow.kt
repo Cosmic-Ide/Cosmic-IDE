@@ -35,10 +35,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -56,19 +57,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.rosemoe.sora.lang.EmptyLanguage
-import io.github.rosemoe.sora.text.Content
-import io.github.rosemoe.sora.widget.CodeEditor
-import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import org.cosmicide.R
 import org.cosmicide.project.Project
 import org.cosmicide.project.ProjectCommand
 import org.cosmicide.ui.compile.CommandTerminal
 import org.cosmicide.ui.compile.TerminalSessionHandle
+import org.cosmicide.ui.terminal.LocalTerminalFocusObserver
 
 internal const val SyncToolWindowTabId = "sync"
 internal const val LspLogsToolWindowTabId = "lsp-logs"
@@ -95,28 +92,31 @@ internal fun EditorToolWindowLayout(
     heightDp: Float,
     onStateChange: (EditorToolWindowSessionState) -> Unit,
     onHeightChange: (Float) -> Unit,
+    activeFile: java.io.File? = null,
+    pluginTabs: List<org.cosmicide.editor.EditorToolWindowProvider> = emptyList(),
     editorContent: @Composable (additionalBottomPadding: Float) -> Unit
 ) {
-    val focusedView by rememberFocusedView()
-    val isTerminalFocused = focusedView is com.termux.view.TerminalView
+    var isTerminalFocused by remember { mutableStateOf(false) }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (isTerminalFocused) Modifier.imePadding() else Modifier)
-    ) {
-        val density = LocalDensity.current
-        val maxToolWindowHeight = maxHeight.value.coerceAtLeast(CollapsedEditorToolWindowHeightDp)
-        val resolvedHeight = heightDp.coerceIn(
-            CollapsedEditorToolWindowHeightDp, maxToolWindowHeight
-        )
-        val imeBottom = WindowInsets.ime.getBottom(density)
-        val imeBottomDp = with(density) { imeBottom.toDp().value }
-        val additionalEditorPadding = if (!isTerminalFocused && imeBottomDp > resolvedHeight) {
-            imeBottomDp - resolvedHeight
-        } else {
-            0f
-        }
+    CompositionLocalProvider(LocalTerminalFocusObserver provides { isTerminalFocused = it }) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isTerminalFocused) Modifier.imePadding() else Modifier)
+        ) {
+            val density = LocalDensity.current
+            val maxToolWindowHeight =
+                maxHeight.value.coerceAtLeast(CollapsedEditorToolWindowHeightDp)
+            val resolvedHeight = heightDp.coerceIn(
+                CollapsedEditorToolWindowHeightDp, maxToolWindowHeight
+            )
+            val imeBottom = WindowInsets.ime.getBottom(density)
+            val imeBottomDp = with(density) { imeBottom.toDp().value }
+            val additionalEditorPadding = if (!isTerminalFocused && imeBottomDp > resolvedHeight) {
+                imeBottomDp - resolvedHeight
+            } else {
+                0f
+            }
 
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -132,6 +132,8 @@ internal fun EditorToolWindowLayout(
                 projectSyncCommand = projectSyncCommand,
                 state = state,
                 heightDp = resolvedHeight,
+                activeFile = activeFile,
+                pluginTabs = pluginTabs,
                 onStateChange = onStateChange,
                 onSelectTab = { tabId ->
                     if (state.selectedTabId == tabId && resolvedHeight > CollapsedEditorToolWindowHeightDp) {
@@ -162,6 +164,7 @@ internal fun EditorToolWindowLayout(
                     .height(resolvedHeight.dp)
             )
         }
+        }
     }
 }
 
@@ -172,6 +175,8 @@ private fun EditorToolWindow(
     projectSyncCommand: ProjectCommand?,
     state: EditorToolWindowSessionState,
     heightDp: Float,
+    activeFile: java.io.File?,
+    pluginTabs: List<org.cosmicide.editor.EditorToolWindowProvider>,
     onStateChange: (EditorToolWindowSessionState) -> Unit,
     onSelectTab: (String) -> Unit,
     onResize: (Float) -> Unit,
@@ -222,9 +227,16 @@ private fun EditorToolWindow(
 
             val selectedTabIndex = when (selectedTabId) {
                 SyncToolWindowTabId -> 0
-                LspLogsToolWindowTabId -> buildSessions.size + 1
-                else -> buildSessions.indexOfFirst { it.tabId == selectedTabId }.takeIf { it >= 0 }
-                    ?.plus(1) ?: 0
+                LspLogsToolWindowTabId -> buildSessions.size + pluginTabs.size + 1
+                else -> {
+                    val buildIdx = buildSessions.indexOfFirst { it.tabId == selectedTabId }
+                    if (buildIdx >= 0) {
+                        buildIdx + 1
+                    } else {
+                        val pluginIdx = pluginTabs.indexOfFirst { it.tabId == selectedTabId }
+                        if (pluginIdx >= 0) buildSessions.size + pluginIdx + 1 else 0
+                    }
+                }
             }
 
             PrimaryScrollableTabRow(
@@ -268,6 +280,20 @@ private fun EditorToolWindow(
                         })
                 }
 
+                pluginTabs.forEach { pluginTab ->
+                    Tab(
+                        selected = selectedTabId == pluginTab.tabId,
+                        onClick = { onSelectTab(pluginTab.tabId) },
+                        text = {
+                            Text(
+                                text = pluginTab.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+
                 Tab(
                     selected = selectedTabId == LspLogsToolWindowTabId,
                     onClick = { onSelectTab(LspLogsToolWindowTabId) },
@@ -305,11 +331,8 @@ private fun EditorToolWindow(
                     )
                 } else if (selectedTabId == SyncToolWindowTabId) {
                     SyncTab(
-                        output = remember {
-                            Content("No project sync command is configured.").apply {
-                                isUndoEnabled = false
-                            }
-                        }, modifier = Modifier.fillMaxSize()
+                        output = "No project sync command is configured.",
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
@@ -328,6 +351,13 @@ private fun EditorToolWindow(
                         )
                     }
                 }
+                pluginTabs.forEach { pluginTab ->
+                    if (selectedTabId == pluginTab.tabId) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            pluginTab.Content(project = project, activeFile = activeFile)
+                        }
+                    }
+                }
                 if (selectedTabId == LspLogsToolWindowTabId) {
                     LspLogsTab(modifier = Modifier.fillMaxSize())
                 }
@@ -344,42 +374,27 @@ private fun Modifier.visibleToolWindowTab(selected: Boolean): Modifier {
 
 @Composable
 private fun SyncTab(
-    output: Content, modifier: Modifier = Modifier
+    output: String,
+    modifier: Modifier = Modifier
 ) {
-    val backgroundColor = MaterialTheme.colorScheme.surfaceContainerLow.toArgb()
-    val textColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    val context = LocalContext.current
-    val editor = remember(output, backgroundColor, textColor) {
-        CodeEditor(context).apply {
-            setEditorLanguage(EmptyLanguage())
-            setText(output)
-            setEditable(false)
-            setUndoEnabled(false)
-            setLineNumberEnabled(false)
-            setHighlightCurrentLine(false)
-            setCursorAnimationEnabled(false)
-            isWordwrap = false
-            setScrollBarEnabled(true)
-            setInterceptParentHorizontalScrollIfNeeded(true)
-            isFocusable = false
-            isFocusableInTouchMode = false
-            typefaceText = Typeface.MONOSPACE
-            setTextSize(SYNC_OUTPUT_TEXT_SIZE_SP)
-            colorScheme.apply {
-                setColor(EditorColorScheme.WHOLE_BACKGROUND, backgroundColor)
-                setColor(EditorColorScheme.TEXT_NORMAL, textColor)
-            }
-        }
-    }
-
-    AndroidView(
+    Box(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(12.dp), factory = { editor }, onRelease = CodeEditor::release
-    )
+            .padding(12.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        SelectionContainer {
+            Text(
+                text = output,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
-
-private const val SYNC_OUTPUT_TEXT_SIZE_SP = 14f
 
 @Composable
 private fun LspLogsTab(

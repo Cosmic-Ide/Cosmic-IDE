@@ -21,7 +21,7 @@ Write, build, and run real applications directly on your Android phone, tablet, 
         <img src="docs/images/scala-code-completion.jpeg" width="220" alt="Scala code completion in Cosmic IDE">
       </a>
       <br>
-      <sub><strong>Scala completion powered by Metals</strong></sub>
+      <sub><strong>Code completion powered by LSP</strong></sub>
     </td>
     <td align="center" width="50%">
       <a href="docs/images/scala-gradle-build.jpeg">
@@ -44,7 +44,7 @@ Write, build, and run real applications directly on your Android phone, tablet, 
         <img src="docs/images/java-code-completion.jpeg" width="220" alt="Java code completion in Cosmic IDE while an application is running">
       </a>
       <br>
-      <sub><strong>Java completion backed by JDT LS</strong></sub>
+      <sub><strong>Code completion backed by Language Server Protocol</strong></sub>
     </td>
   </tr>
   <tr>
@@ -67,45 +67,32 @@ Write, build, and run real applications directly on your Android phone, tablet, 
 
 ## What You Can Do
 
-Cosmic IDE turns your Android device into a complete development environment. It combines an
-intelligent editor, real compilers and build tools, full Git integration, and an interactive
-terminal.
+Cosmic IDE turns your Android device into a complete development environment. It combines an intelligent editor, real compilers and build tools, full Git integration, and an interactive terminal.
 
 ### Code Intelligence
 
-- **Autocomplete & Diagnostics**: Real-time error checking, type inspection, and signature help via
-  Language Server Protocol (LSP) integrations.
-- **Modern Code Editor**: Multi-tab editing, sticky scroll, Code Minimap, inline Find & Replace,
-  bracket auto-completion, and custom font support.
-- **Themes & Styling**: Built-in syntax themes (One Dark, Nord, Dracula, Monokai, Solarized) with
-  support for custom TextMate themes and grammars.
-- **Side-by-Side Previews**: Live visual previews for Markdown, HTML, and images alongside your
-  source code.
+- **Autocomplete & Diagnostics**: Real-time error checking, type inspection, signature help, and semantic tokens via Language Server Protocol (LSP).
+- **Modern Jetpack Compose Editor**: Multi-tab editing, sticky scroll, Tree-sitter AST syntax highlighting, code minimap, inline Find & Replace, bracket auto-completion, and custom font support.
+- **Themes & Styling**: Built-in syntax themes (One Dark, Nord, Dracula, Monokai, Solarized) with support for custom TextMate and Tree-sitter grammars.
+- **Side-by-Side Previews**: Live visual previews for Markdown (powered by `:core:markdown`), HTML, and images alongside your source code.
 
 ### Build & Run
 
-- **Plugin-Driven Build System**: Automatic project sync, task runner, and streaming build logs in
-  bottom tool-windows for installed build plugins and project templates.
-- **Custom Project Workflows**: Support for Gradle, Cargo, CMake, Maven, npm, and custom shell-based
-  project creation, sync, build, and run commands.
-- **JDK Management**: Download and switch between Java Development Kits directly in settings via
-  Foojay.
-- **Background Task Protection**: Runs builds, long-running processes, and background servers safely
-  without OS process termination.
+- **Plugin-Driven Build System**: Automatic project sync, task runner, and streaming build logs in bottom tool-windows for installed build plugins and project templates.
+- **Custom Project Workflows**: Support for Gradle, Cargo, CMake, Maven, npm, and custom shell-based project creation, sync, build, and run commands.
+- **Arch Linux ARM Userland**: Install real compilers, SDKs, and developer tools using `pacman` directly on your device.
+- **Background Task Protection**: Runs builds, long-running processes, and background servers safely without OS process termination.
 
 ### Full Version Control & Terminal
 
-- **Dedicated Git Interface**: Manage changes, stage files, review commit history, switch branches,
-  and push/pull from remotes.
-- **Built-in Linux Terminal**: Interactive terminal shell with job control and `pacman` package
-  manager to install compilers and tools.
+- **Dedicated Git Interface**: Manage changes, stage files, review commit history, switch branches, and push/pull from remotes.
+- **Built-in Linux Terminal**: Interactive terminal shell with job control and `pacman` package manager to install compilers and tools.
 
 ---
 
 ## Supported Languages & Build Systems
 
-Cosmic IDE supports languages and build tools through language servers and installable marketplace
-plugins:
+Cosmic IDE supports languages and build tools through language servers, pacman packages, and installable marketplace plugins:
 
 | Category                    | Languages & Tools Supported                               |
 |-----------------------------|-----------------------------------------------------------|
@@ -119,9 +106,8 @@ plugins:
 
 ## Quick Start
 
-1. **Download**: Get
-   the [latest nightly APK](https://nightly.link/Cosmic-Ide/Cosmic-IDE/workflows/android/main/app-arm64-v8a.zip).
-2. **Setup**: Follow the quick initial setup to install a JDK and language toolchain.
+1. **Download**: Get the [latest nightly APK](https://nightly.link/Cosmic-Ide/Cosmic-IDE/workflows/android/main/app-arm64-v8a.zip).
+2. **Setup**: Follow the quick initial setup to extract the glibc runtime and bootstrap the Arch Linux ARM userland.
 3. **Start Coding**: Create a new project, clone a Git repository, or open local files.
 
 For detailed instructions and tips, check the [User Guide](docs/user-guide.md).
@@ -133,16 +119,14 @@ For detailed instructions and tips, check the [User Guide](docs/user-guide.md).
 - **[User Guide](docs/user-guide.md)**: Workspace overview, Git workflows, and build systems.
 - **[Settings Reference](docs/settings-reference.md)**: Personalizing themes, fonts, and controls.
 - **[Plugin Development Guide](docs/plugin-development-guide.md)**: Creating and publishing plugins.
-- **[Codebase Architecture](docs/codebase-architecture.md)**: Technical details for contributors
-  (glibc layer, process execution, runtime shims).
+- **[Codebase Architecture](docs/codebase-architecture.md)**: Technical details for contributors (glibc layer, process execution, runtime shims).
 - **[Development Guide](docs/development-guide.md)**: Building Cosmic IDE from source.
 
 ---
 
 ## Support the Project
 
-Cosmic IDE is free and open source under GPLv3. If you find it useful, consider supporting its
-development.
+Cosmic IDE is free and open source under GPLv3. If you find it useful, consider supporting its development.
 
 <p align="center">
   <a href="https://opencollective.com/invokevirtual">

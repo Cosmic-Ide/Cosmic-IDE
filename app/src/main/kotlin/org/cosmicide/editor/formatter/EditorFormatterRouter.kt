@@ -1,10 +1,16 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.editor.formatter
 
 import android.util.Log
-import io.github.rosemoe.sora.lang.format.AsyncFormatter
-import io.github.rosemoe.sora.lang.format.Formatter
-import io.github.rosemoe.sora.text.Content
-import io.github.rosemoe.sora.text.TextRange
+import org.cosmicide.core.editor.model.TextPosition
+import org.cosmicide.core.editor.model.TextRange
+import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.EditorFormatterRequest
 import org.cosmicide.plugin.CosmicPluginHost
@@ -12,18 +18,13 @@ import org.cosmicide.project.Project
 import java.io.File
 
 object EditorFormatters {
-    fun createFormatter(project: Project, file: File): Formatter {
-        return RegistryBackedFormatter(project, file)
-    }
-}
-
-private class RegistryBackedFormatter(
-    private val project: Project,
-    private val file: File,
-) : AsyncFormatter() {
-
-    override fun formatAsync(text: Content, range: TextRange): TextRange? {
-        val originalText = text.toString()
+    fun format(
+        project: Project?,
+        file: File,
+        state: EditorState,
+        range: TextRange? = null
+    ): Boolean {
+        val originalText = state.buffer.getText()
         val request = EditorFormatterRequest(
             project = project,
             file = file,
@@ -37,13 +38,9 @@ private class RegistryBackedFormatter(
             .filter { provider ->
                 runCatching { provider.supports(request) }
                     .onFailure {
-                        Log.w(
-                            TAG,
-                            "Formatter provider ${provider.id} failed to match",
-                            it
-                        )
+                        Log.w(TAG, "Formatter provider ${provider.id} failed to match", it)
                     }
-                    .getOrDefault(defaultValue = false)
+                    .getOrDefault(false)
             }
             .firstNotNullOfOrNull { provider ->
                 runCatching {
@@ -51,33 +48,16 @@ private class RegistryBackedFormatter(
                 }.onFailure {
                     Log.w(TAG, "Formatter provider ${provider.id} failed", it)
                 }.getOrNull()
-            } ?: return null
+            } ?: return false
 
-        val replacementRange = result.replacementRange
+        val replacementRange: TextRange? = result.replacementRange
         if (replacementRange == null) {
-            text.replace(0, text.length, result.text)
+            state.buffer.setText(result.text)
         } else {
-            text.replace(
-                replacementRange.start.line,
-                replacementRange.start.column,
-                replacementRange.end.line,
-                replacementRange.end.column,
-                result.text
-            )
+            state.buffer.replace(replacementRange, result.text)
         }
-        return replacementRange
+        return true
     }
 
-    override fun formatRegionAsync(
-        text: Content,
-        range1: TextRange,
-        range2: TextRange
-    ): TextRange {
-        formatAsync(text, range1)
-        return range2
-    }
-
-    private companion object {
-        const val TAG = "EditorFormatterRouter"
-    }
+    private const val TAG = "EditorFormatters"
 }

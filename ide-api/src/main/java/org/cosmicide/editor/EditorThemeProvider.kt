@@ -7,16 +7,11 @@
 
 package org.cosmicide.editor
 
-import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
+import org.cosmicide.core.editor.theme.EditorTheme
 import org.cosmicide.plugin.api.ConfigurableExtension
 
 /**
- * Contributes a TextMate color theme to the code editor.
- *
- * The returned [ThemeModel] must carry a stable, globally unique name so the app can select
- * the theme and replace it across reloads. The name passed to the two-argument constructor
- * `ThemeModel(source, name)` should match the theme's internal `name` field so repeated
- * registration deduplicates in the theme registry.
+ * Contributes a color theme to the code editor.
  */
 interface EditorThemeProvider : ConfigurableExtension {
     /** Higher values take precedence when several themes match the active mode. */
@@ -27,6 +22,6 @@ interface EditorThemeProvider : ConfigurableExtension {
     val isDark: Boolean
         get() = false
 
-    /** Builds the TextMate theme to register in the editor's theme registry. */
-    fun createTheme(): ThemeModel
+    /** Builds the editor theme. */
+    fun createTheme(): EditorTheme
 }

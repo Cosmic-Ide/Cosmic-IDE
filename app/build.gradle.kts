@@ -130,16 +130,8 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.ktx)
     implementation(libs.startup.runtime)
 
-    implementation(platform(libs.rosemoe.editor.bom))
-    implementation(libs.rosemoe.editor)
-    implementation(libs.rosemoe.language.textmate)
-    implementation(libs.rosemoe.editor.lsp)
-    implementation(libs.rosemoe.oniguruma.native)
 
     implementation(libs.lsp4j)
-
-    //noinspection Aligned16KB
-    implementation(files("libs/terminal-view.aar"))
 
     implementation(libs.markdown.renderer)
     implementation(libs.markdown.renderer.m3)
@@ -153,10 +145,14 @@ dependencies {
 
     implementation(projects.common)
     implementation(projects.ideApi)
-    implementation(projects.editorLspSemantic)
+    implementation(projects.core.editorTreesitter)
     implementation(projects.pluginRuntime)
     implementation(projects.util)
     implementation(projects.exec)
+    implementation(projects.core.editor)
+    implementation(projects.core.editorLsp)
+    implementation(projects.core.markdown)
+    implementation(projects.core.terminal)
 
     implementation(platform(libs.compose.bom))
 

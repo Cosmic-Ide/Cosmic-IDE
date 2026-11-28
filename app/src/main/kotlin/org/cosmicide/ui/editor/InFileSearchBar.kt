@@ -1,3 +1,10 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.editor
 
 import androidx.compose.animation.AnimatedVisibility
@@ -32,7 +39,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,14 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.rosemoe.sora.event.PublishSearchResultEvent
-import io.github.rosemoe.sora.event.SelectionChangeEvent
-import io.github.rosemoe.sora.widget.CodeEditor
-import io.github.rosemoe.sora.widget.EditorSearcher
+import org.cosmicide.core.editor.model.TextRange
+import org.cosmicide.core.editor.state.EditorState
 
 @Composable
 fun InFileSearchBar(
-    editor: CodeEditor?,
+    editorState: EditorState?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,74 +72,51 @@ fun InFileSearchBar(
     var wholeWord by remember { mutableStateOf(false) }
     var isRegex by remember { mutableStateOf(false) }
 
-    var matchCount by remember { mutableIntStateOf(0) }
+    var matches by remember { mutableStateOf<List<IntRange>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(-1) }
 
     val focusRequester = remember { FocusRequester() }
 
-    fun refreshMatchInfo() {
-        if (editor == null) return
-        try {
-            if (editor.searcher.hasQuery()) {
-                matchCount = editor.searcher.matchedPositionCount
-                currentIndex = editor.searcher.currentMatchedPositionIndex
-            } else {
-                matchCount = 0
-                currentIndex = -1
-            }
-        } catch (_: Throwable) {
-            matchCount = 0
-            currentIndex = -1
-        }
-    }
-
-    // Subscribe to editor events to stay in sync with matches & cursor position
-    DisposableEffect(editor) {
-        val searchReceipt = editor?.subscribeEvent(PublishSearchResultEvent::class.java) { _, _ ->
-            refreshMatchInfo()
-        }
-        val selectionReceipt = editor?.subscribeEvent(SelectionChangeEvent::class.java) { _, _ ->
-            refreshMatchInfo()
-        }
-
-        onDispose {
-            searchReceipt?.unsubscribe()
-            selectionReceipt?.unsubscribe()
-            try {
-                editor?.searcher?.stopSearch()
-            } catch (_: Throwable) {}
-        }
+    fun selectMatch(index: Int) {
+        if (editorState == null || index !in matches.indices) return
+        val matchRange = matches[index]
+        val startPos = editorState.buffer.offsetToPosition(matchRange.first)
+        val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
+        editorState.selection = TextRange(startPos, endPos)
+        editorState.cursorPosition = endPos
+        currentIndex = index
     }
 
     fun executeSearch() {
-        if (editor == null) return
-        val trimmed = query
-        if (trimmed.isEmpty()) {
-            try {
-                editor.searcher.stopSearch()
-            } catch (_: Throwable) {}
-            matchCount = 0
+        if (editorState == null || query.isEmpty()) {
+            matches = emptyList()
             currentIndex = -1
             return
         }
 
-        val type = when {
-            isRegex -> EditorSearcher.SearchOptions.TYPE_REGULAR_EXPRESSION
-            wholeWord -> EditorSearcher.SearchOptions.TYPE_WHOLE_WORD
-            else -> EditorSearcher.SearchOptions.TYPE_NORMAL
-        }
-        val options = EditorSearcher.SearchOptions(type, !caseSensitive)
-
+        val text = editorState.buffer.getText()
         try {
-            editor.searcher.search(trimmed, options)
+            val pattern = when {
+                isRegex -> query
+                wholeWord -> "\\b${Regex.escape(query)}\\b"
+                else -> Regex.escape(query)
+            }
+            val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+            val regex = Regex(pattern, options)
+            val found = regex.findAll(text).map { it.range }.toList()
+            matches = found
+            if (found.isNotEmpty()) {
+                selectMatch(0)
+            } else {
+                currentIndex = -1
+            }
         } catch (_: Throwable) {
-            // Regex syntax error or invalid pattern
-            matchCount = 0
+            matches = emptyList()
             currentIndex = -1
         }
     }
 
-    LaunchedEffect(query, caseSensitive, wholeWord, isRegex) {
+    LaunchedEffect(query, caseSensitive, wholeWord, isRegex, editorState?.contentVersion) {
         executeSearch()
     }
 
@@ -197,22 +178,23 @@ fun InFileSearchBar(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(onNext = {
-                        try {
-                            editor?.searcher?.gotoNext()
-                        } catch (_: Throwable) {}
+                        if (matches.isNotEmpty()) {
+                            val nextIndex = (currentIndex + 1) % matches.size
+                            selectMatch(nextIndex)
+                        }
                     })
                 )
 
                 // Match count badge
                 if (query.isNotEmpty()) {
-                    val countLabel = if (matchCount > 0) {
-                        "${if (currentIndex >= 0) currentIndex + 1 else 0}/$matchCount"
+                    val countLabel = if (matches.isNotEmpty()) {
+                        "${if (currentIndex >= 0) currentIndex + 1 else 0}/${matches.size}"
                     } else {
                         "0/0"
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (matchCount > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (matches.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
                         Text(
@@ -221,7 +203,7 @@ fun InFileSearchBar(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = if (matchCount > 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (matches.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -230,17 +212,18 @@ fun InFileSearchBar(
                 // Prev match button
                 IconButton(
                     onClick = {
-                        try {
-                            editor?.searcher?.gotoPrevious()
-                        } catch (_: Throwable) {}
+                        if (matches.isNotEmpty()) {
+                            val prevIndex = if (currentIndex - 1 < 0) matches.lastIndex else currentIndex - 1
+                            selectMatch(prevIndex)
+                        }
                     },
-                    enabled = matchCount > 0,
+                    enabled = matches.isNotEmpty(),
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowUp,
                         contentDescription = "Previous Match",
-                        tint = if (matchCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        tint = if (matches.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -248,17 +231,18 @@ fun InFileSearchBar(
                 // Next match button
                 IconButton(
                     onClick = {
-                        try {
-                            editor?.searcher?.gotoNext()
-                        } catch (_: Throwable) {}
+                        if (matches.isNotEmpty()) {
+                            val nextIndex = (currentIndex + 1) % matches.size
+                            selectMatch(nextIndex)
+                        }
                     },
-                    enabled = matchCount > 0,
+                    enabled = matches.isNotEmpty(),
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = "Next Match",
-                        tint = if (matchCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        tint = if (matches.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -278,12 +262,7 @@ fun InFileSearchBar(
 
                 // Dismiss button
                 IconButton(
-                    onClick = {
-                        try {
-                            editor?.searcher?.stopSearch()
-                        } catch (_: Throwable) {}
-                        onDismiss()
-                    },
+                    onClick = onDismiss,
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
@@ -370,9 +349,12 @@ fun InFileSearchBar(
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
-                            try {
-                                editor?.searcher?.replaceCurrentMatch(replaceText)
-                            } catch (_: Throwable) {}
+                            if (editorState != null && currentIndex in matches.indices) {
+                                val matchRange = matches[currentIndex]
+                                val startPos = editorState.buffer.offsetToPosition(matchRange.first)
+                                val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
+                                editorState.buffer.replace(TextRange(startPos, endPos), replaceText)
+                            }
                         })
                     )
 
@@ -380,11 +362,14 @@ fun InFileSearchBar(
 
                     TextButton(
                         onClick = {
-                            try {
-                                editor?.searcher?.replaceCurrentMatch(replaceText)
-                            } catch (_: Throwable) {}
+                            if (editorState != null && currentIndex in matches.indices) {
+                                val matchRange = matches[currentIndex]
+                                val startPos = editorState.buffer.offsetToPosition(matchRange.first)
+                                val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
+                                editorState.buffer.replace(TextRange(startPos, endPos), replaceText)
+                            }
                         },
-                        enabled = matchCount > 0,
+                        enabled = matches.isNotEmpty(),
                         shape = ButtonDefaults.textShape
                     ) {
                         Text(
@@ -398,11 +383,19 @@ fun InFileSearchBar(
 
                     TextButton(
                         onClick = {
-                            try {
-                                editor?.searcher?.replaceAll(replaceText)
-                            } catch (_: Throwable) {}
+                            if (editorState != null && matches.isNotEmpty()) {
+                                val text = editorState.buffer.getText()
+                                val pattern = when {
+                                    isRegex -> query
+                                    wholeWord -> "\\b${Regex.escape(query)}\\b"
+                                    else -> Regex.escape(query)
+                                }
+                                val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                                val newText = Regex(pattern, options).replace(text, replaceText)
+                                editorState.buffer.setText(newText)
+                            }
                         },
-                        enabled = matchCount > 0,
+                        enabled = matches.isNotEmpty(),
                         shape = ButtonDefaults.textShape
                     ) {
                         Text(

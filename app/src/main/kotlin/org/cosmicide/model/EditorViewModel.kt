@@ -31,7 +31,35 @@ class EditorViewModel : ViewModel() {
     var activeFile by mutableStateOf<File?>(null)
         private set
 
+    var onDocumentSaved: ((File, String) -> Unit)? = null
+    var onDocumentClosed: ((File) -> Unit)? = null
+
     private val documents = mutableStateMapOf<File, EditorDocument>()
+    private val editorStates =
+        mutableStateMapOf<File, org.cosmicide.core.editor.state.EditorState>()
+
+    fun getOrCreateState(
+        file: File,
+        initialContent: String? = null
+    ): org.cosmicide.core.editor.state.EditorState {
+        return editorStates.getOrPut(file) {
+            val content = initialContent ?: cachedContent(file)
+            ?: runCatching { file.readText() }.getOrDefault("")
+            org.cosmicide.core.editor.state.EditorState(
+                org.cosmicide.core.editor.model.TextBuffer(
+                    content
+                )
+            ).also { state ->
+                state.buffer.addListener {
+                    onDocumentContentChanged(file, state.buffer.getText())
+                }
+            }
+        }
+    }
+
+    fun stateFor(file: File): org.cosmicide.core.editor.state.EditorState? {
+        return editorStates[file]
+    }
 
     fun documentFor(file: File): EditorDocument? {
         return documents[file]
@@ -67,6 +95,8 @@ class EditorViewModel : ViewModel() {
             activeFile = newList.lastOrNull()
         }
         documents.remove(file)
+        editorStates.remove(file)
+        onDocumentClosed?.invoke(file)
     }
 
     fun onActiveContentChanged(content: String) {
@@ -97,6 +127,7 @@ class EditorViewModel : ViewModel() {
         val document = documents[file] ?: return
         file.writeText(document.content)
         documents[file] = document.markSaved()
+        onDocumentSaved?.invoke(file, document.content)
     }
 }
 

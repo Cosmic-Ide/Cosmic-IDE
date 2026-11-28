@@ -1,31 +1,40 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.editor
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -34,7 +43,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,15 +56,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.rosemoe.sora.event.ContentChangeEvent
-import io.github.rosemoe.sora.widget.CodeEditor
-import io.github.rosemoe.sora.widget.subscribeAlways
 import kotlinx.coroutines.launch
 import me.saket.cascade.CascadeColumnScope
 import me.saket.cascade.CascadeDropdownMenu
+import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.editor.EditorAction
-import org.cosmicide.editor.lsp.foldingRangeCoordinator
-import org.cosmicide.editor.lsp.selectionRangeCoordinator
+import org.cosmicide.editor.formatter.EditorFormatters
 import org.cosmicide.project.Project
 import org.cosmicide.project.ProjectCommand
 import org.cosmicide.project.ProjectCommandKind
@@ -101,11 +106,12 @@ internal fun EmptyWorkspaceState(onOpenDrawer: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EditorToolbar(
     project: Project,
     file: File?,
-    editor: CodeEditor,
+    editorState: EditorState?,
     onOpenDrawer: () -> Unit,
     projectCommands: List<ProjectCommand>,
     onRunProjectCommand: (ProjectCommand) -> Unit,
@@ -124,40 +130,14 @@ internal fun EditorToolbar(
     }
     val coroutineScope = rememberCoroutineScope()
 
-    fun editorCanUndo(): Boolean {
-        return editor.text.undoManager.canUndo()
-    }
+    val canUndo = editorState?.canUndo ?: false
+    val canRedo = editorState?.canRedo ?: false
 
-    fun editorCanRedo(): Boolean {
-        return editor.text.undoManager.canRedo()
-    }
-
-    var canUndo by remember { mutableStateOf(editorCanUndo()) }
-    var canRedo by remember { mutableStateOf(editorCanRedo()) }
-
-    fun refreshHistoryState() {
-        canUndo = editorCanUndo()
-        canRedo = editorCanRedo()
-    }
-
-    LaunchedEffect(file) {
-        refreshHistoryState()
-    }
-
-    DisposableEffect(editor) {
-        val receipt = editor.subscribeAlways<ContentChangeEvent> {
-            refreshHistoryState()
-        }
-
-        onDispose {
-            receipt.unsubscribe()
-        }
-    }
-
-    val contributedRunCommand = projectCommands.executableCommands().firstOrNull {
+    val executableCommands = remember(projectCommands) { projectCommands.executableCommands().toList() }
+    val contributedRunCommand = executableCommands.firstOrNull {
         it.kind == ProjectCommandKind.RUN
     }
-    val contributedSyncCommand = projectCommands.executableCommands().firstOrNull {
+    val contributedSyncCommand = executableCommands.firstOrNull {
         it.kind == ProjectCommandKind.SYNC
     }
 
@@ -193,12 +173,30 @@ internal fun EditorToolbar(
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
+            val startDebuggingHandler = org.cosmicide.editor.EditorDebuggerBridge.onStartDebugging
+            if (startDebuggingHandler != null) {
+                val isDebugging = org.cosmicide.editor.EditorDebuggerBridge.isDebugSessionActive
+                val isPaused = org.cosmicide.editor.EditorDebuggerBridge.isDebugSessionPaused
+                IconButton(
+                    onClick = { startDebuggingHandler.invoke(project, file) },
+                    shapes = IconButtonDefaults.shapes()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = "Debug Project (DAP)",
+                        tint = when {
+                            isPaused -> Color(0xFFF9E2AF)
+                            isDebugging -> Color(0xFFA6E3A1)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                    )
+                }
+            }
             IconButton(
                 onClick = {
-                    editor.undo()
-                    refreshHistoryState()
+                    editorState?.undo()
                 },
-                enabled = file != null,
+                enabled = file != null && canUndo,
                 shapes = IconButtonDefaults.shapes()
             ) {
                 Icon(
@@ -209,10 +207,9 @@ internal fun EditorToolbar(
             }
             IconButton(
                 onClick = {
-                    editor.redo()
-                    refreshHistoryState()
+                    editorState?.redo()
                 },
-                enabled = file != null,
+                enabled = file != null && canRedo,
                 shapes = IconButtonDefaults.shapes()
             ) {
                 Icon(
@@ -221,69 +218,60 @@ internal fun EditorToolbar(
                     tint = if (canRedo) MaterialTheme.colorScheme.onSurface else Color.Gray
                 )
             }
-
+            if (contributedSyncCommand != null) {
+                IconButton(
+                    onClick = { onRunProjectCommand(contributedSyncCommand) },
+                    shapes = IconButtonDefaults.shapes()
+                ) {
+                    Icon(
+                        Icons.Filled.Sync,
+                        contentDescription = contributedSyncCommand.label,
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
             IconButton(
-                onClick = onFindInFile,
-                enabled = file != null,
+                onClick = onOpenTerminal,
                 shapes = IconButtonDefaults.shapes()
             ) {
                 Icon(
-                    Icons.Filled.Search,
-                    contentDescription = "Find & Replace",
-                    tint = if (file != null) MaterialTheme.colorScheme.onSurface else Color.Gray
+                    Icons.Rounded.Terminal,
+                    contentDescription = "Open Terminal",
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
-
-            Box {
-                IconButton(
-                    onClick = { showMenu = !showMenu },
-                    shapes = IconButtonDefaults.shapes()
-                ) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "Editor Options")
-                }
-
+            IconButton(
+                onClick = { showMenu = true },
+                shapes = IconButtonDefaults.shapes()
+            ) {
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = "More",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
                 CascadeDropdownMenu(
-                    expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Terminal") },
-                        leadingIcon = { Icon(Icons.Filled.Terminal, contentDescription = null) },
-                        onClick = {
-                            onOpenTerminal()
-                            showMenu = false
-                        })
-                    if (contributedSyncCommand != null) {
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
+                    if (executableCommands.isNotEmpty()) {
                         DropdownMenuItem(
-                            text = { Text(contributedSyncCommand.label) },
-                            leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
-                            onClick = {
-                                onRunProjectCommand(contributedSyncCommand)
-                                showMenu = false
-                            })
-                    }
-                    if (projectCommands.isNotEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text("Run/Build") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.PlayArrow,
-                                    contentDescription = null
-                                )
-                            },
+                            text = { Text("Project Commands") },
                             children = {
                                 ProjectCommandMenuItems(
-                                    commands = projectCommands,
+                                    commands = executableCommands,
                                     onRunProjectCommand = onRunProjectCommand,
                                     onDismissMenu = { showMenu = false }
                                 )
-                            })
+                            }
+                        )
                     }
+
                     if (taskProviders.isNotEmpty()) {
                         DropdownMenuItem(
                             text = { Text("Tasks") },
-                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
                             children = {
                                 taskProviders.forEach { provider ->
-                                    DropdownMenuItem(
+                                    androidx.compose.material3.DropdownMenuItem(
                                         text = { Text(provider.displayName) },
                                         onClick = {
                                             selectedTaskProvider = provider
@@ -291,33 +279,36 @@ internal fun EditorToolbar(
                                         }
                                     )
                                 }
-                            })
+                            }
+                        )
                     }
+
                     if (contributedActions.isNotEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text("Extensions") },
-                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
-                            children = {
-                                contributedActions.forEach { action ->
-                                    DropdownMenuItem(
-                                        text = { Text(action.label) },
-                                        onClick = {
-                                            onRunEditorAction(action)
-                                            showMenu = false
-                                        }
-                                    )
+                        contributedActions.forEach { action ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(action.label) },
+                                onClick = {
+                                    onRunEditorAction(action)
+                                    showMenu = false
                                 }
-                            })
+                            )
+                        }
                     }
+
                     DropdownMenuItem(
-                        text = { Text("Find & Replace") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        text = { Text("Find in File") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.FindInPage,
+                                contentDescription = null
+                            )
+                        },
                         onClick = {
                             onFindInFile()
                             showMenu = false
                         })
                     DropdownMenuItem(
-                        text = { Text(if (editor.cursor.isSelected) "Format Selection" else "Format") },
+                        text = { Text(if (editorState?.hasSelection == true) "Format Selection" else "Format") },
                         leadingIcon = {
                             Icon(
                                 Icons.AutoMirrored.Filled.FormatAlignLeft,
@@ -325,10 +316,12 @@ internal fun EditorToolbar(
                             )
                         },
                         onClick = {
-                            if (editor.cursor.isSelected) {
-                                editor.formatCodeAsync(editor.cursor.left(), editor.cursor.right())
-                            } else {
-                                editor.formatCodeAsync()
+                            if (editorState != null && file != null) {
+                                if (editorState.hasSelection) {
+                                    EditorFormatters.format(project, file, editorState, editorState.selection)
+                                } else {
+                                    EditorFormatters.format(project, file, editorState)
+                                }
                             }
                             showMenu = false
                         })
@@ -341,25 +334,15 @@ internal fun EditorToolbar(
                             )
                         },
                         onClick = {
-                            coroutineScope.launch {
-                                editor.selectionRangeCoordinator?.expandSelection()
+                            editorState?.let {
+                                if (!it.hasSelection) {
+                                    it.selectWordAt(it.cursorPosition)
+                                } else {
+                                    it.selectAll()
+                                }
                             }
                             showMenu = false
                         })
-                    if (editor.selectionRangeCoordinator?.canShrink() == true) {
-                        DropdownMenuItem(
-                            text = { Text("Shrink Selection") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.SelectAll,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                editor.selectionRangeCoordinator?.shrinkSelection()
-                                showMenu = false
-                            })
-                    }
                     DropdownMenuItem(
                         text = { Text("Code Folding") },
                         leadingIcon = {
@@ -378,7 +361,7 @@ internal fun EditorToolbar(
                                     )
                                 },
                                 onClick = {
-                                    editor.foldingRangeCoordinator?.foldAll()
+                                    editorState?.foldAll()
                                     showMenu = false
                                 }
                             )
@@ -391,33 +374,7 @@ internal fun EditorToolbar(
                                     )
                                 },
                                 onClick = {
-                                    editor.foldingRangeCoordinator?.unfoldAll()
-                                    showMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Fold Imports") },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.Code,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    editor.foldingRangeCoordinator?.foldImports()
-                                    showMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Fold Comments") },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.Code,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    editor.foldingRangeCoordinator?.foldComments()
+                                    editorState?.unfoldAll()
                                     showMenu = false
                                 }
                             )
@@ -435,6 +392,18 @@ internal fun EditorToolbar(
                             showGoToLineDialog = true
                             showMenu = false
                         })
+                    DropdownMenuItem(
+                        text = { Text("Statistics") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Notes,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            showStatsDialog = true
+                            showMenu = false
+                        })
                 }
             }
         })
@@ -448,19 +417,19 @@ internal fun EditorToolbar(
         )
     }
 
-    if (showGoToLineDialog) {
+    if (showGoToLineDialog && editorState != null) {
         GoToLineDialog(
-            lineCount = editor.lineCount,
+            lineCount = editorState.buffer.lineCount,
             onDismiss = { showGoToLineDialog = false },
             onConfirm = { lineNumber ->
-                editor.jumpToLine(lineNumber - 1)
+                editorState.jumpToLine(lineNumber - 1)
                 showGoToLineDialog = false
             })
     }
 
-    if (showStatsDialog) {
+    if (showStatsDialog && editorState != null) {
         Statistics(
-            content = editor.text,
+            content = editorState.buffer.getText(),
             onDismiss = { showStatsDialog = false }
         )
     }

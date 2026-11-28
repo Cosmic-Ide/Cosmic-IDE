@@ -46,20 +46,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.rosemoe.sora.widget.CodeEditor
 import kotlinx.coroutines.delay
 import org.cosmicide.editor.lsp.LspNavTarget
 import org.cosmicide.editor.lsp.LspNavigationService
-import org.cosmicide.editor.lsp.LspProjects
+import org.cosmicide.editor.lsp.LspSessionManager
 import org.cosmicide.editor.lsp.LspWorkspaceSymbolItem
 import org.cosmicide.project.Project
 import org.eclipse.lsp4j.SymbolKind
+import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun WorkspaceSymbolSearchView(
     project: Project,
-    activeEditor: CodeEditor?,
+    activeFile: File?,
     onNavigate: (LspNavTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -67,12 +67,9 @@ fun WorkspaceSymbolSearchView(
     var results by remember { mutableStateOf<List<LspWorkspaceSymbolItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
 
-    val lspEditor = remember(activeEditor, project.root.absolutePath) {
-        LspProjects.findActiveEditor(activeEditor)
-    }
-
-    LaunchedEffect(query, lspEditor) {
-        if (lspEditor == null) {
+    LaunchedEffect(query, activeFile, project.root.absolutePath) {
+        val session = activeFile?.let { LspSessionManager.getSessionAsync(project, it) }
+        if (session == null) {
             results = emptyList()
             isLoading = false
             return@LaunchedEffect
@@ -81,7 +78,7 @@ fun WorkspaceSymbolSearchView(
         delay(if (trimmed.isEmpty()) 100.milliseconds else 250.milliseconds)
         isLoading = true
         try {
-            results = LspNavigationService.queryWorkspaceSymbols(lspEditor, trimmed)
+            results = LspNavigationService.queryWorkspaceSymbols(session, trimmed)
         } catch (_: Throwable) {
             results = emptyList()
         } finally {

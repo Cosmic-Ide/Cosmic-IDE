@@ -34,11 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.cosmicide.applyEditorThemeSelection
 import org.cosmicide.common.Prefs
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.plugin.CosmicPluginHost
@@ -153,7 +151,6 @@ fun EditorSettingsScreen(
                                     theme.name to provider.displayName
                                 }
                     }
-                    val darkTheme = isDeviceInDarkTheme()
                     val currentThemeLabel = themeOptions
                         .firstOrNull { it.first == editorTheme }
                         ?.second
@@ -167,12 +164,6 @@ fun EditorSettingsScreen(
                         onItemSelected = { value ->
                             editorTheme = value
                             prefs.edit { putString(PreferenceKeys.EDITOR_THEME, value) }
-                            val registry = ThemeRegistry.getInstance()
-                            val theme = themeThemes.firstOrNull { it.second.name == value }?.second
-                            if (theme != null) {
-                                runCatching { registry.loadTheme(theme) }
-                            }
-                            applyEditorThemeSelection(registry, darkTheme)
                         },
                         index = 0,
                         count = 4

@@ -1,115 +1,92 @@
-# Process execution and terminal
+# Process Execution & Arch Linux Runtime
 
-## Purpose
-
-All JDK, Gradle, compiler, shell, and language-server processes must pass through
-`LinuxProcessRunner`. It supplies the custom glibc loader, preload shims, virtual filesystem,
-selected JDK, and tool paths. A direct `ProcessBuilder` launch is not equivalent.
-
-Use:
-
-- `ProcessExecutor` for captured output or stdio protocols;
-- `PtyProcessExecutor` for interactive commands;
-- `LinuxProcessRunner` directly only when a facade does not expose a required option.
-
-Plugins use the `CommandExecutionService` registered under `IdeServices.COMMAND_EXECUTION`. Its
-`CommandRequest` keeps executable and arguments separate, runs in the same toolchain environment,
-merges output for finite user-facing operations, returns the exit code and a bounded output tail,
-and streams chunks as they arrive. Plugin environment installation must instead be declared through
-`CosmicPlugin.setupActions`; the marketplace opens the chosen `PluginSetupAction` through
-`TerminalScreen` and the PTY path.
-
-Editor `ProjectCommand` contributions use the same PTY bridge inside the resizable bottom tool
-window. The terminal controller can accept an explicit argument list, allowing custom project shell
-code to reach `bash -lc` without string re-tokenization. **Execution > Terminal** opens `bash -i` in
-the project root; each command or terminal receives its own closable/rerunnable tab.
-
-## Launch flow
-
-`resolveExecutable` accepts an absolute path, a working-directory-relative path containing `/`, or a
-command found in the toolchain PATH. `LinuxProcessRunner` then accepts only:
-
-- a readable ELF, loaded by `libld_linux.so`;
-- a shell script with a supported `sh`/`bash`-family shebang, passed to a relocated shell.
-
-Android system executables cannot be loaded with glibc. The runner substitutes a same-named
-relocated tool or rejects the initial launch.
-
-The child environment is built from scratch:
-
-1. canonical glibc environment;
-2. computed `PATH` and PTY `TERM`;
-3. caller overrides;
-4. internal logical executable identity.
-
-Overrides are intentionally last. Use them for a single tool, not as a second global environment
-builder.
-
-## Plain processes
-
-Plain execution uses `ProcessBuilder` around the custom-loader command. Use it for LSP and JSON
-protocols, builds with captured output, and other non-interactive work.
-
-Protocol processes must keep stderr separate. Language servers and the Gradle provider reserve
-stdout for framed messages and drain stderr independently.
-
-`parseCommandLine` handles quotes and backslash escapes only. It does not implement pipes,
-redirection, globbing, variables, or command substitution. Invoke `sh -c` explicitly only when shell
-semantics are intended and the command is trusted.
-
-## PTY processes
-
-The JNI PTY layer uses `openpty` and `fork`, makes the child a session leader with a controlling
-terminal, assigns its process group to the foreground, connects the slave to standard streams, and
-executes the same wrapped glibc command used by the plain path.
-
-Only the master FD and child PID return to Kotlin. Reads are blocking, retry `EINTR`, and treat PTY
-`EIO` as EOF. Writes handle partial results. Closing a stream does not close the shared master FD.
-
-### Signals
-
-- `interrupt()` targets the current foreground process group and is correct for Ctrl+C.
-- `terminate()` and `kill()` target the original child process group, with a process fallback.
-- resizing calls `TIOCSWINSZ`, allowing the foreground job to receive normal `SIGWINCH` behavior.
-
-`waitFor()` reaps the child once and caches the exit code. It is blocking and belongs on a
-background thread. Closing the PTY does not terminate or reap the child.
-
-Recommended shutdown order:
+All developer tools—including compilers, language servers, Gradle daemons, pacman, and interactive shells—run as Linux/aarch64 subprocesses inside an app-private glibc and Arch Linux ARM userland.
 
 ```text
-SIGTERM -> optional grace period -> SIGKILL if needed -> waitFor -> close PTY
+┌────────────────────────────────────────────────────────────────────────┐
+│                        :exec (Process Architecture)                    │
+│  - LinuxProcessRunner: Loader selection & environment construction     │
+│  - ProcessExecutor: Stdio execution for finite commands & LSP servers  │
+│  - PtyTerminal & PtyProcess: JNI openpty, signals (Ctrl+C), and resize │
+│  - ShellEnvironment: Caches login bash environment variables           │
+└───────────────────────────────────▲────────────────────────────────────┘
+                                    │ wraps / launches
+┌───────────────────────────────────┴────────────────────────────────────┐
+│                        Linux Execution Subsystem                       │
+│  - Dynamic ELF: libld_linux.so --preload libpath_redirect.so           │
+│  - Static ELF: libstatic_loader.so (Freestanding ET_DYN ELF loader)    │
+│  - Userland Root: files/arch (Pacman-managed Arch Linux ARM aarch64)   │
+│  - Bootstrap Root: files/glibc (Unpacked from assets/glibc.tar.zst)    │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Bash startup files
+---
 
-PTY Bash launches default to login and interactive mode. The runner creates a `.bash_profile` bridge
-only when the user has not supplied `.bash_profile` or `.bash_login`; the bridge sources `.profile`
-and `.bashrc`. Non-Bash and non-PTY processes do not receive shell startup behavior.
+## 1. Runtime Bootstrap & Userland Setup
 
-## Terminal UI bridge
+Cosmic IDE sets up the Linux environment in two stages:
 
-`TerminalController` attaches the custom PTY to Termux's emulator/view without creating a Termux
-`TerminalSession`. It translates Android/Termux key input to PTY bytes, appends output to the
-emulator, resizes the PTY from view geometry, and owns clipboard/title behavior.
+1. **Bootstrap Extraction (`files/glibc`)**:
+   - On first launch, `assets/glibc.tar.zst` is unpacked into `files/glibc`.
+   - Contains minimal glibc binaries, `pacman`, `bash`, `libld_linux.so`, and `libpath_redirect.so`.
+2. **Arch Linux Userland Installation (`files/arch`)**:
+   - `TerminalSetupScreen` launches `setup.sh` in an interactive PTY shell:
+     ```sh
+     bash files/setup.sh <filesDir> <cacheDir>
+     ```
+   - Unpacks repository keys (`alarm-pkg`) and initializes pacman.
+   - Installs standard Arch Linux ARM packages from `https://ide-packages.cosmicide.invokevirtual.org/gpkg/aarch64` (`filesystem`, `glibc`, `bash`, `pacman`, `curl`, `git`, `tar`, `tzdata`).
+   - Configures the user home directory (`files/arch/home`) and fakeroot/sudo wrappers.
+   - Upon completion, all future tools execute inside `files/arch`. Users can repair the userland at any time via **Settings > About > Install or repair environment**.
 
-Pine hooks adapt Termux view methods that otherwise assume a `TerminalSession`. These hooks are
-sensitive to Termux implementation changes and require interactive input/selection tests after a
-dependency update.
+---
 
-## Choosing the path
+## 2. Process Transports (`:exec`)
 
-| Need                                                 | Use                                  |
-|------------------------------------------------------|--------------------------------------|
-| LSP or JSON over stdio                               | Plain process, stderr separate       |
-| Finite captured build output                         | Plain process                        |
-| Shell, installer prompt, REPL, pager, or job control | PTY                                  |
-| Shell operators                                      | Explicit trusted `sh -c`             |
-| Literal arguments                                    | Direct executable plus argument list |
+### 1. Plain Process (`ProcessExecutor.startCommand`)
 
-## Important checks
+Used for non-interactive commands and stdio-based protocols (like Language Server Protocol):
+- Streams stdout for structured protocol framing (e.g., LSP `Content-Length`).
+- Drains stderr independently on background threads into `LspLogStore`.
+- Supports environment overrides and custom working directories.
 
-- A child process failing after its parent succeeds points to exec wrapping or lost preload state.
-- Garbled protocol JSON/LSP usually means stderr or launcher logs reached stdout.
-- Ctrl+C must target the foreground group, not only the original shell.
-- Every PTY owner must handle signal, reap, and FD-close lifecycle separately.
+### 2. PTY Process (`LinuxProcessRunner.startWithPty`)
+
+Used for interactive shells, pacman transactions, and editor tool-window terminals:
+- Allocates an isolated pseudo-terminal master/slave pair using native C++ JNI (`openpty`, `fork`, `login_tty`).
+- Connects standard input, output, and error to the PTY slave.
+- Forwards terminal window resize events (`TIOCSWINSZ` / `SIGWINCH`).
+- Routes job control signals: `interrupt()` sends `SIGINT` (Ctrl+C) directly to the foreground process group.
+
+---
+
+## 3. How Linux Executables Run on Android (`LinuxProcessRunner`)
+
+Android's native dynamic linker (`/system/bin/linker64`) cannot run desktop Linux glibc binaries. `LinuxProcessRunner` inspects the target binary and rewrites the execution vector:
+
+| Binary Type | Inspection | How it is launched |
+|-------------|------------|--------------------|
+| **Dynamic glibc ELF** | `PT_INTERP` matches `/lib/ld-linux*` | `$GLIBC_LINKER --argv0 <orig> --library-path <paths> --preload <shims> <target> <args...>` |
+| **Static ELF** | `PT_INTERP` absent (Go, Rust static, musl) | `$STATIC_LOADER --argv0 <orig> <target> <args...>` |
+| **Shell Script** | Starts with shebang `#!` | Relocated to `$APP_FILES_DIR/usr/bin/bash <script> <args...>` |
+| **Android Bionic ELF** | `PT_INTERP` matches `/system/bin/linker*` | Runs directly under Android's linker with glibc preloads stripped. |
+
+### Environment Variables
+
+Every process launched by `LinuxProcessRunner` receives:
+- `APP_FILES_DIR`: Points to `files/arch` (or `files/glibc` during initial setup).
+- `HOME`: Set to `files/arch/home`.
+- `TMPDIR`: Set to `files/arch/tmp`.
+- `LD_PRELOAD`: Injects `libpath_redirect.so` for path rewriting, DNS fallback, and syscall trapping.
+- `COSMIC_EXECUTABLE`: Set to the logical target path.
+
+---
+
+## 4. Terminal UI Integration (`:core:terminal` & `TerminalController`)
+
+The terminal views in **Settings > Terminal** and editor/task tool windows bridge `PtyProcess` directly to Cosmic IDE's in-house Compose terminal library (`:core:terminal`):
+
+- **Zero-Allocation Cell Buffer & VT Emulator**: `TerminalEmulator` parses VT100/VT220/xterm-256color/TrueColor escape sequences on the background PTY reader thread into a packed 64-bit style `TerminalBuffer` ring buffer with reflow-aware resize, alternate screen (`?1049`), DECSTBM scroll regions, bracketed paste (`?2004`), synchronized output (`?2026`), and OSC 0/2/7/8/10/11/52 support.
+- **Hardware-Accelerated Compose Canvas (`TerminalView`)**: Renders batched ASCII runs, coalesced background rectangles, and underlines directly onto `Canvas`, with momentum scrollback, pinch-to-zoom, edge-auto-scrolling teardrop selection handles, a Material 3 contextual selection toolbar (`TerminalSelectionAction`), and URL detection.
+- **Reusable Session & Extra Keys (`TerminalSession`, `TerminalExtraKeysBar`)**: `TerminalSession` in `:core:terminal` owns the reusable 32 KiB `Dispatchers.IO` PTY read loop over `TerminalTransport`, `Channel.CONFLATED` frame dirty coalescing, and serialized IO writes, while `TerminalExtraKeysBar` provides sticky `CTRL`/`ALT` latches, hold-to-repeat navigation/delete keys, paste, and `^C` interrupt. `TerminalController` in `:app` adapts `PtyProcess` to `TerminalTransport`.
+- **Low-Latency Input (`PlatformTextInputModifierNode`)**: Connects Android's soft keyboard directly to `TerminalKeyEncoder` without legacy `AndroidView` interop or Pine method hooks, honoring extra-key `CTRL`/`ALT` latches alongside hardware key events.

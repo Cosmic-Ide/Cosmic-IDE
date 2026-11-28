@@ -31,11 +31,21 @@ object ShellEnvironment {
      * Returns all directory entries in the shell's PATH that exist on disk.
      */
     fun pathEntries(context: Context): List<File> {
+        val runtimeDir = context.filesDir.resolve("arch")
         val path = get(context)["PATH"] ?: return emptyList()
         return path.split(':')
             .filter { it.isNotBlank() }
-            .map { File(it) }
-            .filter { it.isDirectory }
+            .mapNotNull { entry ->
+                val direct = File(entry)
+                if (direct.isDirectory) {
+                    direct
+                } else if (entry.startsWith("/")) {
+                    val resolved = runtimeDir.resolve(entry.removePrefix("/"))
+                    if (resolved.isDirectory) resolved else null
+                } else {
+                    null
+                }
+            }
     }
 
     /**
@@ -61,7 +71,7 @@ object ShellEnvironment {
                 context,
                 LinuxProcessRunner.Configuration(
                     binary = bashBinary,
-                    arguments = listOf("-l", "-c", "env"),
+                    arguments = listOf("-l", "-i", "-c", "env"),
                     workingDir = context.filesDir,
                     redirectErrorStream = false
                 )

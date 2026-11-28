@@ -2,283 +2,186 @@
 
 ## Supported development shape
 
-Cosmic IDE is a Gradle multi-project Android application written primarily in Kotlin and Jetpack
-Compose, with C/C++ for PTY and glibc compatibility pieces. Application bytecode targets Java 17;
-some lower-level modules deliberately retain Java 11 compatibility.
+Cosmic IDE is a Gradle multi-project Android application written in Kotlin (Jetpack Compose) and C/C++ (for PTY, glibc loader, and runtime shims). Application and library bytecode targets Java 17 across all modules.
 
-The runtime product has two build layers:
+The runtime product has two distinct layers:
 
 ```text
-Android APK
-  +-- packaged glibc runtime and native loader/shims
-  +-- Kotlin/Compose application and library modules
+Android application (APK)
+  +-- Jetpack Compose UI, editor, and plugin runtime
+  +-- Packaged glibc bootstrap (assets/glibc.tar.zst)
+  +-- Packaged native loader, static loader, and preload shims (jniLibs/arm64-v8a)
+  +-- Bundled external AAR dependency (Pine)
 ```
 
-A normal Kotlin/UI edit needs only the Android build. Changes to a generated runtime layer require
-its explicit producer command before the APK represents the new source.
+Standard Kotlin and Compose UI changes require only the Gradle build. Modifications to native shims, the glibc package tree, or binary dependencies require running their respective producer scripts before building the APK.
 
 ## Prerequisites
 
-For a standard application build, install:
+For building the Android application from source:
 
-- a JDK 17 Gradle runtime;
-- Android SDK components matching the repository's compile SDK (currently API 37, minor 2);
-- the Android build tools accepted by AGP;
-- Git and a network connection for Gradle dependencies.
+- JDK 17 (Gradle wrapper uses Gradle 9.8.2);
+- Android SDK with compile SDK API 37 (minor 2) and build tools accepted by AGP 9.5.1;
+- Kotlin compiler 2.4.21;
+- Git and an active internet connection for Gradle dependencies.
 
-Native/runtime regeneration additionally needs:
+Regenerating native shims, loaders, or runtime dependencies additionally requires:
 
-- Zig for the aarch64 glibc preload library;
-- `tar` and `zstd`;
-- `jq` to download or rebuild the glibc package tree;
-- `curl` or `wget`;
-- Android NDK 30 and CMake 4.1.2 for the `:exec` native build.
+- Zig (0.13.0+) for compiling `libpath_redirect.so` and `libstatic_loader.so`;
+- Android NDK (r27+ / 30) and CMake 3.22.1+ for the `:exec` PTY JNI build and Pine;
+- `zstd`, `tar` (GNU tar), `jq`, and `curl` for glibc packaging;
+- Python 3 and standard build utilities (`binutils`, `ncurses`).
 
-`gradle.properties` disables Java installation auto-detection and auto-download. Ensure the Gradle
-launcher uses the intended JDK and provide explicit installation paths if a task requests a Gradle
-Java toolchain.
+`gradle.properties` disables automatic toolchain discovery and download. Ensure that your `JAVA_HOME` points to a compatible JDK 17 distribution.
 
 ## Checkout and first build
 
-From the repository root:
+Clone the repository and build the production debug APK:
 
 ```sh
-chmod +x gradlew
+# 1. Build required AAR dependency (Pine)
+./scripts/build-deps.sh
+
+# 2. Build production debug APK
 ./gradlew :app:assembleProdDebug
 ```
 
-For a faster source check:
+For a fast compile-only verification:
 
 ```sh
 ./gradlew :app:compileProdDebugKotlin
 ```
 
-The output APKs are written below `app/build/outputs/apk/prod/debug`. ABI splitting is enabled for
-`arm64-v8a` only, and the universal APK is disabled.
+Output APKs are generated under `app/build/outputs/apk/prod/debug`. ABI splitting is enabled for `arm64-v8a` only (universal APKs are disabled).
 
-The `dev` and `prod` product flavors select different analytics implementations in `:common`. The
-dev implementation imports Firebase Analytics, but its dependency is currently commented out in
-`common/build.gradle.kts`. Running `compileDevDebugKotlin` requires restoring the matching
-dependency and configuration. The prod flavor builds without that Firebase dependency.
+The project defines two flavors: `dev` and `prod`. The default documented flavor is `prod`. The `dev` flavor contains hooks for Firebase Analytics in `:common`, but its implementation is commented out in `common/build.gradle.kts`. Use `prod` variants for all local development and continuous integration.
 
 ## Module map
 
-| Module           | Type            | Responsibility                                                                                 |
-|------------------|-----------------|------------------------------------------------------------------------------------------------|
-| `:app`           | Android app     | Compose UI, navigation, editor, built-in providers, setup                                      |
-| `:common`        | Android library | Shared preferences, analytics flavor boundary, editor data types                               |
-| `:util`          | Android library | Persistent data roots and archive/filesystem helpers                                           |
-| `:exec`          | Android/native  | glibc command runner, plain process facade, PTY JNI transport, shell environment capture       |
-| `:plugin-api`    | Android library | Plugin descriptors, lifecycle, registries, services                                            |
-| `:plugin-runtime`| Android library | Plugin discovery, dex loading, activation, and cleanup                                         |
-| `:ide-api`       | Android library | Editor-language, LSP, and formatter extension contracts                                        |
+| Module                   | Type            | Responsibility                                                                                         |
+|--------------------------|-----------------|--------------------------------------------------------------------------------------------------------|
+| `:app`                   | Android app     | Compose UI, Navigation 3, startup, built-in extensions, settings, and shell adapters                    |
+| `:common`                | Android library | Preferences facade (`Prefs`), flavor analytics boundary, block cache, and memory monitoring            |
+| `:util`                  | Android library | Persistent storage initialization (`FileUtil`) and ZIP traversal/archive helpers (`ZipUtil`)           |
+| `:exec`                  | Android/native  | glibc command runner (`ProcessExecutor`, `LinuxProcessRunner`), JNI PTY, signals, login environment    |
+| `:plugin-api`            | Android library | Stable plugin lifecycle (`CosmicPlugin`), descriptor, extension points, services, and setup actions   |
+| `:plugin-runtime`        | Android library | Android plugin discovery, dex/apk classloading (`DelegatingPluginClassLoader`), activation, rollback   |
+| `:ide-api`               | Android library | Editor, LSP, Tree-sitter, TextMate, formatter, preview, theme, UI screen, and project contracts        |
+| `:core:editor`           | Android library | Compose `CodeEditor`, `EditorState`, `TextBuffer`, syntax highlighting, gutters, and key actions       |
+| `:core:editor-lsp`       | Android library | `LspCodeEditor`, `LspEditorCoordinator`, LSP adapters (diagnostics, completion, semantic tokens, hints) |
+| `:core:editor-treesitter`| Android library | Tree-sitter AST syntax highlighting integration via ktreesitter                                        |
+| `:core:markdown`         | Android library | CommonMark parser, AST, and Compose `MarkdownView` renderer for previews and LSP docs                  |
+| `:core:terminal`         | Android library | Compose `TerminalView`, VT/ANSI `TerminalEmulator`, packed-cell ring buffer, and key/mouse encoder     |
+| `:core:editor-sample`    | Android app     | Standalone sample application demonstrating the `:core:editor` component                               |
 
-Dependencies exposed to plugin authors belong in `:plugin-api` or `:ide-api`. Application and Sora
-implementation types stay in `:app`. Launch external Linux tools through `:exec`, never a bare
-`ProcessBuilder` in feature code.
+Plugin-facing contracts must belong to `:plugin-api` or `:ide-api`. Application and internal implementation details must stay in `:app`. Never launch Linux tools through a raw `ProcessBuilder`; always use `:exec`.
 
-## Plugin API baseline (Phase 1)
+## Plugin API baseline
 
-Plugin-facing contracts are versioned independently of the app release version. The initial host
-contract baseline is `1.0.0` for both `pluginApi` (`org.cosmicide.plugin.api`) and `ideApi` (IDE
-extension contracts), tracked in `PluginCompatibility`. Versioned manifests (`"schemaVersion": 1`)
-declare the half-open host ranges they support, and the runtime validates its actual contract
-versions against those ranges before any plugin code loads — during installed discovery, direct
-load, and marketplace staging alike. Manifests without `schemaVersion` keep the documented legacy
-unchecked mode and are not range-validated.
+Plugin-facing contracts are versioned independently of the app release version. The current contract baseline is `1.0.0` for both `pluginApi` (`org.cosmicide.plugin.api`) and `ideApi` (`org.cosmicide.editor` / `org.cosmicide.project`), tracked in `PluginCompatibility`.
 
-`PluginDescriptor`'s canonical constructor, `copy`, and property getters are pinned by a unit test
-so legacy compiled plugins stay linkable. Full jar-level binary compatibility against older
-published artifacts is not yet proven; adding a binary-compatibility validator remains open work, so
-treat this as a signature pin rather than a compatibility guarantee.
-
-`:app` is being reduced to the application composition root. Target dependency rules and the
-extraction sequence are tracked in [App module refactoring](app-module-refactoring.md).
+Plugins declaring `"schemaVersion": 1` in `plugin.json` specify compatible host version ranges using half-open intervals `[minInclusive, maxExclusive)`. The runtime verifies these bounds before loading any plugin bytecode. Manifests without `schemaVersion` run in legacy unchecked mode.
 
 ## Useful Gradle commands
 
 ```sh
-# Compile the currently buildable production debug application
+# Compile the production debug application
 ./gradlew :app:compileProdDebugKotlin
 
-# Assemble APKs
+# Assemble production debug APK (arm64-v8a)
 ./gradlew :app:assembleProdDebug
 
-# Run every host-testable production variant
-./gradlew :app:testProdDebugUnitTest :common:testProdDebugUnitTest \
-  :exec:testProdDebugUnitTest :ide-api:testProdDebugUnitTest \
-  :plugin-runtime:testProdDebugUnitTest :util:testDebugUnitTest \
-  :plugin-api:test
+# Run unit tests across all modules
+./gradlew test --continue
 
-# Run app production unit tests only
-./gradlew :app:testProdDebugUnitTest
+# Run core editor and terminal tests specifically
+./gradlew :core:editor:testDebugUnitTest \
+  :core:editor-lsp:testDebugUnitTest \
+  :core:editor-treesitter:testDebugUnitTest \
+  :core:markdown:testDebugUnitTest \
+  :core:terminal:testDebugUnitTest
 
-# Publish snapshot artifacts for API modules to Maven repository
+# Run plugin runtime and app unit tests
+./gradlew :plugin-api:test :plugin-runtime:testDebugUnitTest :app:testProdDebugUnitTest
+
+# Publish snapshot artifacts for API modules to local/remote Maven
 ./gradlew publishSnapshots
 
-# Inspect available tasks
+# List available tasks
 ./gradlew tasks
 ```
 
-The CI Android workflow currently requests `assembleProdDebug`, builds the glibc asset and the Pine
-artifacts first, and uploads the arm64-v8a debug APK. Keep workflow flavor assumptions synchronized
-with the analytics dependencies.
+## Generated and packaged runtime artifacts
 
-## Generated and packaged artifacts
+### Dependency script (`build-deps.sh`)
 
-### glibc runtime
+`./scripts/build-deps.sh` builds bundled external dependencies:
 
-The full runtime build downloads and extracts packages, builds the preload shim, records safe
-symlinks, and creates `app/src/main/assets/glibc.tar.zst`:
+- `./scripts/build-deps.sh` or `./scripts/build-deps.sh pine`: Clones and patches Banyie/Pine, builds `libpine.so` via NDK/CMake, and outputs `app/src/main/jniLibs/arm64-v8a/libpine.so` and `app/libs/core-0.3.0.aar`.
+
+Run this script once after cloning the repository, or whenever updating the upstream pin. CI runs `build-deps.sh` before invoking Gradle.
+
+### glibc runtime archive (`build-glibc.sh`)
+
+Downloads, relocates, and archives the bootstrap glibc packages into `app/src/main/assets/glibc.tar.zst`:
 
 ```sh
 ./scripts/build-glibc.sh
 ```
 
-To rebuild the archive and shim using an existing `./glibc` tree:
+To reuse an existing extracted `./glibc` tree during development:
 
 ```sh
 ./scripts/build-glibc.sh --reuse-glibc
 ```
 
-This flow requires network access unless the package tree and cache are already populated.
-Review [glibc runtime and compatibility shims](glibc-runtime-and-shims.md) before changing package
-layout, loader paths, redirects, or symlink handling.
-
-### Preload shim only
+### Compatibility shims and static loader (`build-shims.sh` & `build-static-loader.sh`)
 
 With Zig installed:
 
 ```sh
+# Builds libpath_redirect.so and libstatic_loader.so into jniLibs/arm64-v8a
 ./scripts/build-shims.sh
+
+# Or rebuild the static loader individually:
+./scripts/build-static-loader.sh
 ```
 
-This compiles the redirect, DNS, exec, fake-root, and syscall-compatibility sources into
-`app/src/main/jniLibs/arm64-v8a/libpath_redirect.so`. Rebuilding only the `.so` does not update the
-copy inside an existing glibc archive. Verify both packaging paths.
+These compile the C sources in `scripts/glibc-shims/` into:
+- `app/src/main/jniLibs/arm64-v8a/libpath_redirect.so`
+- `app/src/main/jniLibs/arm64-v8a/libstatic_loader.so`
 
 ### PTY native library
 
-The `:exec` module builds JNI code using its configured CMake and NDK versions. Android Gradle tasks
-invoke CMake as needed. Test process launch, interactive input, Ctrl+C, resize, termination,
-reaping, and repeated open/close after native changes.
+The `:exec` module contains C++ JNI code compiled by Android Gradle Plugin using CMake and the NDK. It builds `libpty.so` automatically during Gradle assembly.
 
-### Pine hooking library
+## Continuous integration (GitHub Actions)
 
-Pine is never committed as a binary. `./scripts/build-pine.sh` clones a validated upstream commit
-to a temp dir, applies two minimal compatibility patches (a `<cstddef>` include and removal of the
-Rikka cxx prefab dependency), builds `libpine.so` with NDK/CMake, and packs the ARM64 AAR:
-
-```sh
-./scripts/build-pine.sh              # outputs libpine.so + app/libs/core-0.3.0.aar
-PINE_REF=master ./scripts/build-pine.sh   # track upstream instead of the pinned commit
-```
-
-Both outputs land directly in `app/src/main/jniLibs/arm64-v8a` and `app/libs`, where the Gradle
-build consumes them as a `files(...)` dependency. Run the script once after a fresh clone and after
-updating the pin; CI (GitHub Actions and the F-Droid build recipe) runs it before the Gradle build.
-
-## Source layout and ownership
-
-Important application entry points:
-
-| Source area                                         | Ownership                                      |
-|-----------------------------------------------------|------------------------------------------------|
-| `App.kt`                                            | application initialization and TextMate assets |
-| `startup/`                                          | persistent roots and preference initialization |
-| `ui/IDENavigation.kt`                               | setup gates and screen routing                 |
-| `ui/home`, `ui/project`, `ui/editor`                | project lifecycle and editing workspace        |
-| `ui/compile`, `ui/terminal`                         | build surfaces and PTY terminal                |
-| `editor/language`, `editor/lsp`, `editor/formatter` | built-in extension implementations             |
-| `plugin/` and `plugin-runtime/`                     | extension host and installed-plugin runtime    |
-
-When working in a dirty checkout, preserve unrelated modifications. Many runtime artifacts are large
-or generated. Verify whether they are intentionally tracked before replacing them.
+- **`android.yml`**: Runs on macOS runners; configures Zig and JDK 17; installs `binutils`, `jq`, `ncurses`, `zstd`, `gnu-tar`, `python`, and `cmake` via Homebrew; runs `build-glibc.sh` and `build-deps.sh`; assembles `:app:assembleProdDebug`; and uploads `app-prod-arm64-v8a-debug.apk` as a build artifact.
+- **`tests.yml`**: Triggered via manual workflow dispatch on Ubuntu runners; runs `build-deps.sh` followed by `./gradlew test --continue`.
 
 ## Testing strategy
 
-Run verification in proportion to the changed boundary:
+| Area                       | Automated host checks                                                            | Manual / Device checks                                  |
+|----------------------------|----------------------------------------------------------------------------------|---------------------------------------------------------|
+| `:core:editor`             | TextBuffer, folding, line metrics, gutter, spans, undo/redo, key bindings        | Touch gestures, drag selection, IME virtual keyboard    |
+| `:core:editor-lsp`         | LSP adapters (completion, diagnostics, hover, semantic tokens, inlay hints)      | Live LSP server communications                          |
+| `:core:editor-treesitter`  | ktreesitter parser, queries, highlighting spans                                 | Syntax highlighting fidelity on real source files       |
+| `:core:markdown`           | CommonMark parser, AST, link extraction                                          | Visual preview rendering and link click navigation      |
+| `:core:terminal`           | Ring-buffer scrollback/reflow, VT/ANSI emulator, key/mouse encoding              | Touch selection, momentum scroll, IME input, PTY resize |
+| `:app` editor integration  | WorkspaceEditManager, ThemeResolver, NavigationCoordinator                      | Multi-tab editing, autosave, file switching             |
+| `:plugin-runtime`          | Discovery, manifest validation, dependency resolution, classloading, rollback   | Dynamic APK/DEX loading on real Android ART runtime     |
+| `:exec`                    | LinuxProcessRunner argument resolution, environment capture                      | PTY terminal sessions, Arch userland execution, signals |
+| `:common` & `:util`        | Preferences parsing and bounds, ZipUtil directory traversal and safety          | System storage integration, backup import/export        |
 
-| Change                     | Minimum useful checks                                                               |
-|----------------------------|-------------------------------------------------------------------------------------|
-| Pure Kotlin model/helper   | owning module unit tests                                                            |
-| Compose screen or settings | app Kotlin compile plus device navigation/state restoration                         |
-| Editor/LSP provider        | two files, provider precedence, startup failure, close/reopen                       |
-| Linked TextMate grammar    | JSON/XML/YAML, fresh cache, seven-day stale path, invalid refresh, offline fallback |
-| Process facade             | captured stdout/stderr, exit status, environment, child exec                        |
-| PTY/terminal               | input, Unicode, resize, Ctrl+C, termination, FD/process leak                        |
-| Gradle support             | sync and tasks contributed by plugin providers                                      |
-| Plugin runtime/API         | load, dependency failure, activation rollback, unload cleanup                       |
-| Runtime/shims              | packaged APK on arm64 hardware, subprocess descendants, DNS                         |
-
-Android local unit tests cannot prove glibc, loader, PTY, or DocumentsProvider behavior. Those need
-an emulator/device. Ultimately, glibc/aarch64 behavior needs compatible arm64 hardware or
-virtualization.
-
-### Current automated coverage
-
-Tests live with the module that owns the behavior:
-
-| Module                 | Host test focus                                                                                                                                                                                                                                                             |
-|------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `:app`                 | LSP normalization and selection, grammar-cache age, editor documents and tool-window state, project repositories/tree confinement, Git helpers, project creation, extension forms, terminal control codes, Gradle client parameter encoding, and model proxy reconstruction |
-| `:common`              | Defensive parsing and bounds for persisted numeric preferences                                                                                                                                                                                                              |
-| `:util`                | Persistent directory initialization, ZIP round trips/traversal/prefix/overwrite rules, and JDK executable repair                                                                                                                                                            |
-| `:exec`                | Shell-like command tokenization, empty arguments, executable resolution, and missing-command failures                                                                                                                                                                       |
-| Project model logic    | Language lookup/serialization, project paths, source-set precedence, argument persistence, and project serialization (integrated)                                                                      |
-| `:util` / app logic     | JDK discovery and download metadata (Foojay)                                                                                                                                    |
-| `:ide-api`             | Validation and semantics of plugin forms, commands, progress, actions, and LSP definitions                                                                                                                                                                                  |
-
-Code navigation remains integrated as an extension boundary around Kotlin/Java compiler PSI.
-Meaningful tests require a compiler analysis environment and representative parsed source; testing
-only its navigation data classes would mirror constructors without protecting behavior. `:common`
-editor widgets and `:plugin-runtime` dex/hook adapters similarly require Android/Sora or runtime
-integration tests beyond the host suites above.
-
-### Plugin lifecycle host gates
-
-The plugin runtime host tests cover deterministic dependency planning, rollback, synchronous and
-asynchronous serialization/reentry, immutable diagnostic snapshots, queued versus admitted request
-cancellation, supervised context jobs, late resource disposal, and cooperative finalizer draining.
-The optional scope service uses the existing coroutines catalog dependency; no version upgrade is
-required. Existing public interface members and synchronous callback threads remain unchanged.
-
-```sh
-./gradlew :plugin-api:testDebugUnitTest :plugin-runtime:testProdDebugUnitTest
-./gradlew :app:compileProdDebugKotlin
-./gradlew :app:assembleProdDebug
-```
-
-Run these sequentially. Async cleanup proof covers cooperative child jobs and tracked disposables,
-not arbitrary blocking callbacks, detached work, provider-session leases, or native/process cleanup.
-Editor/project owner-aware leases remain deferred and require real session-boundary integration.
-Device/arm64 validation remains necessary for ART loading and provider-backed editor resources.
-
-## Documentation and compatibility
-
-Update documentation when modifying:
-
-- a visible workflow or settings category;
-- storage or Android permission behavior;
-- an extension interface or routing priority;
-- custom command/LSP trust boundaries;
-- a generated artifact or regeneration command;
-- process ownership, protocol framing, or shutdown behavior.
-
-Public plugin contracts require stable ids and data-oriented types. If an incompatible API change is
-necessary, document the migration in [Plugin architecture](plugin-architecture.md) and update sample
-code. Limit README claims to behavior present on the documented branch.
+Android host unit tests cannot execute arm64 glibc binaries, live PTY sessions, or ART dex classloading. Always validate native toolchains and plugin loading on real arm64 hardware or an arm64 emulator.
 
 ## Pull requests
 
-Before handing off a change:
+Before submitting a pull request:
 
-1. inspect the focused diff and run `git diff --check`;
-2. compile the relevant flavor/module;
-3. run focused tests and record any unrelated blocker;
-4. regenerate packaged artifacts when their sources changed;
-5. update user and engineering documentation;
-6. describe device/manual checks required after merge.
-
-Do not commit secrets, signing credentials, downloaded JDKs, local Android SDK paths, application
-data, Gradle caches, or user project content.
+1. Run `git diff --check` to check for stray whitespace or merge markers.
+2. Compile the production debug target: `./gradlew :app:compileProdDebugKotlin`.
+3. Run unit tests: `./gradlew test --continue`.
+4. If native shims or dependencies changed, regenerate their artifacts via `build-shims.sh` or `build-deps.sh`.
+5. Update related documentation under `docs/`.

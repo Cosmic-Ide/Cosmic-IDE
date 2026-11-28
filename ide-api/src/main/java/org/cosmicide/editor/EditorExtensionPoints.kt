@@ -63,4 +63,28 @@ object EditorExtensionPoints {
         "org.cosmicide.editor.eventSubscriber",
         EditorEventSubscriber::class.java
     )
+
+    @JvmField
+    val TEXTMATE_GRAMMAR_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.textMateGrammarProvider",
+        TextMateGrammarProvider::class.java
+    )
+
+    @JvmField
+    val TREE_SITTER_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.treeSitterProvider",
+        TreeSitterGrammarProvider::class.java
+    )
+
+    @JvmField
+    val TOOL_WINDOW_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.toolWindowProvider",
+        EditorToolWindowProvider::class.java
+    )
+
+    @JvmField
+    val OVERLAY_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.overlayProvider",
+        EditorOverlayProvider::class.java
+    )
 }

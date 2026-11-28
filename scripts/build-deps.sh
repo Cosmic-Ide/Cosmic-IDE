@@ -4,15 +4,12 @@
 #   1. Pine (github.com/canyie/pine) core for arm64-v8a:
 #      - app/src/main/jniLibs/arm64-v8a/libpine.so
 #      - app/libs/core-0.3.0.aar
-#   2. Termux View (github.com/termux/termux-app) master branch:
-#      - app/libs/terminal-view.aar (bundles terminal-view and terminal-emulator)
 #
 # Temporary repository clones and build outputs are cleaned up after the build.
 #
 # Usage:
-#   ./scripts/build-deps.sh          # build all dependencies
+#   ./scripts/build-deps.sh          # build all dependencies (pine)
 #   ./scripts/build-deps.sh pine     # build only pine
-#   ./scripts/build-deps.sh termux   # build only termux-view
 #
 # Dependencies:
 #   Android NDK (ANDROID_NDK_HOME or the latest in ANDROID_HOME/ndk)
@@ -179,89 +176,12 @@ PYTHON
   echo "Built $OUT_JNI/libpine.so and $OUT_LIB/core-0.3.0.aar"
 }
 
-# ==============================================================================
-# 2. Build Termux View
-# ==============================================================================
-build_termux_view() {
-  echo "==> Building Termux View AAR from master branch..."
-  local TERMUX_REPO="${TERMUX_REPO:-https://github.com/termux/termux-app}"
-  local TERMUX_REF="${TERMUX_REF:-master}"
-  local TERMUX_SRC_DIR="${TMPDIR:-/tmp}/termux-source-$$"
-  local MERGE_DIR="${TMPDIR:-/tmp}/termux-aar-merge-$$"
-
-  cleanup_termux() {
-    rm -rf "$TERMUX_SRC_DIR" "$MERGE_DIR"
-  }
-  trap cleanup_termux EXIT
-
-  rm -rf "$TERMUX_SRC_DIR"
-  echo "Cloning $TERMUX_REPO ($TERMUX_REF)..."
-  git clone --depth 1 -b "$TERMUX_REF" "$TERMUX_REPO" "$TERMUX_SRC_DIR"
-
-  # Match NDK version with installed SDK NDK to avoid downloading a different version
-  local INSTALLED_NDK_VER
-  INSTALLED_NDK_VER="$(basename "$ANDROID_NDK_ROOT")"
-  export JITPACK_NDK_VERSION="$INSTALLED_NDK_VER"
-  if [[ -f "$TERMUX_SRC_DIR/gradle.properties" ]]; then
-    sed -i '' "s/ndkVersion=.*/ndkVersion=$INSTALLED_NDK_VER/" "$TERMUX_SRC_DIR/gradle.properties" 2>/dev/null || \
-    sed -i "s/ndkVersion=.*/ndkVersion=$INSTALLED_NDK_VER/" "$TERMUX_SRC_DIR/gradle.properties"
-  fi
-
-  echo "Compiling terminal-view and terminal-emulator with Gradle..."
-  (
-    cd "$TERMUX_SRC_DIR"
-    ./gradlew :terminal-view:assembleRelease :terminal-emulator:assembleRelease --no-daemon
-  )
-
-  local VIEW_AAR="$TERMUX_SRC_DIR/terminal-view/build/outputs/aar/terminal-view-release.aar"
-  local EMU_AAR="$TERMUX_SRC_DIR/terminal-emulator/build/outputs/aar/terminal-emulator-release.aar"
-
-  [[ -f "$VIEW_AAR" ]] || { echo "Error: terminal-view-release.aar not found" >&2; exit 1; }
-  [[ -f "$EMU_AAR" ]] || { echo "Error: terminal-emulator-release.aar not found" >&2; exit 1; }
-
-  # Merge terminal-view and terminal-emulator into a single terminal-view.aar
-  rm -rf "$MERGE_DIR"
-  mkdir -p "$MERGE_DIR/view" "$MERGE_DIR/emu" "$MERGE_DIR/out/classes"
-
-  unzip -q "$VIEW_AAR" -d "$MERGE_DIR/view"
-  unzip -q "$EMU_AAR" -d "$MERGE_DIR/emu"
-
-  cp -R "$MERGE_DIR/view/"* "$MERGE_DIR/out/"
-  rm -f "$MERGE_DIR/out/classes.jar"
-
-  (
-    cd "$MERGE_DIR/out/classes"
-    unzip -q "$MERGE_DIR/view/classes.jar"
-    unzip -q "$MERGE_DIR/emu/classes.jar"
-    jar cf "$MERGE_DIR/out/classes.jar" .
-  )
-  rm -rf "$MERGE_DIR/out/classes"
-
-  # Copy libtermux.so JNI if present
-  if [[ -d "$MERGE_DIR/emu/jni" ]]; then
-    cp -R "$MERGE_DIR/emu/jni" "$MERGE_DIR/out/"
-  fi
-
-  (cd "$MERGE_DIR/out" && jar cf "$OUT_LIB/terminal-view.aar" .)
-
-  cleanup_termux
-  trap - EXIT
-  echo "Built $OUT_LIB/terminal-view.aar"
-}
-
 case "$TARGET" in
-  pine)
+  pine|all)
     build_pine
-    ;;
-  termux)
-    build_termux_view
-    ;;
-  all)
-    build_pine
-    build_termux_view
     ;;
   *)
-    echo "Unknown target: $TARGET (expected: all, pine, termux)" >&2
+    echo "Unknown target: $TARGET (expected: all, pine)" >&2
     exit 1
     ;;
 esac

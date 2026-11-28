@@ -60,12 +60,16 @@ static void require_symbol_or_abort(const char* name, void* symbol) {
     static void* real_##sym##_ptr = NULL;                             \
     static pthread_once_t real_##sym##_once = PTHREAD_ONCE_INIT;      \
     static void init_##sym(void) {                                    \
-        real_##sym##_ptr = lookup_next_symbol(#sym);                  \
+        __atomic_store_n(&real_##sym##_ptr, lookup_next_symbol(#sym), __ATOMIC_RELEASE); \
     }                                                                 \
-    static void* get_##sym(int required) {                            \
-        pthread_once(&real_##sym##_once, init_##sym);                 \
-        if (required) require_symbol_or_abort(#sym, real_##sym##_ptr);\
-        return real_##sym##_ptr;                                      \
+    __attribute__((unused)) static inline void* get_##sym(int required) { \
+        void* ptr = __atomic_load_n(&real_##sym##_ptr, __ATOMIC_ACQUIRE); \
+        if (__builtin_expect(ptr == NULL, 0)) {                       \
+            pthread_once(&real_##sym##_once, init_##sym);             \
+            ptr = __atomic_load_n(&real_##sym##_ptr, __ATOMIC_ACQUIRE); \
+        }                                                             \
+        if (required) require_symbol_or_abort(#sym, ptr);             \
+        return ptr;                                                   \
     }
 
 #define REAL(sym, type) ((type)get_##sym(1))
@@ -76,6 +80,7 @@ DECLARE_REAL_SYMBOL(bind)
 DECLARE_REAL_SYMBOL(connect)
 DECLARE_REAL_SYMBOL(canonicalize_file_name)
 DECLARE_REAL_SYMBOL(chdir)
+DECLARE_REAL_SYMBOL(fchdir)
 DECLARE_REAL_SYMBOL(chmod)
 DECLARE_REAL_SYMBOL(chown)
 DECLARE_REAL_SYMBOL(creat)
@@ -210,8 +215,31 @@ static long real_syscall_call(
 /* ------------------------------------------------------------------------- */
 
 static int path_redirect_debug_enabled(void) {
+    static int cached = -1;
+    int val = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(val != -1, 1)) return val;
     const char* value = getenv("PATH_REDIRECT_DEBUG");
-    return value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
+    int enabled = value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
+    __atomic_store_n(&cached, enabled, __ATOMIC_RELEASE);
+    return enabled;
+}
+
+static uid_t cached_app_uid(void) {
+    static uid_t uid = (uid_t)-1;
+    uid_t val = __atomic_load_n(&uid, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(val != (uid_t)-1, 1)) return val;
+    val = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
+    __atomic_store_n(&uid, val, __ATOMIC_RELEASE);
+    return val;
+}
+
+static gid_t cached_app_gid(void) {
+    static gid_t gid = (gid_t)-1;
+    gid_t val = __atomic_load_n(&gid, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(val != (gid_t)-1, 1)) return val;
+    val = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    __atomic_store_n(&gid, val, __ATOMIC_RELEASE);
+    return val;
 }
 
 static void debug_redirect(const char* operation, const char* from, const char* to) {
@@ -496,16 +524,34 @@ static const config_redirect_t config_redirects[] = {
     { "/etc/gai.conf",      "GAI_CONF_PATH" },
 };
 
+static const char* canonicalize_android_user_path(
+    const char* path,
+    char* buf,
+    size_t buf_size
+) {
+    if (path == NULL) return NULL;
+    if (strncmp(path, "/data/user/", 11) == 0 &&
+        path[11] >= '0' && path[11] <= '9') {
+        const char* p = path + 11;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p == '/') {
+            int len = snprintf(buf, buf_size, "/data/data%s", p);
+            if (len > 0 && (size_t)len < buf_size) {
+                return buf;
+            }
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+    }
+    return path;
+}
+
 static const char* app_files_dir(void) {
+    static __thread char canon_buf[PATH_MAX];
     const char* value = getenv("APP_FILES_DIR");
     if (value != NULL && value[0] != '\0') {
-        // Canonicalize /data/user/0/ to /data/data/ to prevent path mismatches
-        static char canon_buf[PATH_MAX];
-        if (strncmp(value, "/data/user/0/", 13) == 0) {
-            snprintf(canon_buf, sizeof(canon_buf), "/data/data/%s", value + 13);
-            return canon_buf;
-        }
-        return value;
+        const char* canon = canonicalize_android_user_path(value, canon_buf, sizeof(canon_buf));
+        return canon != NULL ? canon : value;
     }
     return APP_FILES_DIR_DEFAULT;
 }
@@ -626,20 +672,11 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
     if (path == NULL || path[0] == '\0' || path[0] != '/') return path;
 
     /*
-     * Canonicalize /data/user/0/ to /data/data/ to prevent string mismatch
+     * Canonicalize /data/user/<id>/ to /data/data/ to prevent string mismatch
      * issues with physical path checks and prefix evaluations.
      */
-    const char* check_path = path;
-
-    if (strncmp(path, "/data/user/0/", 13) == 0) {
-        int len = snprintf(buffer, buffer_size, "/data/data/%s", path + 13);
-        if (len > 0 && (size_t)len < buffer_size) {
-            check_path = buffer;
-        } else {
-            errno = ENAMETOOLONG;
-            return NULL;
-        }
-    }
+    const char* check_path = canonicalize_android_user_path(path, buffer, buffer_size);
+    if (check_path == NULL) return NULL;
 
     /* Never redirect an already-physical app path a second time. */
     if (path_is_physical_app_path(check_path)) return check_path;
@@ -768,6 +805,12 @@ static const char* redirect_path(const char* path, char* buffer, size_t buffer_s
         return redirected;
     }
 
+    if (path_starts_with_component(check_path, "/dev/shm")) {
+        const char* redirected = redirect_virtual_root(check_path, "/dev/shm", "/tmp", buffer, buffer_size);
+        debug_redirect("dev-shm", check_path, redirected);
+        return redirected;
+    }
+
     if (path_starts_with_component(check_path, "/tmp")) {
         const char* redirected = redirect_virtual_root(check_path, "/tmp", "/tmp", buffer, buffer_size);
         debug_redirect("tmp", check_path, redirected);
@@ -866,6 +909,7 @@ static int dirfd_path_can_contain_virtual_root(const char* path) {
     if (path_starts_with_component(path, "/sbin")) return 1;
     if (path_starts_with_component(path, "/lib")) return 1;
     if (path_starts_with_component(path, "/lib64")) return 1;
+    if (path_starts_with_component(path, "/dev/shm")) return 1;
     if (path_starts_with_component(path, "/tmp")) return 1;
     if (path_starts_with_component(path, "/boot")) return 1;
     if (path_starts_with_component(path, "/include32")) return 1;
@@ -878,6 +922,36 @@ static int dirfd_path_can_contain_virtual_root(const char* path) {
     if (path_starts_with_component(path, "/srv")) return 1;
 
     return 0;
+}
+
+static pthread_mutex_t cwd_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static char cwd_cache_buf[REDIR_BUF_SIZE];
+static int cwd_cache_valid = 0;
+
+static void invalidate_cwd_cache(void) {
+    pthread_mutex_lock(&cwd_cache_lock);
+    cwd_cache_valid = 0;
+    pthread_mutex_unlock(&cwd_cache_lock);
+}
+
+static int get_cached_cwd(char* buffer, size_t buffer_size) {
+    pthread_mutex_lock(&cwd_cache_lock);
+    if (!cwd_cache_valid) {
+        if (getcwd(cwd_cache_buf, sizeof(cwd_cache_buf)) != NULL) {
+            cwd_cache_valid = 1;
+        }
+    }
+    int ok = 0;
+    if (cwd_cache_valid) {
+        size_t len = strlen(cwd_cache_buf);
+        if (len + 1 <= buffer_size) {
+            memcpy(buffer, cwd_cache_buf, len + 1);
+            ok = 1;
+        }
+    }
+    pthread_mutex_unlock(&cwd_cache_lock);
+    if (ok) return 1;
+    return getcwd(buffer, buffer_size) != NULL;
 }
 
 static void debug_hardlink_operation(
@@ -952,7 +1026,7 @@ static const char* redirect_at_path(
      * relative paths with AT_FDCWD, including for hard-link entries.
      */
     if (dirfd == AT_FDCWD) {
-        if (getcwd(directory, sizeof(directory)) == NULL) {
+        if (!get_cached_cwd(directory, sizeof(directory))) {
             return path;
         }
     } else {
@@ -1729,7 +1803,16 @@ int chdir(const char* pathname) {
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    return fn(path);
+    int rc = fn(path);
+    if (rc == 0) invalidate_cwd_cache();
+    return rc;
+}
+
+int fchdir(int fd) {
+    int (*fn)(int) = REAL(fchdir, int (*)(int));
+    int rc = fn(fd);
+    if (rc == 0) invalidate_cwd_cache();
+    return rc;
 }
 
 ssize_t readlink(const char* pathname, char* out, size_t out_size) {
@@ -2555,8 +2638,8 @@ int chown(const char* pathname, uid_t owner, gid_t group) {
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    uid_t app_uid = cached_app_uid();
+    gid_t app_gid = cached_app_gid();
     return fn(path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group);
 }
 
@@ -2565,8 +2648,8 @@ int lchown(const char* pathname, uid_t owner, gid_t group) {
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    uid_t app_uid = cached_app_uid();
+    gid_t app_gid = cached_app_gid();
     return fn(path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group);
 }
 
@@ -2575,14 +2658,14 @@ int fchownat(int dirfd, const char* pathname, uid_t owner, gid_t group, int flag
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_at_path(dirfd, pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
-    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    uid_t app_uid = cached_app_uid();
+    gid_t app_gid = cached_app_gid();
     return fn(dirfd, path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, flags);
 }
 
 int fchown(int fd, uid_t owner, gid_t group) {
-    uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-    gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+    uid_t app_uid = cached_app_uid();
+    gid_t app_gid = cached_app_gid();
     return real_syscall_call(SYS_fchown, fd, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, 0, 0, 0);
 }
 
@@ -2794,35 +2877,50 @@ static int copy_regular_file_at(
         return -1;
     }
 
-    char buffer[64 * 1024];
     int result = 0;
 
-    for (;;) {
-        ssize_t count = read(source_fd, buffer, sizeof(buffer));
-
-        if (count == 0) {
+    /*
+     * Prefer kernel-space copy_file_range(2) first to avoid user-space buffer
+     * copies and stack pressure. Fall back to a small 8 KB stack buffer if the
+     * kernel/filesystem rejects copy_file_range.
+     */
+    off_t remaining = source_stat.st_size;
+    int use_read_write_fallback = 0;
+#ifdef SYS_copy_file_range
+    while (remaining > 0) {
+        size_t chunk = (size_t)remaining > (1u << 24) ? (1u << 24) : (size_t)remaining;
+        ssize_t copied = (ssize_t)real_syscall_call(
+            SYS_copy_file_range,
+            source_fd,
+            0,
+            destination_fd,
+            0,
+            (long)chunk,
+            0
+        );
+        if (copied < 0) {
+            if (errno == EINTR) continue;
+            use_read_write_fallback = 1;
             break;
         }
+        if (copied == 0) break;
+        remaining -= copied;
+    }
+#else
+    use_read_write_fallback = 1;
+#endif
 
-        if (count < 0) {
-            if (errno == EINTR) {
-                continue;
+    if (use_read_write_fallback) {
+        char buffer[8192];
+
+        for (;;) {
+            ssize_t count = read(source_fd, buffer, sizeof(buffer));
+
+            if (count == 0) {
+                break;
             }
 
-            result = -1;
-            break;
-        }
-
-        ssize_t offset = 0;
-
-        while (offset < count) {
-            ssize_t written = write(
-                destination_fd,
-                buffer + offset,
-                (size_t)(count - offset)
-            );
-
-            if (written < 0) {
+            if (count < 0) {
                 if (errno == EINTR) {
                     continue;
                 }
@@ -2831,17 +2929,36 @@ static int copy_regular_file_at(
                 break;
             }
 
-            if (written == 0) {
-                errno = EIO;
-                result = -1;
-                break;
+            ssize_t offset = 0;
+
+            while (offset < count) {
+                ssize_t written = write(
+                    destination_fd,
+                    buffer + offset,
+                    (size_t)(count - offset)
+                );
+
+                if (written < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+
+                    result = -1;
+                    break;
+                }
+
+                if (written == 0) {
+                    errno = EIO;
+                    result = -1;
+                    break;
+                }
+
+                offset += written;
             }
 
-            offset += written;
-        }
-
-        if (result < 0) {
-            break;
+            if (result < 0) {
+                break;
+            }
         }
     }
 
@@ -3504,6 +3621,9 @@ long path_redirect_syscall_dispatch(
         if (result == 0 && is_perf_path_either(original, path)) {
             spoof_statx_if_perf_data((struct statx*)argument5);
         }
+        if (result == 0 && is_sudo_configuration_path_either(original, path)) {
+            spoof_statx_if_sudo_configuration((struct statx*)argument5);
+        }
         if (result == 0 && (((int)argument3) & AT_SYMLINK_NOFOLLOW) != 0 &&
             should_synthesize_physical_root_symlink(original, path)) {
             debug_path_operation("canonical-syscall-statx", original, path);
@@ -3537,6 +3657,9 @@ long path_redirect_syscall_dispatch(
         );
         if (result == 0 && is_perf_path_either(original, path)) {
             spoof_stat_if_perf_data((struct stat*)argument3);
+        }
+        if (result == 0 && is_sudo_configuration_path_either(original, path)) {
+            spoof_stat_if_sudo_configuration((struct stat*)argument3);
         }
         if (result == 0 && (((int)argument4) & AT_SYMLINK_NOFOLLOW) != 0 &&
             should_synthesize_physical_root_symlink(original, path)) {
@@ -3572,6 +3695,9 @@ long path_redirect_syscall_dispatch(
         if (result == 0 && is_perf_path_either(original, path)) {
             spoof_stat64_if_perf_data((struct stat64*)argument3);
         }
+        if (result == 0 && is_sudo_configuration_path_either(original, path)) {
+            spoof_stat64_if_sudo_configuration((struct stat64*)argument3);
+        }
         if (result == 0 && (((int)argument4) & AT_SYMLINK_NOFOLLOW) != 0 &&
             should_synthesize_physical_root_symlink(original, path)) {
             debug_path_operation("canonical-syscall-fstatat64", original, path);
@@ -3599,6 +3725,9 @@ long path_redirect_syscall_dispatch(
         if (result == 0 && is_perf_path_either(original, path)) {
             spoof_stat_if_perf_data((struct stat*)argument2);
         }
+        if (result == 0 && is_sudo_configuration_path_either(original, path)) {
+            spoof_stat_if_sudo_configuration((struct stat*)argument2);
+        }
         return result;
     }
 #endif
@@ -3620,6 +3749,9 @@ long path_redirect_syscall_dispatch(
         );
         if (result == 0 && is_perf_path_either(original, path)) {
             spoof_stat_if_perf_data((struct stat*)argument2);
+        }
+        if (result == 0 && is_sudo_configuration_path_either(original, path)) {
+            spoof_stat_if_sudo_configuration((struct stat*)argument2);
         }
         if (result == 0 && should_synthesize_physical_root_symlink(original, path)) {
             debug_path_operation("canonical-syscall-lstat", original, path);
@@ -3692,7 +3824,7 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_path(original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_chdir)", original, path);
-        return real_syscall_call(
+        long rc = real_syscall_call(
             number,
             (long)path,
             argument2,
@@ -3701,6 +3833,24 @@ long path_redirect_syscall_dispatch(
             argument5,
             argument6
         );
+        if (rc == 0) invalidate_cwd_cache();
+        return rc;
+    }
+#endif
+
+#ifdef SYS_fchdir
+    if (number == SYS_fchdir) {
+        long rc = real_syscall_call(
+            number,
+            argument1,
+            argument2,
+            argument3,
+            argument4,
+            argument5,
+            argument6
+        );
+        if (rc == 0) invalidate_cwd_cache();
+        return rc;
     }
 #endif
 
@@ -4144,8 +4294,8 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_path(original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_chown)", original, path);
-        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t app_uid = cached_app_uid();
+        gid_t app_gid = cached_app_gid();
         uid_t owner = (uid_t)argument2;
         gid_t group = (gid_t)argument3;
         return real_syscall_call(number, (long)path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument4, argument5, argument6);
@@ -4158,8 +4308,8 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_path(original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_lchown)", original, path);
-        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t app_uid = cached_app_uid();
+        gid_t app_gid = cached_app_gid();
         uid_t owner = (uid_t)argument2;
         gid_t group = (gid_t)argument3;
         return real_syscall_call(number, (long)path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument4, argument5, argument6);
@@ -4173,8 +4323,8 @@ long path_redirect_syscall_dispatch(
         const char* path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
         if (path == NULL) return -1;
         debug_path_operation("syscall(SYS_fchownat)", original, path);
-        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t app_uid = cached_app_uid();
+        gid_t app_gid = cached_app_gid();
         uid_t owner = (uid_t)argument3;
         gid_t group = (gid_t)argument4;
         return real_syscall_call(number, argument1, (long)path, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument5, argument6);
@@ -4183,8 +4333,8 @@ long path_redirect_syscall_dispatch(
 
 #ifdef SYS_fchown
     if (number == SYS_fchown) {
-        uid_t app_uid = (uid_t)real_syscall_call(SYS_getuid, 0, 0, 0, 0, 0, 0);
-        gid_t app_gid = (gid_t)real_syscall_call(SYS_getgid, 0, 0, 0, 0, 0, 0);
+        uid_t app_uid = cached_app_uid();
+        gid_t app_gid = cached_app_gid();
         uid_t owner = (uid_t)argument2;
         gid_t group = (gid_t)argument3;
         return real_syscall_call(number, argument1, owner != (uid_t)-1 ? app_uid : owner, group != (gid_t)-1 ? app_gid : group, argument4, argument5, argument6);
@@ -4194,6 +4344,38 @@ long path_redirect_syscall_dispatch(
 #ifdef SYS_chroot
     if (number == SYS_chroot) {
         return 0;
+    }
+#endif
+
+#ifdef SYS_execve
+    if (number == SYS_execve) {
+        const char* pathname = (const char*)argument1;
+        char* const* argv = (char* const*)argument2;
+        char* const* envp = (char* const*)argument3;
+        debug_path_operation("syscall(SYS_execve)", pathname, pathname);
+        return execve(pathname, argv, envp);
+    }
+#endif
+
+#ifdef SYS_execveat
+    if (number == SYS_execveat) {
+        int dirfd = (int)argument1;
+        const char* original = (const char*)argument2;
+        char* const* argv = (char* const*)argument3;
+        char* const* envp = (char* const*)argument4;
+        int flags = (int)argument5;
+
+        if ((flags & AT_EMPTY_PATH) != 0 && (original == NULL || original[0] == '\0')) {
+            return fexecve(dirfd, argv, envp);
+        }
+
+        const char* path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
+        if (path == NULL) return -1;
+        debug_path_operation("syscall(SYS_execveat)", original, path);
+        if (path[0] == '/') {
+            return execve(path, argv, envp);
+        }
+        return real_syscall_call(number, argument1, (long)path, argument3, argument4, argument5, argument6);
     }
 #endif
 
@@ -4831,4 +5013,64 @@ long pathconf(const char* pathname, int name) {
     const char* path = redirect_path(pathname, path_buffer, sizeof(path_buffer));
     if (path == NULL) return -1;
     return fn(path, name);
+}
+
+/* ------------------------------------------------------------------------- */
+/* POSIX shared memory (/dev/shm) interposers                                 */
+/* ------------------------------------------------------------------------- */
+
+static int build_shm_backing_path(const char* name, char* out, size_t out_size) {
+    if (name == NULL || name[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    while (*name == '/') name++;
+    if (*name == '\0' || strchr(name, '/') != NULL ||
+        strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    char virt_path[REDIR_BUF_SIZE];
+    int n = snprintf(virt_path, sizeof(virt_path), "/dev/shm/%s", name);
+    if (n < 0 || (size_t)n >= sizeof(virt_path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    const char* redirected = redirect_path(virt_path, out, out_size);
+    return redirected != NULL ? 0 : -1;
+}
+
+int shm_open(const char* name, int oflag, mode_t mode) {
+    char backing[REDIR_BUF_SIZE];
+    if (build_shm_backing_path(name, backing, sizeof(backing)) != 0) {
+        return -1;
+    }
+
+    /* Ensure parent directory exists */
+    char dir_buf[REDIR_BUF_SIZE];
+    const char* shm_dir = redirect_path("/dev/shm", dir_buf, sizeof(dir_buf));
+    if (shm_dir != NULL) {
+        int (*real_mkdir_fn)(const char*, mode_t) =
+            REAL(mkdir, int (*)(const char*, mode_t));
+        int saved_errno = errno;
+        (void)real_mkdir_fn(shm_dir, 01777);
+        errno = saved_errno;
+    }
+
+    int (*real_open_fn)(const char*, int, mode_t) =
+        REAL(open, int (*)(const char*, int, mode_t));
+    return real_open_fn(backing, oflag | O_CLOEXEC | O_NOFOLLOW, mode);
+}
+
+int shm_unlink(const char* name) {
+    char backing[REDIR_BUF_SIZE];
+    if (build_shm_backing_path(name, backing, sizeof(backing)) != 0) {
+        return -1;
+    }
+
+    int (*real_unlink_fn)(const char*) =
+        REAL(unlink, int (*)(const char*));
+    return real_unlink_fn(backing);
 }

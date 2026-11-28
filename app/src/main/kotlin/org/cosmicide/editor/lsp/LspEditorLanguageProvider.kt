@@ -1,3 +1,10 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.editor.lsp
 
 import android.util.Log
@@ -15,7 +22,7 @@ object LspEditorLanguageProvider : EditorLanguageProvider {
     override val description = "Connects editor documents to registered language servers"
     override val canDisable = false
     override val priority = 200
-    private lateinit var colors: ColorScheme
+    private var colors: ColorScheme? = null
 
     fun updateColors(colorScheme: ColorScheme) {
         colors = colorScheme
@@ -35,12 +42,8 @@ object LspEditorLanguageProvider : EditorLanguageProvider {
             provider.displayName,
             "Opening ${request.file.name} in ${request.project.name}"
         )
-        val definition = runCatching { provider.createDefinition(lspRequest) }
-            .onFailure {
-                LspLogStore.error(provider.displayName, "Failed to create server definition", it)
-            }
-            .getOrThrow()
-        return request.editor.configureLspLanguage(lspRequest, definition, colors)
+        LspSessionManager.ensureSessionStarted(request.project, request.file)
+        return true
     }
 
     private fun EditorLanguageRequest.matchingLspProviders(): Sequence<LspServerProvider> {

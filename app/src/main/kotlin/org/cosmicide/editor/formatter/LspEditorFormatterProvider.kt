@@ -7,18 +7,22 @@
 
 package org.cosmicide.editor.formatter
 
-import io.github.rosemoe.sora.lsp.utils.toFileUri
-import io.github.rosemoe.sora.text.Content
 import kotlinx.coroutines.runBlocking
+import org.cosmicide.core.editor.model.TextBuffer
+import org.cosmicide.core.editor.model.TextPosition
+import org.cosmicide.core.editor.model.TextRange
 import org.cosmicide.editor.EditorFormatterProvider
 import org.cosmicide.editor.EditorFormatterRequest
 import org.cosmicide.editor.EditorFormatterResult
-import org.cosmicide.editor.lsp.LspNavigationService
-import org.cosmicide.editor.lsp.LspProjects
+import org.cosmicide.editor.lsp.LspSessionManager
 import org.cosmicide.editor.lsp.supportsFormatting
 import org.cosmicide.editor.lsp.supportsRangeFormatting
+import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentRangeFormattingParams
+import org.eclipse.lsp4j.FormattingOptions
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextDocumentIdentifier
 
 /**
  * Formats documents and selections using active Language Server connections via LSP.
@@ -31,9 +35,9 @@ object LspEditorFormatterProvider : EditorFormatterProvider {
     override val priority: Int = 100
 
     override fun supports(request: EditorFormatterRequest): Boolean {
-        val lspEditor = LspProjects.editorFor(request.file.toURI().toFileUri()) ?: return false
-        if (!lspEditor.isConnected) return false
-        val caps = lspEditor.requestManager.capabilities
+        val project = request.project ?: return false
+        val session = LspSessionManager.getSessionFor(project, request.file) ?: return false
+        val caps = session.capabilities ?: return false
         return if (request.range != null) {
             caps.supportsRangeFormatting()
         } else {
@@ -42,19 +46,25 @@ object LspEditorFormatterProvider : EditorFormatterProvider {
     }
 
     override fun format(request: EditorFormatterRequest): EditorFormatterResult {
-        val lspEditor = LspProjects.editorFor(request.file.toURI().toFileUri())
+        val project = request.project ?: return EditorFormatterResult(request.text)
+        val session = LspSessionManager.getSessionFor(project, request.file)
             ?: return EditorFormatterResult(request.text)
 
         val range = request.range
+        val docId = TextDocumentIdentifier(request.file.toURI().toString())
+        val options = FormattingOptions(4, true)
+
         val textEdits = runBlocking {
             if (range != null) {
                 val lspRange = Range(
                     Position(range.start.line, range.start.column),
                     Position(range.end.line, range.end.column)
                 )
-                LspNavigationService.queryRangeFormatting(lspEditor, lspRange)
+                val params = DocumentRangeFormattingParams(docId, options, lspRange)
+                session.serverClient.rangeFormatting(params).orEmpty()
             } else {
-                LspNavigationService.queryDocumentFormatting(lspEditor)
+                val params = DocumentFormattingParams(docId, options)
+                session.serverClient.formatting(params).orEmpty()
             }
         }
 
@@ -62,8 +72,15 @@ object LspEditorFormatterProvider : EditorFormatterProvider {
             return EditorFormatterResult(request.text)
         }
 
-        val content = Content(request.text)
-        LspNavigationService.applyTextEdits(content, textEdits)
-        return EditorFormatterResult(content.toString())
+        val buffer = TextBuffer(request.text)
+        val sorted = textEdits.sortedByDescending { it.range.start.line * 100000 + it.range.start.character }
+        for (edit in sorted) {
+            val r = TextRange(
+                TextPosition(edit.range.start.line, edit.range.start.character),
+                TextPosition(edit.range.end.line, edit.range.end.character)
+            )
+            buffer.replace(r, edit.newText)
+        }
+        return EditorFormatterResult(buffer.getText())
     }
 }

@@ -210,3 +210,241 @@ Start diagnosis at the boundary matching the symptom:
 4. Real `getaddrinfo` success always wins over the fallback.
 5. Fake root identity is restricted to sudo and package-manager checks and does not imply privilege.
 6. Packaged native/runtime artifacts are rebuilt when their sources change.
+
+---
+
+## Deep Technical Working Principles: How & Why They Are Shimmed
+
+Cosmic IDE runs unmodified desktop Linux/aarch64 toolchains (Arch Linux packages, OpenJDK,
+Kotlin/Gradle daemons, clang/LLVM, rustc, Go, Node.js, makepkg/pacman) directly inside an
+unprivileged Android application sandbox—**without root, proot/ptrace overhead, or hardware
+virtualization**.
+
+```mermaid
+flowchart TD
+    A["Process Execution Entry (ProcessExecutor / LinuxProcessRunner)"] -->|" Rewrites command to invoke ld-linux-aarch64.so.1 or libstatic_loader.so "| B{"Target Binary Type?"}
+    B -->|" Dynamic Glibc ELF "| C["ld-linux-aarch64.so.1 --preload libpath_redirect.so"]
+    B -->|" Static ELF (Go/Rust/musl) "| D["libstatic_loader.so (Freestanding ET_DYN)"]
+    B -->|" Android Bionic ELF (/system/bin/*, /apex/*) "| E["Android Bionic linker64 (Sanitized Env)"]
+    C --> F["Layer 1: LD_PRELOAD Symbol Interposition (PLT/GOT)"]
+    C --> G["Layer 2: Seccomp-BPF + SIGSYS Trap (Inline svc #0)"]
+    D --> H["Userland ELF Mapper + 16KB Page Alignment + RELRO/mprotect"]
+    H --> G
+    F --> I["Virtual Filesystem & *at() DirFD Emulation (libpath_redirect.c)"]
+    F --> J["Exec / Shebang / Spawn Wrapping (exec_wrap.c)"]
+    F --> K["DNS Packet Synthesis (dns_fallback.c) & Netlink Bypass (net_shim.c)"]
+    F --> L["Selective Fake Root & Sudo Stat Spoofing (fake_root.c)"]
+    G --> I
+```
+
+### 1. ELF `PT_INTERP` & Dynamic Linker Bypassing
+
+#### Why It Is Shimmed
+
+Every dynamically linked Linux/aarch64 binary contains an ELF `.interp` (`PT_INTERP`) program header
+pointing to `/lib/ld-linux-aarch64.so.1`. When the Linux kernel executes
+`execve("/usr/bin/gcc", ...)`, the kernel opens the path specified in `PT_INTERP`. On Android:
+
+1. The host root (`/`) is a read-only ramdisk/system image containing only Android's Bionic dynamic
+   linker (`/system/bin/linker64`). The path `/lib/ld-linux-aarch64.so.1` does not exist on disk,
+   causing the kernel to immediately reject `execve()` with `ENOENT`.
+2. Android 10+ enforces strict `W^X` SELinux restrictions (`app_data_file` type): binaries located
+   in app-private directories (`filesDir` or `cacheDir`) cannot be mapped with `PROT_EXEC`, failing
+   with `EACCES`. However, native libraries stored under the app's `nativeLibraryDir`
+   (`/data/app/.../lib/arm64`) carry the `apk_data_file` SELinux label and are explicitly allowed to
+   execute.
+
+#### How It Works (`exec_wrap.c`)
+
+- `libld_linux.so` and `libstatic_loader.so` are built and placed into
+  `app/src/main/jniLibs/arm64-v8a/` so Android unpacks them into `nativeLibraryDir` with executable
+  permissions.
+- When any process calls `execve`, `execv`, `execvp`, `execvpe`, `fexecve`, `posix_spawn`,
+  `posix_spawnp`, `system`, or `popen`, `exec_wrap.c` intercepts the call:
+    - **Shebang (`#!`) Scripts:** The kernel resolves `#! /bin/sh` or `#! /usr/bin/env` in kernel
+      space. `exec_wrap.c` reads the first 256 bytes of the script, parses
+      `#! <interpreter> [args]`, redirects the interpreter path (e.g., `/bin/bash` ->
+      `$APP_FILES_DIR/usr/bin/bash`), and wraps the invocation.
+    - **ELF Header Inspection (`elf_has_program_interpreter`):**
+        - **Bionic Binaries (`PT_INTERP` matches `/system/bin/linker*` or `/apex/*`):** Tools like
+          `/system/bin/sh`, `logcat`, or `am` must run under Bionic. `exec_wrap.c` strips
+          `LD_PRELOAD` and `LD_LIBRARY_PATH` via `sanitize_envp_for_bionic` and lets Android's
+          native linker run them directly.
+        - **Dynamic Glibc Binaries (`PT_INTERP` matches `/lib/ld-linux*`):** Rewrites the execution
+          vector to:
+          ```text
+          $GLIBC_LINKER --argv0 <orig_argv0> --library-path <LD_LIBRARY_PATH> --preload <LD_PRELOAD> <redirected_path> <args...>
+          ```
+        - **Static Binaries (`PT_INTERP` absent):** Rewrites the execution vector to invoke
+          `$STATIC_LOADER --argv0 <orig_argv0> <redirected_path> <args...>`.
+
+---
+
+### 2. Virtual Filesystem Redirection & `*at()` DirFD Emulation
+
+#### Why It Is Shimmed
+
+Standard Linux software hardcodes paths such as `/usr`, `/etc`, `/var`, `/tmp`, `/dev/shm`, `/home`,
+and `/bin`. An unprivileged Android app can only create and modify files inside its own private
+sandbox (`$APP_FILES_DIR`, typically `/data/data/org.cosmicide/files/arch`). Furthermore:
+
+- Android kernel multi-user path aliases (`/data/user/0/...` vs `/data/data/...`) cause subtle
+  prefix mismatches.
+- Android filesystem mounts (`sdcardfs` or SELinux policies) frequently block `link()` and
+  `linkat()` calls (`EACCES` / `EXDEV`), breaking tools like `git`, `tar`, and `pacman`.
+
+#### How It Works (`libpath_redirect.c`)
+
+- **Symbol Interposition:** Hooks over 90 standard libc filesystem calls (`open*`, `stat*`, `statx`,
+  `access*`, `fopen*`, `dlopen`, `opendir`, `scandir*`, `fts_open`, `glob*`, `nftw*`, `bind`/
+  `connect` for `AF_UNIX` sockets, `shm_open`/`shm_unlink`) using `dlsym(RTLD_NEXT, ...)`.
+- **Prefix Redirection (`redirect_path`):** Matches virtual Linux prefixes (`/usr`, `/etc`, `/var`,
+  `/tmp`, `/dev/shm`, `/opt`, `/home`, `/root`, `/lib`, `/bin`) at path-component boundaries and
+  prepends `$APP_FILES_DIR`. It canonicalizes `/data/user/<id>/` to `/data/data/` to avoid
+  double-redirection bugs across multi-user or work-profile setups.
+- **Virtual Root (`/`) Directory Merging:** When a program opens `/` or traverses entries from root
+  using directory file descriptors (`dirfd`), `libpath_redirect.c` tracks these file descriptors
+  (`register_virtual_root_fd`) and returns a synthetic directory stream merging simulated FHS root
+  entries (`usr`, `etc`, `var`, `tmp`, `home`, `bin`) with real entries under `$APP_FILES_DIR`.
+- **CWD Caching:** Avoids repetitive `getcwd()` syscall overhead across nested relative `*at()`
+  invocations by maintaining a thread-safe cached working directory path, automatically invalidated
+  whenever `chdir()` or `fchdir()` is called.
+- **In-Kernel Hardlink Fallback (`SYS_copy_file_range`):** When `link()` or `linkat()` fails with
+  `EACCES`, `EPERM`, or `EXDEV`, `copy_regular_file_at` creates a temporary file
+  (`.cosmic_link_tmp.*`), copies data using the zero-copy `SYS_copy_file_range` syscall (falling
+  back to an 8 KB buffer if unsupported), and atomically renames it into place.
+
+---
+
+### 3. Seccomp-BPF & `SIGSYS` Trap for Inline Syscalls
+
+#### Why It Is Shimmed
+
+`LD_PRELOAD` only intercepts calls routed through the dynamic ELF Procedure Linkage Table (PLT/GOT).
+It is completely invisible to:
+
+1. Direct inline assembly `svc #0` instructions inside internal glibc routines that do not go
+   through PLT stubs.
+2. Go runtime binaries (`go`, `gofmt`, `gopls`), which implement raw syscall wrappers in assembly
+   and bypass libc entirely.
+
+#### How It Works (`syscall.c`)
+
+- **Self-Excluding BPF Filter:** On library initialization, `syscall.c` inspects `/proc/self/maps`
+  to discover the memory bounds `[self_start, self_end)` of `libpath_redirect.so`. It constructs a
+  Berkeley Packet Filter (BPF) program:
+    - If the instruction pointer (`pc`) of the executing thread is *within* `libpath_redirect.so`,
+      the filter yields `SECCOMP_RET_ALLOW`. This prevents recursive trap loops when our own shim
+      performs a real syscall.
+    - If the syscall number matches any of the intercepted path/exec operations (`SYS_openat`,
+      `SYS_newfstatat`, `SYS_statx`, `SYS_faccessat`, `SYS_faccessat2`, `SYS_readlinkat`,
+      `SYS_mkdirat`, `SYS_unlinkat`, `SYS_symlinkat`, `SYS_linkat`, `SYS_renameat`, `SYS_renameat2`,
+      `SYS_chmod`/`fchmodat`, `SYS_fchownat`, `SYS_utimensat`, `SYS_chdir`, `SYS_getcwd`,
+      `SYS_execve`, `SYS_execveat`), the kernel halts the syscall and delivers a `SIGSYS` signal
+      (`SECCOMP_RET_TRAP`).
+- **Context Register Rewriting:** The `sigsys_handler` receives `ucontext_t *ctx`, extracts AArch64
+  registers (`x0`..`x5`), delegates to `path_redirect_syscall_dispatch`, and stores the result (or
+  `-errno`) into `ctx->uc_mcontext.regs[0]` before resuming execution.
+- **Go Runtime Signal Coexistence:** Go requires `SA_ONSTACK` for all signal handlers and crashes if
+  a signal is handled on a goroutine stack without an alternate signal stack. `syscall.c` intercepts
+  `sigaction` to ensure our `SIGSYS` handler remains installed, preserves `SA_ONSTACK`, and prevents
+  Go or other runtimes from wiping the seccomp handler.
+
+---
+
+### 4. Freestanding Static ELF Loader (`libstatic_loader.so`)
+
+#### Why It Is Shimmed
+
+Statically linked Linux binaries (e.g., musl-static tools, static Go/Rust utilities) do not contain
+a dynamic linker reference (`PT_INTERP`), so they completely ignore `LD_PRELOAD`. Running them
+directly through the Android kernel fails due to `W^X` SELinux restrictions on app data files and
+missing virtual path redirection.
+
+#### How It Works (`static_loader.c`)
+
+- **Freestanding `ET_DYN` Binary:** Compiled with
+  `-nostdlib -ffreestanding -fno-builtin -Wl,-e,_start` into a shared object placed in
+  `nativeLibraryDir`. It has no dependency on any libc.
+- **Dynamic Page Size Detection (16 KB Kernel Support):** At startup, it parses `AT_PAGESZ` from the
+  ELF auxiliary vector (`Elf64_auxv_t`), dynamically adapting page-alignment masks (`PG_START`,
+  `PG_ALIGN`) to support both classic 4 KB pages and Android 15/16+ 16 KB page architectures without
+  `EINVAL` memory-mapping failures.
+- **Self-Relocation:** Iterates through `PT_DYNAMIC` to manually apply its own `R_AARCH64_RELATIVE`
+  relocations before executing any C code requiring global data pointers.
+- **In-Memory Program Loading:** Opens the target static binary, maps anonymous memory spanning
+  `[min_page, max_page)`, and reads all `PT_LOAD` segments via `SYS_pread64`. This bypasses
+  file-backed `mmap(PROT_EXEC)` restrictions on `app_data_file`. It strips `PT_GNU_RELRO` if page
+  boundaries merged adjacent segments, and applies `mprotect` protections per page.
+- **Synthetic Stack & Seccomp Engine:** Allocates a dedicated 4 MB stack, configures `argc`, `argv`,
+  `envp`, and auxiliary vectors (`AT_PHDR`, `AT_ENTRY`, `AT_EXECFN`), installs its own Seccomp-BPF +
+  `SIGSYS` filter (with signal-masking protection and child `execve` wrapping), and executes an
+  indirect branch (`br x1`) directly to the static binary's entry point.
+
+---
+
+### 5. Raw UDP DNS Packet Synthesis & Netlink Bypass
+
+#### Why It Is Shimmed
+
+1. **DNS Architecture:** Android does not have a traditional `/etc/resolv.conf`; it routes DNS
+   through a private local daemon (`/dev/socket/dnsproxyd`). glibc's resolver relies on
+   `libnss_dns.so.2` and `libresolv.so.2`, which frequently fail to load in isolated chroot-like or
+   relocated environments (`EAI_SYSTEM`).
+2. **Netlink Route Blocking:** Starting with Android 11 (API 30), SELinux restricts
+   `bind(AF_NETLINK, NETLINK_ROUTE)` for third-party apps (`EACCES`). glibc's `getifaddrs()` and
+   `getaddrinfo()` (via `__check_pf()`) rely on Netlink route queries to detect network interfaces,
+   crashing or failing lookups on Android.
+
+#### How It Works (`net_shim.c` & `dns_fallback.c`)
+
+- **Netlink / `getifaddrs` Interception (`net_shim.c`):**
+    - Clears `AI_ADDRCONFIG` from `hints->ai_flags` prior to calling glibc's `getaddrinfo` to bypass
+      `__check_pf()` netlink queries.
+    - When glibc's `getifaddrs` fails with `EACCES`, `net_shim.c` synthesizes a dual-stack loopback
+      interface (`lo`: `127.0.0.1/8` and `::1/128`). The allocation is tagged with a sentinel
+      pointer (`mock_ifaddrs_cookie`) in `ifa_data` so `freeifaddrs()` safely frees the memory using
+      a single `free()` without corrupting glibc's heap.
+- **NSS-Free DNS Fallback (`dns_fallback.c`):**
+    - Always executes the real glibc `getaddrinfo` first. If glibc fails, the fallback is engaged.
+    - Parses nameservers from `$APP_FILES_DIR/etc/resolv.conf` (defaulting to `8.8.8.8` and
+      `1.1.1.1`).
+    - Constructs raw RFC 1035 UDP DNS query packets (`A` and `AAAA` records) with random transaction
+      IDs, transmits them over standard UDP port 53 sockets (`SOCK_DGRAM`), and parses responses
+      with full support for DNS label pointer compression (`0xC0`).
+    - Co-allocates `struct addrinfo` and `struct sockaddr` in a single memory block and interposes
+      `freeaddrinfo` to prevent memory leaks. Also provides `gethostbyname`, `gethostbyname2`, and
+      reentrant `_r` variants.
+
+---
+
+### 6. Selective Fake Root & Sudo Privilege Emulation
+
+#### Why It Is Shimmed
+
+1. Tools like `pacman`, `makepkg`, `tar`, and `fakeroot` refuse to run or fail with `EPERM` if
+   `geteuid() != 0`.
+2. `sudo` checks the file ownership of `/etc/sudo.conf` and `/etc/sudoers` using `stat()` and
+   immediately aborts if they are owned by the unprivileged Android application UID rather than root
+   (UID 0).
+3. Tools like `ssh`, `git`, and `gradle` must *not* see UID 0, or they will search for
+   configurations in `/root` rather than `/home` or flag repository directories as insecure.
+
+#### How It Works (`fake_root.c` & `libpath_redirect.c`)
+
+- **Targeted Executable Filtering:** `fake_root.c` checks `COSMIC_FAKE_ROOT=1`, `AT_EXECFN`,
+  `COSMIC_EXECUTABLE`, and the target binary argument in `/proc/self/cmdline` (skipping dynamic
+  loader flags and inspecting shell script targets such as `bash /usr/bin/pacman-key`). Only
+  authorized package/archive tools (`pacman`, `makepkg`, `tar`, `bsdtar`, `chown`, `chmod`,
+  `install`, `fakeroot`, `patch`, `pacman-key`) receive spoofed `0` return values for `getuid`,
+  `geteuid`, `getgid`, `getegid`, `getresuid`, and `getresgid`, as well as successful no-op returns
+  for privilege change calls (`set*uid`, `set*gid`, `setgroups`, `initgroups`).
+- **Silent `chown` Remapping:** `libpath_redirect.c` and `static_loader.c` intercept `chown`,
+  `lchown`, `fchown`, and `fchownat`, rewriting requested target UIDs/GIDs to the Android app's real
+  kernel UID/GID (`cached_app_uid()` / `cached_app_gid()`), allowing file extraction and ownership
+  operations to succeed without kernel capabilities.
+- **Sudo Configuration Stat Spoofing (`spoof_stat_if_sudo_configuration`):** Whenever `stat`,
+  `lstat`, `fstat`, `newfstatat`, or `statx` queries sudo configuration files (`/etc/sudo.conf`,
+  `/etc/sudoers*`, `/usr/bin/sudo`), the shim overwrites `st_uid = 0`, `st_gid = 0` (and
+  `stx_uid = 0`, `stx_gid = 0`), and clears group/world write permissions (`0022`) to satisfy sudo's
+  security validation checks.

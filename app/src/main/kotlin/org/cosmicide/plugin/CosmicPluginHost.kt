@@ -115,6 +115,8 @@ object CosmicPluginHost {
             addRegistrations(EditorExtensionPoints.FORMATTER_PROVIDER, "Formatters")
             addRegistrations(EditorExtensionPoints.PREVIEW_PROVIDER, "Editor previews")
             addRegistrations(EditorExtensionPoints.THEME_PROVIDER, "Editor themes")
+            addRegistrations(EditorExtensionPoints.TOOL_WINDOW_PROVIDER, "Editor tool windows")
+            addRegistrations(EditorExtensionPoints.OVERLAY_PROVIDER, "Editor overlays")
             addRegistrations(ProjectExtensionPoints.TYPE_PROVIDER, "Project types")
             addRegistrations(ProjectExtensionPoints.CREATION_PROVIDER, "Project creation")
             addRegistrations(ProjectExtensionPoints.ACTION_PROVIDER, "Project actions")

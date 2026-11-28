@@ -95,12 +95,16 @@ static void require_symbol_or_abort(const char* name, void* symbol) {
     static void* real_##sym##_ptr = NULL;                             \
     static pthread_once_t real_##sym##_once = PTHREAD_ONCE_INIT;       \
     static void init_##sym(void) {                                     \
-        real_##sym##_ptr = lookup_next_symbol(#sym);                   \
+        __atomic_store_n(&real_##sym##_ptr, lookup_next_symbol(#sym), __ATOMIC_RELEASE); \
     }                                                                  \
-    static void* get_##sym(int required) {                             \
-        pthread_once(&real_##sym##_once, init_##sym);                  \
-        if (required) require_symbol_or_abort(#sym, real_##sym##_ptr); \
-        return real_##sym##_ptr;                                       \
+    __attribute__((unused)) static inline void* get_##sym(int required) { \
+        void* ptr = __atomic_load_n(&real_##sym##_ptr, __ATOMIC_ACQUIRE); \
+        if (__builtin_expect(ptr == NULL, 0)) {                        \
+            pthread_once(&real_##sym##_once, init_##sym);              \
+            ptr = __atomic_load_n(&real_##sym##_ptr, __ATOMIC_ACQUIRE); \
+        }                                                              \
+        if (required) require_symbol_or_abort(#sym, ptr);              \
+        return ptr;                                                    \
     }
 
 #define REAL(sym, type) ((type) get_##sym(1))
@@ -115,9 +119,14 @@ DECLARE_REAL_SYMBOL(posix_spawnp)
 DECLARE_REAL_SYMBOL(pclose)
 
 static int trace_enabled(void) {
-    if (access("/data/data/org.cosmicide/files/arch/tmp/exec_trace", F_OK) == 0) return 1;
+    static int cached = -1;
+    int val = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(val != -1, 1)) return val;
     const char* v = getenv("EXEC_WRAP_TRACE");
-    return v && *v && strcmp(v, "0") != 0;
+    int enabled = (v && *v && strcmp(v, "0") != 0) ||
+                  (access("/data/data/org.cosmicide/files/arch/tmp/exec_trace", F_OK) == 0);
+    __atomic_store_n(&cached, enabled, __ATOMIC_RELEASE);
+    return enabled;
 }
 
 static void tracef(const char* fmt, ...) {
@@ -339,7 +348,9 @@ static int elf_has_program_interpreter(const char* path) {
             ssize_t interp_n = pread(fd, interp, max_read, (off_t) phdr.p_offset);
             if (interp_n > 0) {
                 interp[interp_n] = '\0';
-                if (string_starts_with(interp, "/system/bin/linker")) {
+                if (string_starts_with(interp, "/system/bin/linker") ||
+                    string_starts_with(interp, "/apex/") ||
+                    is_android_linker_path(interp)) {
                     close(fd);
                     return 2;
                 }
@@ -1121,7 +1132,7 @@ static int delegate_android_spawn_if_needed(
 
     owned_vec_free(&clean_env);
     free(resolved);
-    return rc ? rc : 1;
+    return rc == 0 ? -1 : rc;
 #endif
 }
 
@@ -1966,9 +1977,16 @@ static int prepare_wrap(
         loader_argv0 = argv && argv[0] && *argv[0]
             ? argv[0]
             : program_path;
+    } else if (kind == KIND_SCRIPT) {
+        loader_argv0 = argv && argv[0] && *argv[0]
+            ? argv[0]
+            : (script_path ? script_path : program_path);
     }
 
-    char* executable_identity = absolute_canonical_path(program_path);
+    const char* target_identity_path = (kind == KIND_SCRIPT && script_path)
+        ? script_path
+        : program_path;
+    char* executable_identity = absolute_canonical_path(target_identity_path);
     char* loader_identity = absolute_canonical_path(ld_linux);
     if (!executable_identity || !loader_identity) {
         free(executable_identity);
@@ -1983,7 +2001,7 @@ static int prepare_wrap(
     char* normalized_library_path = NULL;
     char* loader_library_path = NULL;
     if (build_library_paths(
-            executable_identity,
+            program_path,
             inherited_library_path,
             envp,
             &normalized_library_path,
@@ -2002,7 +2020,7 @@ static int prepare_wrap(
             loader_argv0,
             loader_library_path,
             preload,
-            executable_identity,
+            program_path,
             script_argument,
             script_path,
             argv,
@@ -2389,7 +2407,7 @@ int posix_spawn(
         int delegated = delegate_android_spawn_if_needed(real_posix_spawn, pid, target, file_actions, attrp, argv, envp, 0);
         if (delegated != 0) {
             free(resolved);
-            return delegated == 1 ? 0 : delegated;
+            return delegated == -1 ? 0 : delegated;
         }
         tracef("posix_spawn calling real_posix_spawn(%s)", target);
         int rc = real_posix_spawn(pid, target, file_actions, attrp, argv, envp);
@@ -2417,6 +2435,7 @@ int posix_spawnp(
 ) {
     tracef("posix_spawnp requested: file=%s", file);
     posix_spawn_fn_t real_posix_spawn = REAL(posix_spawn, posix_spawn_fn_t);
+    posix_spawn_fn_t real_posix_spawnp = REAL(posix_spawnp, posix_spawn_fn_t);
 
     char* compat_loader = resolve_compat_loader_alias(file);
     if (compat_loader) {
@@ -2440,14 +2459,14 @@ int posix_spawnp(
     if (prep < 0) return errno ? errno : ENOMEM;
     if (prep == 0) {
         const char* target = resolved ? resolved : file;
-        int delegated = delegate_android_spawn_if_needed(real_posix_spawn, pid, target, file_actions, attrp, argv, envp, 0);
+        int delegated = delegate_android_spawn_if_needed(real_posix_spawnp, pid, target, file_actions, attrp, argv, envp, !path_has_slash(target));
         if (delegated != 0) {
             free(resolved);
-            return delegated == 1 ? 0 : delegated;
+            return delegated == -1 ? 0 : delegated;
         }
-        tracef("posix_spawnp calling real_posix_spawn(%s)", target);
-        int rc = real_posix_spawn(pid, target, file_actions, attrp, argv, envp);
-        tracef("posix_spawnp real_posix_spawn(%s) returned %d (errno=%d)", target, rc, errno);
+        tracef("posix_spawnp calling real_posix_spawnp(%s)", target);
+        int rc = real_posix_spawnp(pid, target, file_actions, attrp, argv, envp);
+        tracef("posix_spawnp real_posix_spawnp(%s) returned %d (errno=%d)", target, rc, errno);
         free(resolved);
         return rc;
     }

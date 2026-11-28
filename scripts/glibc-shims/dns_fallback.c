@@ -120,11 +120,30 @@ typedef struct {
 
 static pthread_once_t real_getaddrinfo_once = PTHREAD_ONCE_INIT;
 static int (*real_getaddrinfo_fn)(const char*, const char*, const struct addrinfo*, struct addrinfo**) = NULL;
+static void (*real_freeaddrinfo_fn)(struct addrinfo*) = NULL;
+static struct hostent* (*real_gethostbyname_fn)(const char*) = NULL;
+static struct hostent* (*real_gethostbyname2_fn)(const char*, int) = NULL;
+static int (*real_gethostbyname_r_fn)(
+    const char*, struct hostent*, char*, size_t, struct hostent**, int*
+) = NULL;
+static int (*real_gethostbyname2_r_fn)(
+    const char*, int, struct hostent*, char*, size_t, struct hostent**, int*
+) = NULL;
 
 static void init_real_getaddrinfo(void) {
     dlerror();
     real_getaddrinfo_fn = (int (*)(const char*, const char*, const struct addrinfo*, struct addrinfo**))
         dlsym(RTLD_NEXT, "getaddrinfo");
+    real_freeaddrinfo_fn = (void (*)(struct addrinfo*))
+        dlsym(RTLD_NEXT, "freeaddrinfo");
+    real_gethostbyname_fn = (struct hostent* (*)(const char*))
+        dlsym(RTLD_NEXT, "gethostbyname");
+    real_gethostbyname2_fn = (struct hostent* (*)(const char*, int))
+        dlsym(RTLD_NEXT, "gethostbyname2");
+    real_gethostbyname_r_fn = (int (*)(const char*, struct hostent*, char*, size_t, struct hostent**, int*))
+        dlsym(RTLD_NEXT, "gethostbyname_r");
+    real_gethostbyname2_r_fn = (int (*)(const char*, int, struct hostent*, char*, size_t, struct hostent**, int*))
+        dlsym(RTLD_NEXT, "gethostbyname2_r");
 }
 
 static int dns_debug_enabled(void) {
@@ -1186,25 +1205,28 @@ static int synthesize_addrinfo(
 
     for (size_t c = 0; c < combo_count; c++) {
         for (size_t i = 0; i < results->count; i++) {
-            struct addrinfo* ai = (struct addrinfo*)calloc(1, sizeof(*ai));
+            /*
+             * Allocate struct addrinfo and its trailing struct sockaddr in a
+             * single contiguous block. This matches glibc's internal layout so
+             * that both glibc's freeaddrinfo() and our interposed freeaddrinfo()
+             * release the entire allocation with a single free(ai) without
+             * leaking ai_addr.
+             */
+            socklen_t addrlen = results->items[i].addr_len;
+            struct addrinfo* ai = (struct addrinfo*)calloc(1, sizeof(*ai) + addrlen);
             if (!ai) goto oom;
 
             ai->ai_family = results->items[i].addr.ss_family;
             ai->ai_socktype = socktypes[c];
             ai->ai_protocol = protocols[c];
-            ai->ai_addrlen = results->items[i].addr_len;
-            ai->ai_addr = (struct sockaddr*)malloc(ai->ai_addrlen);
-            if (!ai->ai_addr) {
-                free(ai);
-                goto oom;
-            }
-            memcpy(ai->ai_addr, &results->items[i].addr, ai->ai_addrlen);
+            ai->ai_addrlen = addrlen;
+            ai->ai_addr = (struct sockaddr*)(ai + 1);
+            memcpy(ai->ai_addr, &results->items[i].addr, addrlen);
 
             if (want_canon && !head) {
                 const char* canon = results->canonname[0] ? results->canonname : node;
                 ai->ai_canonname = strdup(canon);
                 if (!ai->ai_canonname) {
-                    free(ai->ai_addr);
                     free(ai);
                     goto oom;
                 }
@@ -1223,11 +1245,27 @@ oom:
     while (head) {
         struct addrinfo* next = head->ai_next;
         free(head->ai_canonname);
-        free(head->ai_addr);
         free(head);
         head = next;
     }
     return EAI_MEMORY;
+}
+
+void freeaddrinfo(struct addrinfo* res) {
+    if (!res) return;
+
+    pthread_once(&real_getaddrinfo_once, init_real_getaddrinfo);
+    if (real_freeaddrinfo_fn) {
+        real_freeaddrinfo_fn(res);
+        return;
+    }
+
+    while (res) {
+        struct addrinfo* next = res->ai_next;
+        free(res->ai_canonname);
+        free(res);
+        res = next;
+    }
 }
 
 int getaddrinfo(const char* node, const char* service, const struct addrinfo* hints, struct addrinfo** res) {
@@ -1236,15 +1274,25 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
     if (!real_getaddrinfo_fn) return EAI_SYSTEM;
     if (res) *res = NULL;
 
+    /*
+     * Invariant #4: Always call the real glibc getaddrinfo() first and return
+     * successful results unchanged. Only a failed hostname lookup enters the
+     * fallback.
+     */
+    int real_rc = real_getaddrinfo_fn(node, service, hints, res);
+    if (real_rc == 0) {
+        return 0;
+    }
+
     if (!node || !*node || is_numeric_address_literal(node) ||
         (hints && (hints->ai_flags & AI_NUMERICHOST)) ||
         !parse_numeric_service(service, &(int){0})) {
-        return real_getaddrinfo_fn(node, service, hints, res);
+        return real_rc;
     }
 
     int family = hints ? hints->ai_family : AF_UNSPEC;
     if (family != AF_UNSPEC && family != AF_INET && family != AF_INET6) {
-        return real_getaddrinfo_fn(node, service, hints, res);
+        return real_rc;
     }
 
     addr_result_list_t results;
@@ -1252,8 +1300,8 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
 
     int fallback_rc = resolve_by_nss_order(node, family, hints, &results);
     if (fallback_rc != 0 || results.count == 0) {
-        dns_debug("app DNS fallback failed for %s rc=%d", node, fallback_rc);
-        return real_getaddrinfo_fn(node, service, hints, res);
+        dns_debug("app DNS fallback failed for %s rc=%d (real_rc=%d)", node, fallback_rc, real_rc);
+        return real_rc;
     }
 
     struct addrinfo* synthesized = NULL;
@@ -1263,4 +1311,209 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
     *res = synthesized;
     dns_debug("app DNS fallback succeeded for %s with %zu address(es)", node, results.count);
     return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Legacy gethostbyname* fallbacks                                            */
+/* ------------------------------------------------------------------------- */
+
+static int eai_to_h_errno(int eai) {
+    switch (eai) {
+        case EAI_NONAME:
+#ifdef EAI_NODATA
+        case EAI_NODATA:
+#endif
+            return HOST_NOT_FOUND;
+        case EAI_AGAIN:
+            return TRY_AGAIN;
+        default:
+            return NO_RECOVERY;
+    }
+}
+
+static int pack_hostent_from_results(
+    const char* name,
+    int af,
+    const addr_result_list_t* results,
+    struct hostent* ret,
+    char* buf,
+    size_t buflen,
+    struct hostent** result,
+    int* h_errnop
+) {
+    if (result) *result = NULL;
+    if (!ret || !buf) {
+        if (h_errnop) *h_errnop = NO_RECOVERY;
+        return EINVAL;
+    }
+
+    size_t addr_size = (af == AF_INET6) ? sizeof(struct in6_addr) : sizeof(struct in_addr);
+    const char* h_name_src = results->canonname[0] ? results->canonname : name;
+    size_t name_len = strlen(h_name_src) + 1;
+
+    uintptr_t cur = (uintptr_t)buf;
+    uintptr_t end = cur + buflen;
+
+    /* 1. Copy canonical name */
+    if (cur + name_len > end) {
+        if (h_errnop) *h_errnop = NETDB_INTERNAL;
+        return ERANGE;
+    }
+    char* h_name_ptr = (char*)cur;
+    memcpy(h_name_ptr, h_name_src, name_len);
+    cur += name_len;
+
+    /* Align to pointer boundary */
+    cur = (cur + sizeof(void*) - 1) & ~(sizeof(void*) - 1);
+
+    /* Count matching family addresses */
+    size_t match_count = 0;
+    for (size_t i = 0; i < results->count; i++) {
+        if (results->items[i].addr.ss_family == af) match_count++;
+    }
+    if (match_count == 0) {
+        if (h_errnop) *h_errnop = NO_DATA;
+        return ENOENT;
+    }
+
+    /* 2. Empty alias list (1 NULL pointer) + address pointer list (match_count + 1) */
+    size_t ptrs_bytes = (1 + match_count + 1) * sizeof(char*);
+    if (cur + ptrs_bytes + match_count * addr_size > end) {
+        if (h_errnop) *h_errnop = NETDB_INTERNAL;
+        return ERANGE;
+    }
+
+    char** aliases_ptr = (char**)cur;
+    aliases_ptr[0] = NULL;
+    cur += sizeof(char*);
+
+    char** addr_list_ptr = (char**)cur;
+    cur += (match_count + 1) * sizeof(char*);
+
+    size_t out_idx = 0;
+    for (size_t i = 0; i < results->count; i++) {
+        if (results->items[i].addr.ss_family != af) continue;
+        char* dst = (char*)cur;
+        if (af == AF_INET6) {
+            const struct sockaddr_in6* sa6 = (const struct sockaddr_in6*)&results->items[i].addr;
+            memcpy(dst, &sa6->sin6_addr, sizeof(struct in6_addr));
+        } else {
+            const struct sockaddr_in* sa4 = (const struct sockaddr_in*)&results->items[i].addr;
+            memcpy(dst, &sa4->sin_addr, sizeof(struct in_addr));
+        }
+        addr_list_ptr[out_idx++] = dst;
+        cur += addr_size;
+    }
+    addr_list_ptr[out_idx] = NULL;
+
+    ret->h_name = h_name_ptr;
+    ret->h_aliases = aliases_ptr;
+    ret->h_addrtype = af;
+    ret->h_length = (int)addr_size;
+    ret->h_addr_list = addr_list_ptr;
+
+    if (h_errnop) *h_errnop = 0;
+    if (result) *result = ret;
+    return 0;
+}
+
+int gethostbyname2_r(
+    const char* name,
+    int af,
+    struct hostent* ret,
+    char* buf,
+    size_t buflen,
+    struct hostent** result,
+    int* h_errnop
+) {
+    pthread_once(&real_getaddrinfo_once, init_real_getaddrinfo);
+    if (result) *result = NULL;
+
+    if (real_gethostbyname2_r_fn) {
+        int rc = real_gethostbyname2_r_fn(name, af, ret, buf, buflen, result, h_errnop);
+        if (rc == 0 && result && *result != NULL) {
+            return 0;
+        }
+        if (rc == ERANGE) {
+            return ERANGE;
+        }
+    }
+
+    if (!name || !*name || (af != AF_INET && af != AF_INET6)) {
+        if (h_errnop) *h_errnop = HOST_NOT_FOUND;
+        return EINVAL;
+    }
+
+    addr_result_list_t results;
+    addr_list_init(&results);
+
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = af;
+    hints.ai_flags = AI_CANONNAME;
+
+    int fallback_rc = resolve_by_nss_order(name, af, &hints, &results);
+    if (fallback_rc != 0 || results.count == 0) {
+        if (h_errnop) *h_errnop = eai_to_h_errno(fallback_rc);
+        return ENOENT;
+    }
+
+    return pack_hostent_from_results(name, af, &results, ret, buf, buflen, result, h_errnop);
+}
+
+int gethostbyname_r(
+    const char* name,
+    struct hostent* ret,
+    char* buf,
+    size_t buflen,
+    struct hostent** result,
+    int* h_errnop
+) {
+    pthread_once(&real_getaddrinfo_once, init_real_getaddrinfo);
+    if (result) *result = NULL;
+
+    if (real_gethostbyname_r_fn) {
+        int rc = real_gethostbyname_r_fn(name, ret, buf, buflen, result, h_errnop);
+        if (rc == 0 && result && *result != NULL) {
+            return 0;
+        }
+        if (rc == ERANGE) {
+            return ERANGE;
+        }
+    }
+
+    return gethostbyname2_r(name, AF_INET, ret, buf, buflen, result, h_errnop);
+}
+
+static __thread struct hostent tls_hostent;
+static __thread char tls_hostent_buf[2048];
+
+struct hostent* gethostbyname2(const char* name, int af) {
+    pthread_once(&real_getaddrinfo_once, init_real_getaddrinfo);
+
+    if (real_gethostbyname2_fn) {
+        struct hostent* hp = real_gethostbyname2_fn(name, af);
+        if (hp != NULL) return hp;
+    }
+
+    struct hostent* res = NULL;
+    int herr = HOST_NOT_FOUND;
+    if (gethostbyname2_r(
+            name, af, &tls_hostent, tls_hostent_buf, sizeof(tls_hostent_buf), &res, &herr
+        ) == 0 && res != NULL) {
+        return res;
+    }
+    h_errno = herr;
+    return NULL;
+}
+
+struct hostent* gethostbyname(const char* name) {
+    pthread_once(&real_getaddrinfo_once, init_real_getaddrinfo);
+
+    if (real_gethostbyname_fn) {
+        struct hostent* hp = real_gethostbyname_fn(name);
+        if (hp != NULL) return hp;
+    }
+
+    return gethostbyname2(name, AF_INET);
 }

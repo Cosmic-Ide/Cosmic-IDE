@@ -7,16 +7,18 @@
 
 package org.cosmicide.editor
 
-import io.github.rosemoe.sora.widget.CodeEditor
+import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.plugin.api.ConfigurableExtension
 import org.cosmicide.project.Project
 import java.io.File
 
 data class EditorLanguageRequest(
-    val editor: CodeEditor,
+    val state: EditorState,
     val project: Project,
     val file: File
-)
+) {
+    val editor: EditorState get() = state
+}
 
 interface EditorLanguageProvider : ConfigurableExtension {
     val priority: Int

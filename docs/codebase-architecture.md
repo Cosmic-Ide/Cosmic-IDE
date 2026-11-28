@@ -1,105 +1,99 @@
-# Codebase architecture
+# Codebase Architecture
 
-## System shape
-
-Cosmic IDE is an Android modular monolith with two process boundaries:
+Cosmic IDE is an Android-native modular IDE designed with two distinct execution environments: an Android ART runtime for UI and editor state, and a glibc Linux/aarch64 userland for developer toolchains.
 
 ```text
-Android app
-  +-- editor, UI, project state, and plugins
-  +-- glibc process runner
-       +-- JDKs, compilers, shells, and language servers
+┌────────────────────────────────────────────────────────────────────────┐
+│                        Android Runtime (ART)                           │
+│  - Jetpack Compose UI (Material 3 Expressive, Navigation 3)            │
+│  - In-house Compose CodeEditor (:core:editor, :core:editor-lsp)        │
+│  - Dynamic Plugin Host & Classloaders (:plugin-api, :plugin-runtime)   │
+│  - Project & Document Workspace State                                  │
+└───────────────────────────────────▲────────────────────────────────────┘
+                                    │ IPC / PTY Terminals / Subprocesses
+┌───────────────────────────────────┴────────────────────────────────────┐
+│              glibc / Arch Linux ARM Compatibility Layer (:exec)        │
+│  - Custom dynamic ELF loader (libld_linux.so)                          │
+│  - Freestanding static ELF loader (libstatic_loader.so)                │
+│  - Preload path redirection & syscall shims (libpath_redirect.so)      │
+│  - Pacman-managed Arch Linux aarch64 userland root (files/arch)        │
+│  - Compilers, build daemons, language servers, and interactive shells   │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
-The editor and plugin host run in ART. Desktop-oriented tools run as glibc Linux/aarch64
-subprocesses.
+---
 
-## Module boundaries
+## 1. Module Ownership Matrix
 
-| Module                 | Owns                                                                                          |
-|------------------------|-----------------------------------------------------------------------------------------------|
-| `:app`                 | Material 3 Expressive Compose UI, editor, built-in extensions, toolchain setup, Gradle client |
-| `:exec`                | The only supported way to launch GNU/Linux tools, with plain-process and PTY transports       |
-| `:plugin-api`          | Stable plugin lifecycle, registry, service, and descriptor contracts                          |
-| `:ide-api`             | Editor, theme, preview, action, plugin screen, settings UI, formatter, and LSP contracts      |
-| `:editor-lsp-semantic` | LSP semantic tokens decoding, TextMate theme mapping, and Sora Editor span enhancement         |
-| `:plugin-runtime`      | Android plugin discovery, dex loading, activation, and cleanup                                |
-| project/model logic    | Serializable `Project` and `Language` model (integrated)                                              |
-| JDK management       | Foojay JDK discovery and download metadata (integrated)                                         |
-| `:common`, `:util`     | Shared preferences/data types and low-level filesystem/archive helpers                        |
+| Module | Responsibility | Public Dependencies |
+|--------|----------------|---------------------|
+| **`:app`** | Application composition root, Navigation 3 routing, `MainActivity`, built-in extension registration, and settings UI. | Depends on all feature modules. No module may depend on `:app`. |
+| **`:core:editor`** | Standalone Compose `CodeEditor`, `EditorState`, `TextBuffer`, `LineMetrics` 2D virtualization, gutters, gestures, undo/redo, and TextMate grammar engine. | Independent UI library. |
+| **`:core:editor-lsp`** | `LspCodeEditor`, `LspEditorCoordinator`, popups (hover, completion, signature help, code actions), and LSP4J protocol adapters. | Depends on `:core:editor`, `:core:markdown`, and LSP4J. |
+| **`:core:editor-treesitter`** | Real-time incremental AST syntax highlighting integration using `ktreesitter`. | Depends on `:core:editor` and ktreesitter. |
+| **`:core:markdown`** | In-house CommonMark parser, AST, and Compose `MarkdownView` renderer for live previews and hover documentation. | Depends on `:core:editor`. |
+| **`:core:terminal`** | In-house Compose `TerminalView`, `TerminalEmulator`, packed-cell `TerminalBuffer` ring buffer, and `TerminalKeyEncoder`. | Independent UI library. |
+| **`:ide-api`** | IDE-facing extension contracts (`LspServerProvider`, `EditorFormatterProvider`, `ProjectCommandProvider`, DSL builders). | Depends on `:plugin-api` and `:core:editor`. |
+| **`:plugin-api`** | Stable plugin contracts (`CosmicPlugin`, `PluginContext`, `PluginEvents`, `PluginSettings`, `PluginStorage`). | Independent library. |
+| **`:plugin-runtime`** | Android plugin discovery from `files/plugins/`, dynamic dex/apk loading via `DelegatingPluginClassLoader`, activation, and rollback. | Depends on `:plugin-api`, `compileOnly(:ide-api)`. |
+| **`:exec`** | glibc execution facade (`ProcessExecutor`, `LinuxProcessRunner`), C++ JNI PTY transport, signals, and login environment capture. | Depends on `:common` and `:util`. |
+| **`:common`** | Preferences facade (`Prefs`), analytics abstraction, block cache, and memory monitors. | Shared foundation. |
+| **`:util`** | Storage roots (`FileUtil`) and safe ZIP traversal/extraction helpers (`ZipUtil`). | Shared foundation. |
+| **`:core:editor-sample`** | Standalone demo app demonstrating `:core:editor` usage in isolation. | Independent app. |
 
-Plugin-facing code must depend on `:plugin-api` and `:ide-api`, not `:app` or `:plugin-runtime`.
-External-process callers must use `:exec`; direct `ProcessBuilder` calls omit the glibc
-compatibility environment.
+---
 
-`:app` is being reduced to the application composition root through buildable, behavior-preserving
-steps. The target dependency rules and extraction sequence are tracked
-in [App module refactoring](app-module-refactoring.md).
-
-## Startup
-
-`PreferencesInitializer` establishes persistent external storage through `FileUtil` and initializes
-preferences. `App.onCreate` then loads TextMate assets, runtime hooks, and the plugin host. Built-in
-editor extensions are registered before installed plugins so both use the same registries and
-selection rules. `MainActivity` creates the activity-scoped `AppContainer`, which owns the concrete
-repositories, project creator, ViewModel factory, and project-session adapter supplied to Compose.
-Screens consume those contracts through `LocalAppContainer`; Android/global implementations remain
-at the composition boundary.
-
-Navigation chooses the first missing capability:
+## 2. Startup Flow
 
 ```text
-glibc runtime -> selected JDK -> bundled language servers -> home
+1. PreferencesInitializer (AndroidX Startup)
+   └── Initializes FileUtil.dataDir with context.filesDir (creates projects/, plugins/)
+   └── Initializes Prefs shared preferences facade
+
+2. App.onCreate()
+   ├── Configures Analytics, metrics, and HookManager.context
+   ├── Initializes IndexManager & applies HiddenApiBypass
+   ├── Initializes CosmicPluginHost (registers built-in plugins & IDE services)
+   ├── Starts MemoryMonitor periodic sweeps (every 5 seconds)
+   └── Secures application storage (chmod 0700 on dataDir)
+
+3. MainActivity
+   ├── Enables edge-to-edge layout & starts KeepAliveService
+   ├── Creates activity-scoped AppContainer (repositories, factories)
+   └── Hosts IDENavigation with Navigation 3 backstack
 ```
 
-Leaving all project-related screens cleans up project-scoped resources.
+---
 
-## Storage ownership
+## 3. Storage Hierarchy
 
-| Location                                         | Contents                                                                                                            |
-|--------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `files/glibc`                                    | Deployed glibc runtime and its home directory                                                                       |
-| `files/jdks`                                     | Installed JDK distributions                                                                                         |
-| `files/kotlin-lsp`, `files/jdtls`, `files/scala` | Language-server installations                                                                                       |
-| `files/Android/sdk`                              | Optional Android SDK                                                                                                |
-| `cacheDir`                                       | Resolver files, language-server workspaces, downloads, Java temp files, and validated HTTPS TextMate grammar copies |
-| app-specific external files                      | User projects, plugins, and persistent IDE data managed by `FileUtil`                                               |
+All IDE files live within the application's internal sandbox (`context.filesDir`):
 
-## Main ownership rules
+```text
+context.filesDir/
+├── arch/                     # Full Arch Linux ARM aarch64 userland
+│   ├── home/                 # User home directory ($HOME)
+│   ├── usr/                  # Linux binaries, libraries, headers
+│   └── etc/                  # Pacman repos, resolv.conf, passwd
+├── glibc/                    # Bootstrap glibc runtime (unpacked from assets/glibc.tar.zst)
+├── projects/                 # User workspaces (cloned, created, imported)
+├── plugins/                  # Installed third-party plugin APKs/JARs
+└── plugin_data/<id>/         # Namespaced persistent data per plugin
+context.cacheDir/
+├── textmate-grammar-cache/   # Cached remote TextMate grammars (SHA-256 hashed, 7-day TTL)
+└── plugin_cache/<id>/        # Namespaced disposable cache per plugin
+```
 
-- `EditorViewModel` owns open documents and saves; editor providers own language configuration; LSP
-  providers own server creation.
-- `CosmicPluginHost` owns the extension registry. Context facades map legacy CORE ownership to the
-  plugin, reject foreign mutations, and track identity-token registrations. The default registry
-  indexes by point id and caches immutable type-filtered ordered snapshots; mutations expose an
-  optional revision without changing legacy interfaces.
-- `:plugin-runtime` owns the per-runtime owned-service hub and context-local live host overlays.
-  Installed contexts no longer copy host service maps. Optional `OwnedServices` contracts in
-  `:plugin-api` expose duplicate-rejecting publication and withdrawal-aware leases/flows. Visibility
-  covers self and direct version-compatible declared dependencies, not transitive dependencies or
-  implementation classes. Context close invalidates owned services before resource disposal; raw
-  instances and legacy extension sessions are not revocable. The legacy public host map remains
-  mutable and uncached, with no observation guarantee.
-- `LinuxProcessRunner` owns the glibc environment and command wrapping for every external tool.
-- Project screens request command contributions and cleanup through `ProjectSessionServices`.
-- HTTPS TextMate grammar cache entries are URL-keyed, parser-validated before replacement, and
-  refreshed after seven days. Cache storage is disposable; user configuration remains in
-  preferences.
+---
 
-## Generated runtime artifacts
+## 4. Native & Runtime Artifacts
 
-The sources alone do not determine runtime behavior. Changes must regenerate the relevant packaged
-artifact:
+The application depends on precompiled runtime artifacts:
 
-| Artifact                                | Producer                 |
-|-----------------------------------------|--------------------------|
-| `assets/glibc.tar.zst`                  | `scripts/build-glibc.sh` |
-| `jniLibs/arm64-v8a/libpath_redirect.so` | `scripts/build-shims.sh` |
-
-## Detailed references
-
-- [glibc runtime and shims](glibc-runtime-and-shims.md)
-- [Application UI and project lifecycle](app-ui-and-project-lifecycle.md)
-- [Process execution and terminal](process-execution-and-terminal.md)
-- [Editor and language services](editor-and-language-services.md)
-- [Plugin architecture](plugin-architecture.md)
+| Artifact | Built By | Role |
+|----------|----------|------|
+| `assets/glibc.tar.zst` | `scripts/build-glibc.sh` | Bootstrap glibc environment unpacked on first launch. |
+| `jniLibs/arm64-v8a/libpath_redirect.so` | `scripts/build-shims.sh` | Preload library for path redirection, DNS fallback, and exec wrapping. |
+| `jniLibs/arm64-v8a/libstatic_loader.so` | `scripts/build-shims.sh` | Freestanding libc-free loader for static Linux ELFs. |
+| `jniLibs/arm64-v8a/libpine.so` | `scripts/build-deps.sh pine` | ART native method hooking engine. |
+| `app/libs/core-0.3.0.aar` | `scripts/build-deps.sh pine` | Pine Java/Kotlin API library. |

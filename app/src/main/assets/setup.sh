@@ -46,42 +46,16 @@ activate_arch_runtime() {
     hash -r
 }
 
-setup_bashrc() {
-    local bashrc="$ARCH_ROOT/home/.bashrc"
-    local home_decl='export HOME=$(cd /data/data/org.cosmicide/files/arch/home && pwd -P)'
-    mkdir -p "$(dirname "$bashrc")"
-
-    if [[ ! -f "$bashrc" ]] || ! grep -Fq "$home_decl" "$bashrc"; then
-        cat << 'EOF' > "$bashrc"
-export LANG="${LANG:-en_US.UTF-8}"
-export LC_ALL="${LC_ALL:-en_US.UTF-8}"
-[[ $- != *i* ]] && return
-[[ $DISPLAY ]] && shopt -s checkwinsize
-
-export HOME=$(cd /data/data/org.cosmicide/files/arch/home && pwd -P)
-PS1='\[\e[0;32m\]\w\[\e[0m\] \[\e[0;97m\]\$\[\e[0m\] '
-
-case ${TERM} in
-  Eterm*|alacritty*|aterm*|foot*|gnome*|konsole*|kterm*|putty*|rxvt*|tmux*|xterm*)
-    PROMPT_COMMAND+=('printf "\033]0;%s@%s:%s\007" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}"')
-    ;;
-  screen*)
-    PROMPT_COMMAND+=('printf "\033_%s@%s:%s\033\\" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}"')
-    ;;
-esac
-EOF
-    elif ! grep -q 'LANG=' "$bashrc"; then
-        local tmp="$bashrc.tmp"
-        {
-            echo 'export LANG="${LANG:-en_US.UTF-8}"'
-            echo 'export LC_ALL="${LC_ALL:-en_US.UTF-8}"'
-            cat "$bashrc"
-        } > "$tmp" && mv "$tmp" "$bashrc"
+copy_skel() {
+    if [[ -d "$ARCH_ROOT/etc/skel" ]]; then
+        mkdir -p "$ARCH_ROOT/home"
+        cp -rn "$ARCH_ROOT/etc/skel/." "$ARCH_ROOT/home/" 2>/dev/null || cp -r "$ARCH_ROOT/etc/skel/." "$ARCH_ROOT/home/"
     fi
 }
 
 install_makepkg_wrappers() {
-    mkdir -p "$ARCH_ROOT/usr/bin"
+    mkdir -p "$ARCH_ROOT/usr/bin" "$ARCH_ROOT/bin" "$GLIBC_ROOT/bin" "$GLIBC_ROOT/usr/bin"
+
     cat << 'EOF' > "$ARCH_ROOT/usr/bin/fakeroot"
 #!/bin/sh
 export FAKE_ROOT=1 FAKEROOTKEY=1
@@ -102,6 +76,7 @@ EOF
 
     cat << 'EOF' > "$ARCH_ROOT/usr/bin/sudo"
 #!/bin/sh
+export FAKE_ROOT=1
 while [ $# -gt 0 ]; do
     case "$1" in
         -k|-K|-E|-n|-S|-v) shift ;;
@@ -117,6 +92,11 @@ done
 exec "$@"
 EOF
     chmod +x "$ARCH_ROOT/usr/bin/sudo"
+
+    for dest in "$ARCH_ROOT/bin" "$GLIBC_ROOT/bin" "$GLIBC_ROOT/usr/bin"; do
+        cp -f "$ARCH_ROOT/usr/bin/fakeroot" "$dest/fakeroot"
+        cp -f "$ARCH_ROOT/usr/bin/sudo" "$dest/sudo"
+    done
 }
 
 setup_paru() {
@@ -159,7 +139,7 @@ setup_pacman() {
     if [[ -d "$ARCH_ROOT/usr" ]]; then
         if ! prompt_yes_no "An Arch runtime already exists. Reinstall/update it? [y/N]"; then
             activate_arch_runtime
-            setup_bashrc
+            copy_skel
             echo "Keeping the existing Arch runtime at $ARCH_ROOT."
             setup_paru
             return
@@ -190,6 +170,8 @@ setup_pacman() {
     mkdir -p "$HOME"
     unset GNUPGHOME
     hash -r
+
+    install_makepkg_wrappers
 
     local bootstrap_conf="$GLIBC_ROOT/usr/etc/pacman.conf"
     local bootstrap_mirrorlist="$GLIBC_ROOT/usr/etc/pacman.d/mirrorlist"
@@ -248,8 +230,8 @@ EOF
     echo "Pacman config:  $arch_pacman_conf"
 
     local key_args=(--config "$arch_pacman_conf" --gpgdir "$arch_gpg_dir")
-    pacman-key "${key_args[@]}" --init
-    pacman-key "${key_args[@]}" --populate archlinuxarm
+    FAKE_ROOT=1 pacman-key "${key_args[@]}" --init
+    FAKE_ROOT=1 pacman-key "${key_args[@]}" --populate archlinuxarm
 
     local pacman_args=(
         --root "$ARCH_ROOT"
@@ -280,6 +262,7 @@ EOF
         --quiet \
         filesystem \
         bash \
+        bash \
         pacman \
         pacman-mirrorlist \
         archlinuxarm-keyring \
@@ -305,7 +288,7 @@ EOF
 
     # From this point onward, prefer the real pacman-managed Arch userspace.
     activate_arch_runtime
-    setup_bashrc
+    copy_skel
     install_makepkg_wrappers
 
     echo "Pacman-managed Arch root is ready at $ARCH_ROOT."

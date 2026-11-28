@@ -32,18 +32,22 @@
 #define SYS_NEWFSTATAT   79
 #define SYS_FSYNC        82
 #define SYS_UTIMENSAT    88
-#define SYS_EXIT_GROUP   94
-#define SYS_RT_SIGACTION 134
-#define SYS_RT_SIGRETURN 139
-#define SYS_PRCTL        167
-#define SYS_MUNMAP       215
-#define SYS_EXECVE       221
-#define SYS_MMAP         222
-#define SYS_MPROTECT     226
-#define SYS_RENAMEAT2    276
-#define SYS_SECCOMP      277
-#define SYS_STATX        291
-#define SYS_FACCESSAT2   439
+#define SYS_EXIT_GROUP     94
+#define SYS_RT_SIGACTION   134
+#define SYS_RT_SIGPROCMASK 135
+#define SYS_RT_SIGRETURN   139
+#define SYS_PRCTL          167
+#define SYS_GETUID         174
+#define SYS_GETGID         176
+#define SYS_MUNMAP         215
+#define SYS_EXECVE         221
+#define SYS_MMAP           222
+#define SYS_MPROTECT       226
+#define SYS_RENAMEAT2      276
+#define SYS_SECCOMP        277
+#define SYS_EXECVEAT       281
+#define SYS_STATX          291
+#define SYS_FACCESSAT2     439
 
 /* Classic BPF / Seccomp defines */
 #define BPF_LD   0x00
@@ -206,13 +210,14 @@ typedef struct {
 #define ELFMAG1 'E'
 #define ELFMAG2 'L'
 #define ELFMAG3 'F'
-#define ET_DYN  3
-#define PT_LOAD 1
+#define ET_DYN    3
+#define PT_LOAD   1
 #define PT_DYNAMIC 2
-#define PT_PHDR 6
-#define PF_X    1
-#define PF_W    2
-#define PF_R    4
+#define PT_INTERP 3
+#define PT_PHDR   6
+#define PF_X      1
+#define PF_W      2
+#define PF_R      4
 
 #define AT_NULL   0
 #define AT_PHDR   3
@@ -276,7 +281,8 @@ static long svc_pread64_all(long fd, long data, long len, long off) {
     long total = 0;
     while (total < len) {
         long r = svc_pread64(fd, data + total, len - total, off + total);
-        if (r <= 0) break;
+        if (r < 0) return r;
+        if (r == 0) break;
         total += r;
     }
     return total;
@@ -475,6 +481,30 @@ static long svc_rt_sigaction(long signum, long act, long oldact, long sigsetsize
     register long x2 __asm__("x2") = oldact;
     register long x3 __asm__("x3") = sigsetsize;
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    return x0;
+}
+
+static long svc_rt_sigprocmask(long how, long set, long oldset, long sigsetsize) {
+    register long x8 __asm__("x8") = SYS_RT_SIGPROCMASK;
+    register long x0 __asm__("x0") = how;
+    register long x1 __asm__("x1") = set;
+    register long x2 __asm__("x2") = oldset;
+    register long x3 __asm__("x3") = sigsetsize;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    return x0;
+}
+
+static long svc_getuid(void) {
+    register long x8 __asm__("x8") = SYS_GETUID;
+    register long x0 __asm__("x0") = 0;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory");
+    return x0;
+}
+
+static long svc_getgid(void) {
+    register long x8 __asm__("x8") = SYS_GETGID;
+    register long x0 __asm__("x0") = 0;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory");
     return x0;
 }
 
@@ -716,6 +746,7 @@ static const char* sl_redirect_path(const char* path, char* buf, long bufsz) {
         { "/sbin",     "/sbin"     },
         { "/lib64",    "/lib64"    },
         { "/lib",      "/lib"      },
+        { "/dev/shm",  "/tmp"      },
         { "/tmp",      "/tmp"      },
         { "/boot",     "/boot"     },
         { "/opt",      "/opt"      },
@@ -765,23 +796,122 @@ static const char* sl_redirect_path(const char* path, char* buf, long bufsz) {
 /* ====================================================================== */
 
 static const uint32_t sl_trapped_syscalls[] = {
-    SYS_MKDIRAT,    /* 34 */
-    SYS_UNLINKAT,   /* 35 */
-    SYS_SYMLINKAT,  /* 36 */
-    SYS_RENAMEAT,   /* 38 */
-    SYS_FACCESSAT,  /* 48 */
-    SYS_CHDIR,      /* 49 */
-    SYS_FCHMODAT,   /* 53 */
-    SYS_FCHOWNAT,   /* 54 */
-    SYS_OPENAT,     /* 56 */
-    SYS_READLINKAT, /* 78 */
-    SYS_NEWFSTATAT, /* 79 */
-    SYS_UTIMENSAT,  /* 88 */
-    SYS_EXECVE,     /* 221 */
-    SYS_RENAMEAT2,  /* 276 */
-    SYS_STATX,      /* 291 */
-    SYS_FACCESSAT2, /* 439 */
+    SYS_MKDIRAT,        /* 34 */
+    SYS_UNLINKAT,       /* 35 */
+    SYS_SYMLINKAT,      /* 36 */
+    SYS_RENAMEAT,       /* 38 */
+    SYS_FACCESSAT,      /* 48 */
+    SYS_CHDIR,          /* 49 */
+    SYS_FCHMODAT,       /* 53 */
+    SYS_FCHOWNAT,       /* 54 */
+    SYS_OPENAT,         /* 56 */
+    SYS_READLINKAT,     /* 78 */
+    SYS_NEWFSTATAT,     /* 79 */
+    SYS_UTIMENSAT,      /* 88 */
+    SYS_RT_SIGACTION,   /* 134 */
+    SYS_RT_SIGPROCMASK, /* 135 */
+    SYS_EXECVE,         /* 221 */
+    SYS_RENAMEAT2,      /* 276 */
+    SYS_EXECVEAT,       /* 281 */
+    SYS_STATX,          /* 291 */
+    SYS_FACCESSAT2,     /* 439 */
 };
+
+/*
+ * Inspect target binary for execve wrapping from a static parent process:
+ *   0 = not an ELF (or unreadable)
+ *   1 = dynamic glibc ELF (needs sl_glibc_linker)
+ *   2 = Bionic ELF (/system/bin/linker... or /apex/... — execute directly)
+ *   3 = static ELF (no PT_INTERP — needs sl_static_loader)
+ */
+static int sl_classify_elf(const char* path) {
+    long fd = svc_openat(AT_FDCWD, (long)path, O_RDONLY | O_CLOEXEC, 0);
+    if (fd < 0) return 0;
+
+    Elf64_Ehdr_t ehdr;
+    if (svc_pread64_all(fd, (long)&ehdr, sizeof(ehdr), 0) != (long)sizeof(ehdr)) {
+        svc_close(fd);
+        return 0;
+    }
+    if (ehdr.e_ident[0] != ELFMAG0 || ehdr.e_ident[1] != ELFMAG1 ||
+        ehdr.e_ident[2] != ELFMAG2 || ehdr.e_ident[3] != ELFMAG3 ||
+        ehdr.e_phentsize != sizeof(Elf64_Phdr_t) || ehdr.e_phnum == 0 || ehdr.e_phnum > 64) {
+        svc_close(fd);
+        return 0;
+    }
+
+    for (uint16_t i = 0; i < ehdr.e_phnum; i++) {
+        Elf64_Phdr_t phdr;
+        long off = (long)ehdr.e_phoff + (long)i * (long)sizeof(Elf64_Phdr_t);
+        if (svc_pread64_all(fd, (long)&phdr, sizeof(phdr), off) != (long)sizeof(phdr)) {
+            break;
+        }
+        if (phdr.p_type == PT_INTERP) {
+            char interp[256];
+            long rlen = phdr.p_filesz < sizeof(interp) - 1 ? (long)phdr.p_filesz : (long)sizeof(interp) - 1;
+            impl_memset(interp, 0, sizeof(interp));
+            if (rlen > 0 && svc_pread64_all(fd, (long)interp, rlen, (long)phdr.p_offset) == rlen) {
+                interp[rlen] = '\0';
+                if (impl_starts_with(interp, "/system/bin/linker") ||
+                    impl_starts_with(interp, "/apex/")) {
+                    svc_close(fd);
+                    return 2;
+                }
+            }
+            svc_close(fd);
+            return 1;
+        }
+    }
+    svc_close(fd);
+    return 3;
+}
+
+static const char* sl_find_env(char** envp, const char* prefix) {
+    if (!envp) return NULL;
+    long plen = impl_strlen(prefix);
+    for (long i = 0; envp[i] != NULL; i++) {
+        if (impl_starts_with(envp[i], prefix)) {
+            return envp[i] + plen;
+        }
+    }
+    return NULL;
+}
+
+static long sl_execve_wrapped(const char* rpath, char** argv, char** envp) {
+    int kind = sl_classify_elf(rpath);
+    if ((kind == 1 && sl_glibc_linker[0] != '\0') ||
+        (kind == 3 && sl_static_loader[0] != '\0')) {
+        const char* loader = (kind == 1) ? sl_glibc_linker : sl_static_loader;
+        const char* ld_lib = (kind == 1) ? sl_find_env(envp, "LD_LIBRARY_PATH=") : NULL;
+        const char* ld_pre = (kind == 1) ? sl_find_env(envp, "LD_PRELOAD=") : NULL;
+
+        long orig_argc = 0;
+        if (argv) {
+            while (argv[orig_argc] != NULL && orig_argc < 500) orig_argc++;
+        }
+
+        const char* new_argv[512];
+        long idx = 0;
+        new_argv[idx++] = loader;
+        new_argv[idx++] = "--argv0";
+        new_argv[idx++] = (orig_argc > 0 && argv[0]) ? argv[0] : rpath;
+        if (ld_lib && ld_lib[0] != '\0') {
+            new_argv[idx++] = "--library-path";
+            new_argv[idx++] = ld_lib;
+        }
+        if (ld_pre && ld_pre[0] != '\0') {
+            new_argv[idx++] = "--preload";
+            new_argv[idx++] = ld_pre;
+        }
+        new_argv[idx++] = rpath;
+        for (long i = 1; i < orig_argc && idx < 511; i++) {
+            new_argv[idx++] = argv[i];
+        }
+        new_argv[idx] = NULL;
+        return svc_execve((long)loader, (long)new_argv, (long)envp);
+    }
+    return svc_execve((long)rpath, (long)argv, (long)envp);
+}
 
 static void sl_sigsys_handler(int sig, struct sl_siginfo* info, void* uctx_raw) {
     if (sig != SIGSYS || info == NULL || info->code != 1 || uctx_raw == NULL) {
@@ -918,9 +1048,13 @@ static void sl_sigsys_handler(int sig, struct sl_siginfo* info, void* uctx_raw) 
             const char* target = (const char*)ctx->uc_mcontext.regs[0];
             long newdir = (long)ctx->uc_mcontext.regs[1];
             const char* linkpath = (const char*)ctx->uc_mcontext.regs[2];
-            char rlink[PATH_MAX];
-            const char* rlinkpath = sl_redirect_path(linkpath, rlink, sizeof(rlink));
-            long ret = svc_symlinkat((long)target, newdir, (long)rlinkpath);
+            char rtarget_buf[PATH_MAX], rlink_buf[PATH_MAX];
+            const char* rtarget = target;
+            if ((unsigned long)target >= 4096UL && target[0] == '/') {
+                rtarget = sl_redirect_path(target, rtarget_buf, sizeof(rtarget_buf));
+            }
+            const char* rlinkpath = sl_redirect_path(linkpath, rlink_buf, sizeof(rlink_buf));
+            long ret = svc_symlinkat((long)rtarget, newdir, (long)rlinkpath);
             ctx->uc_mcontext.regs[0] = (uint64_t)ret;
             return;
         }
@@ -951,6 +1085,8 @@ static void sl_sigsys_handler(int sig, struct sl_siginfo* info, void* uctx_raw) 
             long flags = (long)ctx->uc_mcontext.regs[4];
             char redir_buf[PATH_MAX];
             const char* rpath = sl_redirect_path(path, redir_buf, sizeof(redir_buf));
+            if (owner != -1) owner = svc_getuid();
+            if (group != -1) group = svc_getgid();
             long ret = svc_fchownat(dirfd, (long)rpath, owner, group, flags);
             ctx->uc_mcontext.regs[0] = (uint64_t)ret;
             return;
@@ -966,13 +1102,57 @@ static void sl_sigsys_handler(int sig, struct sl_siginfo* info, void* uctx_raw) 
             ctx->uc_mcontext.regs[0] = (uint64_t)ret;
             return;
         }
+        case SYS_RT_SIGACTION: {
+            long signum = (long)ctx->uc_mcontext.regs[0];
+            long act = (long)ctx->uc_mcontext.regs[1];
+            long oldact = (long)ctx->uc_mcontext.regs[2];
+            long sigsetsize = (long)ctx->uc_mcontext.regs[3];
+            if (signum == SIGSYS) {
+                /* Prevent static runtime (Go/musl/Rust) from replacing our seccomp SIGSYS handler */
+                if (oldact != 0) {
+                    impl_memset((void*)oldact, 0, sizeof(struct kernel_sigaction));
+                }
+                ctx->uc_mcontext.regs[0] = 0;
+                return;
+            }
+            long ret = svc_rt_sigaction(signum, act, oldact, sigsetsize);
+            ctx->uc_mcontext.regs[0] = (uint64_t)ret;
+            return;
+        }
+        case SYS_RT_SIGPROCMASK: {
+            long how = (long)ctx->uc_mcontext.regs[0];
+            const uint64_t* set = (const uint64_t*)ctx->uc_mcontext.regs[1];
+            long oldset = (long)ctx->uc_mcontext.regs[2];
+            long sigsetsize = (long)ctx->uc_mcontext.regs[3];
+            if (set != NULL && sigsetsize >= 8 && (how == 0 /* SIG_BLOCK */ || how == 2 /* SIG_SETMASK */)) {
+                uint64_t clean_set = *set & ~(1ULL << (SIGSYS - 1));
+                long ret = svc_rt_sigprocmask(how, (long)&clean_set, oldset, sigsetsize);
+                ctx->uc_mcontext.regs[0] = (uint64_t)ret;
+                return;
+            }
+            long ret = svc_rt_sigprocmask(how, (long)set, oldset, sigsetsize);
+            ctx->uc_mcontext.regs[0] = (uint64_t)ret;
+            return;
+        }
         case SYS_EXECVE: {
             const char* path = (const char*)ctx->uc_mcontext.regs[0];
             char** argv = (char**)ctx->uc_mcontext.regs[1];
             char** envp = (char**)ctx->uc_mcontext.regs[2];
             char redir_buf[PATH_MAX];
             const char* rpath = sl_redirect_path(path, redir_buf, sizeof(redir_buf));
-            long ret = svc_execve((long)rpath, (long)argv, (long)envp);
+            long ret = sl_execve_wrapped(rpath, argv, envp);
+            ctx->uc_mcontext.regs[0] = (uint64_t)ret;
+            return;
+        }
+        case SYS_EXECVEAT: {
+            long dirfd = (long)ctx->uc_mcontext.regs[0];
+            const char* path = (const char*)ctx->uc_mcontext.regs[1];
+            char** argv = (char**)ctx->uc_mcontext.regs[2];
+            char** envp = (char**)ctx->uc_mcontext.regs[3];
+            (void)dirfd;
+            char redir_buf[PATH_MAX];
+            const char* rpath = sl_redirect_path(path, redir_buf, sizeof(redir_buf));
+            long ret = sl_execve_wrapped(rpath, argv, envp);
             ctx->uc_mcontext.regs[0] = (uint64_t)ret;
             return;
         }
@@ -1448,8 +1628,8 @@ void _load_entry(unsigned long sp) {
         unsigned long offset = (unsigned long)phdrs[i].p_offset;
 
         if (filesz > 0) {
-            long r = svc_pread64_all(fd, (long)vaddr, filesz, offset);
-            if (r < 0) {
+            long r = svc_pread64_all(fd, (long)vaddr, (long)filesz, (long)offset);
+            if (r != (long)filesz) {
                 err_s("sl: pread64 failed\n");
                 svc_exit_group(1);
                 for (;;) ;

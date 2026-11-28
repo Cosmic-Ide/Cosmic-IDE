@@ -25,20 +25,22 @@ object ProcessExecutor {
         environmentOverrides: Map<String, String> = emptyMap()
     ): Process {
         val appContext = context.applicationContext
-        val pathEntries = LinuxProcessRunner.getPathEntries(appContext.filesDir.resolve("arch"))
+        val archRoot = appContext.filesDir.resolve("arch")
+        val shell = LinuxProcessRunner.resolveDefaultShell(archRoot)
 
-        val binary = LinuxProcessRunner.resolveExecutable(
-            commandName = command,
-            workingDir = workingDir,
-            pathEntries = pathEntries
-        )
+        val (binary, finalArgs) = if (File(command).isAbsolute && File(command).exists()) {
+            File(command) to args
+        } else if (command == shell.name || command == "bash" || command == "sh" || command == shell.absolutePath) {
+            shell to args
+        } else {
+            shell to listOf("-l", "-i", "+m", "-c", """exec "$@"""", "_", command) + args
+        }
 
         val runnerConfig = LinuxProcessRunner.Configuration(
             binary = binary,
-            arguments = args,
+            arguments = finalArgs,
             workingDir = workingDir,
             environmentOverrides = environmentOverrides,
-            pathEntries = pathEntries,
             redirectErrorStream = redirectErrorStream
         )
 

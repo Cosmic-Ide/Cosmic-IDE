@@ -7,13 +7,13 @@
 
 package org.cosmicide.plugin.theme
 
-import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
+import androidx.compose.ui.graphics.Color
+import org.cosmicide.core.editor.theme.EditorTheme
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.EditorThemeProvider
 import org.cosmicide.plugin.api.CosmicPlugin
 import org.cosmicide.plugin.api.PluginContext
 import org.cosmicide.plugin.api.PluginDescriptor
-import org.eclipse.tm4e.core.registry.IThemeSource
 
 class SolarizedThemePlugin : CosmicPlugin {
     override fun activate(context: PluginContext) {
@@ -58,11 +58,20 @@ object SolarizedDarkThemeProvider : EditorThemeProvider {
     override val priority = 100
     override val isDark = true
 
-    override fun createTheme(): ThemeModel =
-        ThemeModel(
-            IThemeSource.fromString(IThemeSource.ContentType.JSON, SOLARIZED_DARK_JSON),
-            SOLARIZED_DARK_NAME
-        ).apply { isDark = true }
+    override fun createTheme(): EditorTheme = EditorTheme(
+        name = "Solarized Dark",
+        background = Color(0xFF002B36),
+        text = Color(0xFF839496),
+        gutterBackground = Color(0xFF073642),
+        gutterText = Color(0xFF586E75),
+        gutterActiveText = Color(0xFF268BD2),
+        currentLineBackground = Color(0x1F073642),
+        selectionColor = Color(0x40073642),
+        cursorColor = Color(0xFF839496),
+        indentGuideColor = Color(0x20839496),
+        bracketMatchColor = Color(0x352AA198),
+        foldChevronColor = Color(0xFF268BD2)
+    )
 }
 
 object SolarizedLightThemeProvider : EditorThemeProvider {
@@ -72,11 +81,20 @@ object SolarizedLightThemeProvider : EditorThemeProvider {
     override val priority = 100
     override val isDark = false
 
-    override fun createTheme(): ThemeModel =
-        ThemeModel(
-            IThemeSource.fromString(IThemeSource.ContentType.JSON, SOLARIZED_LIGHT_JSON),
-            SOLARIZED_LIGHT_NAME
-        ).apply { isDark = false }
+    override fun createTheme(): EditorTheme = EditorTheme(
+        name = "Solarized Light",
+        background = Color(0xFFFDF6E3),
+        text = Color(0xFF657B83),
+        gutterBackground = Color(0xFFEEE8D5),
+        gutterText = Color(0xFF93A1A1),
+        gutterActiveText = Color(0xFF268BD2),
+        currentLineBackground = Color(0x1FEEE8D5),
+        selectionColor = Color(0x40EEE8D5),
+        cursorColor = Color(0xFF657B83),
+        indentGuideColor = Color(0x20657B83),
+        bracketMatchColor = Color(0x352AA198),
+        foldChevronColor = Color(0xFF268BD2)
+    )
 }
 
 private const val SOLARIZED_DARK_NAME = "Solarized Dark"

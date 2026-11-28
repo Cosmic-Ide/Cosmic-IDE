@@ -5,7 +5,7 @@
 
 package org.cosmicide.editor
 
-import io.github.rosemoe.sora.widget.CodeEditor
+import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.plugin.api.ConfigurableExtension
 import org.cosmicide.plugin.api.Disposable
 import org.cosmicide.plugin.api.PluginContext
@@ -15,7 +15,7 @@ import java.io.File
 
 /** Context provided when the user long-clicks or right-clicks in the editor. */
 interface EditorContextMenuContext {
-    val editor: CodeEditor
+    val editor: EditorState
     val project: Project
     val file: File
     val selectedText: String
@@ -36,7 +36,7 @@ interface EditorContextMenuProvider : ConfigurableExtension {
 
 /** Context provided to custom floating text action items (selection window). */
 interface EditorTextActionContext {
-    val editor: CodeEditor
+    val editor: EditorState
     val selectedText: String
     val project: Project
     val file: File
@@ -52,9 +52,9 @@ interface EditorTextActionProvider : ConfigurableExtension {
     fun textActions(context: EditorTextActionContext): List<EditorTextActionItem>
 }
 
-/** Allows plugins to subscribe to Sora Editor events when an editor instance is created or opened. */
+/** Allows plugins to subscribe to Editor events when an editor instance is created or opened. */
 interface EditorEventSubscriber : ConfigurableExtension {
-    fun onEditorCreated(editor: CodeEditor, project: Project, file: File, disposable: Disposable)
+    fun onEditorCreated(editor: EditorState, project: Project, file: File, disposable: Disposable)
 }
 
 /**
@@ -142,19 +142,19 @@ fun PluginContext.registerTextAction(
 }
 
 /**
- * Subscribes to Sora Editor events when an editor is created or opened.
+ * Subscribes to Editor events when an editor is created or opened.
  */
 fun PluginContext.subscribeEditorEvents(
     id: String = "${descriptor.id}.editorEvents",
     priority: Int = 350,
-    onCreated: (editor: CodeEditor, project: Project, file: File, disposable: Disposable) -> Unit
+    onCreated: (editor: EditorState, project: Project, file: File, disposable: Disposable) -> Unit
 ): Disposable {
     val subscriber = object : EditorEventSubscriber {
         override val id: String = id
         override val displayName: String = "Editor Event Subscriber"
 
         override fun onEditorCreated(
-            editor: CodeEditor,
+            editor: EditorState,
             project: Project,
             file: File,
             disposable: Disposable

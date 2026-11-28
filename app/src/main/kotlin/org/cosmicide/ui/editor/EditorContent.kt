@@ -22,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +39,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import io.github.rosemoe.sora.event.SelectionChangeEvent
-import io.github.rosemoe.sora.widget.CodeEditor
-import io.github.rosemoe.sora.widget.subscribeAlways
 import org.cosmicide.editor.EditorPreviewProvider
 import org.cosmicide.editor.EditorPreviewRenderRequest
 import org.cosmicide.project.Project
@@ -50,30 +46,20 @@ import java.io.File
 
 @Composable
 internal fun TextEditorContent(
-    editor: CodeEditor,
     project: Project,
     file: File,
     previewProvider: EditorPreviewProvider?,
-    additionalBottomPadding: Float = 0f
+    additionalBottomPadding: Float = 0f,
+    onContentChange: ((String) -> Unit)? = null
 ) {
     var charset by remember { mutableStateOf("UTF-8") }
     var position by remember { mutableStateOf("1:1") }
     var statsDialogShown by remember { mutableStateOf(false) }
     var showingPreview by rememberSaveable(file.absolutePath) { mutableStateOf(false) }
-    var previewContent by remember(file.absolutePath) { mutableStateOf("") }
-    val supportsPreview = previewProvider != null
-
-    DisposableEffect(editor) {
-        val receipt = editor.subscribeAlways<SelectionChangeEvent> { event ->
-            position = event.left.let {
-                "${it.line + 1}:${it.column}"
-            }
-        }
-
-        onDispose {
-            receipt.unsubscribe()
-        }
+    var currentContent by remember(file.absolutePath) {
+        mutableStateOf(runCatching { file.readText() }.getOrDefault(""))
     }
+    val supportsPreview = previewProvider != null
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -114,14 +100,22 @@ internal fun TextEditorContent(
                     provider = previewProvider,
                     project = project,
                     file = file,
-                    content = previewContent,
+                    content = currentContent,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                key(editor) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { editor }
+                key(file.absolutePath) {
+                    CustomComposeEditorContent(
+                        file = file,
+                        project = project,
+                        onContentChange = { newText ->
+                            currentContent = newText
+                            onContentChange?.invoke(newText)
+                        },
+                        onPositionChange = { line, col ->
+                            position = "${line + 1}:$col"
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
@@ -131,7 +125,6 @@ internal fun TextEditorContent(
                     showingPreview = showingPreview,
                     onShowCode = { showingPreview = false },
                     onShowPreview = {
-                        previewContent = editor.text.toString()
                         showingPreview = true
                     },
                     modifier = Modifier
@@ -143,7 +136,7 @@ internal fun TextEditorContent(
     }
 
     if (statsDialogShown) {
-        Statistics(editor.text) {
+        Statistics(currentContent) {
             statsDialogShown = false
         }
     }

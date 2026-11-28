@@ -1,17 +1,17 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.terminal
 
 import android.content.Context
 import android.graphics.Typeface
-import android.view.ViewGroup
-import android.view.inputmethod.InputMethodManager
-import android.widget.FrameLayout
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,7 +41,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,25 +53,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
-import com.termux.view.TerminalView
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.cosmicide.R
+import org.cosmicide.core.terminal.model.TerminalColorScheme
+import org.cosmicide.core.terminal.ui.TerminalDefaults
+import org.cosmicide.core.terminal.ui.TerminalExtraKeysBar
+import org.cosmicide.core.terminal.ui.TerminalView
 import java.io.File
-import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun TerminalScreen(
@@ -86,6 +80,9 @@ fun TerminalScreen(
     val scope = rememberCoroutineScope()
     val colorScheme = MaterialTheme.colorScheme
     val isDark = isSystemInDarkTheme()
+    val terminalColorScheme = remember(colorScheme, isDark) {
+        createTerminalColorScheme(isDark, colorScheme)
+    }
 
     val terminalWorkingDir = remember(workingDir) { workingDir ?: appContext.filesDir }
     val terminalTypeface = remember(context, terminalFontResId) {
@@ -93,23 +90,26 @@ fun TerminalScreen(
     }
 
     var currentTextSizeDp by rememberSaveable(terminalTextSizeDp) {
-        mutableIntStateOf(terminalTextSizeDp.coerceIn(MinTerminalTextSizeDp, MaxTerminalTextSizeDp))
+        mutableIntStateOf(
+            terminalTextSizeDp.coerceIn(
+                TerminalDefaults.MIN_TEXT_SIZE_DP,
+                TerminalDefaults.MAX_TEXT_SIZE_DP
+            )
+        )
     }
     var nextSessionId by remember { mutableIntStateOf(2) }
 
     fun createSession(id: Int): TerminalUiSession {
         return createTerminalUiSession(
             id = id,
-            viewContext = context,
             controllerContext = appContext,
             commandLine = initialCommand,
             workingDir = terminalWorkingDir,
             setup = setup,
             typeface = terminalTypeface,
-            textSizeDp = { currentTextSizeDp },
-            onTextSizeChanged = { currentTextSizeDp = it },
+            textSizeDp = currentTextSizeDp,
+            colorScheme = terminalColorScheme,
             scope = scope,
-            colorScheme = colorScheme,
             onProcessExit = onProcessExit
         )
     }
@@ -118,7 +118,6 @@ fun TerminalScreen(
         mutableStateListOf(createSession(id = 1))
     }
     var activeSessionId by remember { mutableIntStateOf(1) }
-    val fallbackModifierLatch = remember { TerminalModifierLatch() }
 
     val activeSession = sessions.firstOrNull { it.id == activeSessionId }
         ?: sessions.firstOrNull()
@@ -154,13 +153,14 @@ fun TerminalScreen(
         }
     }
 
-    DisposableEffect(colorScheme) {
-        applyTerminalColors(isDark,  colorScheme)
+    LaunchedEffect(terminalColorScheme, currentTextSizeDp, terminalTypeface) {
         sessions.forEach { session ->
-            session.terminalView.setBackgroundColor(colorScheme.surfaceContainer.toArgb())
-            session.terminalView.onScreenUpdated()
+            session.controller.updateAppearance(
+                colorScheme = terminalColorScheme,
+                textSizeDp = currentTextSizeDp,
+                typeface = terminalTypeface
+            )
         }
-        onDispose {}
     }
 
     Scaffold(
@@ -183,9 +183,9 @@ fun TerminalScreen(
             }
         },
         bottomBar = {
-            ExtraKeysBar(
-                controller = activeSession?.controller,
-                modifierLatch = activeSession?.modifierLatch ?: fallbackModifierLatch,
+            TerminalExtraKeysBar(
+                state = activeSession?.controller?.terminalState,
+                onInterrupt = { activeSession?.controller?.interrupt() },
                 modifier = Modifier
                     .imePadding()
                     .navigationBarsPadding()
@@ -195,34 +195,22 @@ fun TerminalScreen(
         containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) { padding ->
         if (activeSession != null) {
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(8.dp, 8.dp, 8.dp, 2.dp),
-                factory = { viewContext ->
-                    FrameLayout(viewContext).also { host ->
-                        host.attachSession(
-                            session = activeSession,
-                            colorScheme = colorScheme,
-                            textSizeDp = currentTextSizeDp,
-                            typeface = terminalTypeface
+            key(activeSession.id) {
+                TerminalView(
+                    state = activeSession.controller.terminalState,
+                    requestFocusOnMount = true,
+                    onTextSizeChange = { nextSize ->
+                        currentTextSizeDp = nextSize.coerceIn(
+                            TerminalDefaults.MIN_TEXT_SIZE_DP,
+                            TerminalDefaults.MAX_TEXT_SIZE_DP
                         )
-                    }
-                },
-                update = { host ->
-                    host.attachSession(
-                        session = activeSession,
-                        colorScheme = colorScheme,
-                        textSizeDp = currentTextSizeDp,
-                        typeface = terminalTypeface
-                    )
-                },
-                onRelease = { host ->
-                    host.removeAllViews()
-                    host.tag = null
-                }
-            )
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(8.dp, 8.dp, 8.dp, 2.dp)
+                )
+            }
         }
     }
 }
@@ -351,210 +339,6 @@ private fun TerminalSessionSwitcher(
     }
 }
 
-@Composable
-internal fun ExtraKeysBar(
-    controller: TerminalController?,
-    modifierLatch: TerminalModifierLatch,
-    modifier: Modifier = Modifier
-) {
-    val scrollState = rememberScrollState()
-
-    fun clearModifiers() {
-        modifierLatch.ctrl = false
-        modifierLatch.alt = false
-    }
-
-    fun send(extraKey: ExtraKey) {
-        val ctrlDown = modifierLatch.ctrl
-        val altDown = modifierLatch.alt
-
-        when {
-            extraKey.codePoint != null -> {
-                controller?.writeTerminalCodePoint(
-                    prependEscape = altDown,
-                    codePoint = extraKey.codePoint.toTerminalCodePoint(ctrlDown)
-                )
-            }
-
-            extraKey.keyCode != null -> {
-                controller?.handleKeyCode(
-                    keyCode = extraKey.keyCode,
-                    ctrlPressed = ctrlDown,
-                    altPressed = altDown
-                )
-            }
-
-            extraKey.output != null -> {
-                val output = when {
-                    ctrlDown && extraKey.output.length == 1 ->
-                        extraKey.output.single().controlChar()
-
-                    altDown ->
-                        Escape + extraKey.output
-
-                    else ->
-                        extraKey.output
-                }
-
-                controller?.write(output)
-            }
-        }
-
-        clearModifiers()
-    }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 2.dp
-    ) {
-        Row(
-            modifier = modifier
-                .horizontalScroll(scrollState)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ExtraKeyButton(
-                label = "ESC",
-                selected = false,
-                onClick = { controller?.write(Escape) }
-            )
-
-            ExtraKeyButton(
-                label = "CTRL",
-                selected = modifierLatch.ctrl,
-                onClick = {
-                    modifierLatch.ctrl = !modifierLatch.ctrl
-                    if (modifierLatch.ctrl) modifierLatch.alt = false
-                }
-            )
-
-            ExtraKeyButton(
-                label = "ALT",
-                selected = modifierLatch.alt,
-                onClick = {
-                    modifierLatch.alt = !modifierLatch.alt
-                    if (modifierLatch.alt) modifierLatch.ctrl = false
-                }
-            )
-
-            ExtraKeyButton(
-                label = "^C",
-                selected = false,
-                onClick = {
-                    controller?.write(byteArrayOf(EndOfText.toByte()), 0, 1)
-                    controller?.interrupt()
-                    clearModifiers()
-                }
-            )
-
-            TerminalExtraKeys.forEach { key ->
-                ExtraKeyButton(
-                    label = key.label,
-                    selected = false,
-                    repeatOnHold = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP ||
-                            key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN ||
-                            key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
-                            key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
-                    onClick = { send(key) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExtraKeyButton(
-    label: String,
-    selected: Boolean,
-    repeatOnHold: Boolean = false,
-    onClick: () -> Unit
-) {
-    if (repeatOnHold) {
-        RepeatableExtraKeyButton(label, selected, onClick)
-        return
-    }
-
-    TextButton(
-        onClick = onClick,
-        modifier = Modifier
-            .height(38.dp)
-            .widthIn(min = 44.dp),
-        colors = if (selected) {
-            ButtonDefaults.textButtonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        } else {
-            ButtonDefaults.textButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurface
-            )
-        },
-        shapes = ButtonDefaults.shapes()
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge
-        )
-    }
-}
-
-@Composable
-private fun RepeatableExtraKeyButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val currentOnClick by androidx.compose.runtime.rememberUpdatedState(onClick)
-
-    Surface(
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            androidx.compose.ui.graphics.Color.Transparent
-        },
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier
-            .height(38.dp)
-            .widthIn(min = 44.dp)
-            .semantics {
-                role = Role.Button
-                onClick {
-                    currentOnClick()
-                    true
-                }
-            }
-            .pointerInput(Unit) {
-                coroutineScope repeatScope@{
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var repeated = false
-                        val repeatJob = this@repeatScope.launch {
-                            delay(400.milliseconds)
-                            repeated = true
-                            while (true) {
-                                currentOnClick()
-                                delay(70.milliseconds)
-                            }
-                        }
-
-                        val released = waitForUpOrCancellation() != null
-                        repeatJob.cancel()
-                        if (released && !repeated) currentOnClick()
-                    }
-                }
-            }
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(text = label, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
 private class TerminalUiSession(
     val id: Int,
     val initialCommand: String
@@ -562,8 +346,6 @@ private class TerminalUiSession(
     var title by mutableStateOf(initialCommand)
     var startupError by mutableStateOf<String?>(null)
 
-    val modifierLatch = TerminalModifierLatch()
-    lateinit var terminalView: TerminalView
     lateinit var controller: TerminalController
 
     val displayTitle: String
@@ -572,39 +354,27 @@ private class TerminalUiSession(
 
 private fun createTerminalUiSession(
     id: Int,
-    viewContext: Context,
     controllerContext: Context,
     commandLine: String,
     workingDir: File,
     setup: Boolean,
     typeface: Typeface,
-    textSizeDp: () -> Int,
-    onTextSizeChanged: (Int) -> Unit,
+    textSizeDp: Int,
+    colorScheme: TerminalColorScheme,
     scope: CoroutineScope,
-    colorScheme: ColorScheme,
     onProcessExit: (Int) -> Unit
 ): TerminalUiSession {
     val session = TerminalUiSession(id, commandLine)
-
-    val terminalView = TerminalView(viewContext, null).apply {
-        layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        )
-        setBackgroundColor(colorScheme.surfaceContainer.toArgb())
-        applyTerminalAppearance(textSizeDp(), typeface)
-        isFocusable = true
-        isFocusableInTouchMode = true
-    }
 
     val controller = TerminalController(
         context = controllerContext,
         commandLine = commandLine,
         workingDir = workingDir,
         setup = setup,
-        terminalView = terminalView,
-        modifierLatch = session.modifierLatch,
         scope = scope,
+        initialColorScheme = colorScheme,
+        initialTypeface = typeface,
+        initialTextSizeDp = textSizeDp,
         onTitleChanged = { newTitle ->
             session.startupError = null
             session.title = newTitle.ifBlank { commandLine }
@@ -615,65 +385,6 @@ private fun createTerminalUiSession(
         onProcessExit = onProcessExit
     )
 
-    session.terminalView = terminalView
     session.controller = controller
-
-    terminalView.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-        view.post {
-            controller.startOrResize(textSizeDp(), typeface)
-        }
-    }
-
-    terminalView.setTerminalViewClient(
-        BasicTerminalViewClient(
-            controller = controller,
-            showKeyboard = terminalView::showKeyboard,
-            onZoom = { increase ->
-                val next = (textSizeDp() + if (increase) 1 else -1)
-                    .coerceIn(MinTerminalTextSizeDp, MaxTerminalTextSizeDp)
-                onTextSizeChanged(next)
-            }
-        )
-    )
-
-    terminalView.setOnClickListener {
-        terminalView.showKeyboard()
-    }
-
     return session
 }
-
-private fun FrameLayout.attachSession(
-    session: TerminalUiSession,
-    colorScheme: ColorScheme,
-    textSizeDp: Int,
-    typeface: Typeface
-) {
-    val view = session.terminalView
-    val changedSession = tag != session.id || getChildAt(0) !== view
-
-    setBackgroundColor(colorScheme.surfaceContainer.toArgb())
-    view.setBackgroundColor(colorScheme.surfaceContainer.toArgb())
-
-    if (changedSession) {
-        (view.parent as? ViewGroup)?.removeView(view)
-        removeAllViews()
-        addView(view)
-        tag = session.id
-    }
-
-    session.controller.startOrResize(textSizeDp, typeface)
-
-    if (changedSession) {
-        view.post {
-            view.showKeyboard()
-        }
-    }
-}
-
-private fun TerminalView.showKeyboard() {
-    requestFocus()
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    imm.showSoftInput(this, 0)
-}
-

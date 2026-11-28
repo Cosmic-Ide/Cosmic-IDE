@@ -30,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import io.github.rosemoe.sora.text.Content
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.cosmicide.project.Project
@@ -302,9 +301,12 @@ internal fun GoToLineDialog(lineCount: Int, onDismiss: () -> Unit, onConfirm: (I
 }
 
 @Composable
-internal fun Statistics(content: Content, onDismiss: () -> Unit) {
-    val bytes = content.toString().toByteArray().size
-    val charCount = content.length
+internal fun Statistics(content: CharSequence, onDismiss: () -> Unit) {
+    val text = content.toString()
+    val bytes = text.toByteArray().size
+    val charCount = text.length
+    val lineCount = text.lines().size
+    val wordCount = text.split("\\s+".toRegex()).count { it.isNotBlank() }
 
     AlertDialog(
         onDismissRequest = { onDismiss() },
@@ -325,8 +327,8 @@ internal fun Statistics(content: Content, onDismiss: () -> Unit) {
             ) {
                 StatItem(label = "Byte Count", value = "$bytes")
                 StatItem(label = "Character Count", value = "$charCount")
-                StatItem(label = "Word Count", value = "${content.split(" ").size}")
-                StatItem(label = "Line Count", value = "${content.lineCount}")
+                StatItem(label = "Word Count", value = "$wordCount")
+                StatItem(label = "Line Count", value = "$lineCount")
             }
         },
         confirmButton = {

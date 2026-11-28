@@ -18,7 +18,6 @@
 
 package org.cosmicide.editor.lsp
 
-import io.github.rosemoe.sora.text.Content
 import org.eclipse.lsp4j.FoldingRange
 import org.eclipse.lsp4j.FoldingRangeKind
 
@@ -35,25 +34,23 @@ import org.eclipse.lsp4j.FoldingRangeKind
  */
 object SyntacticFoldingProvider {
 
-    fun computeFoldingRanges(content: Content): List<FoldingRange> {
-        val lineCount = content.lineCount
-        if (lineCount < 2) return emptyList()
+    fun computeFoldingRanges(content: CharSequence): List<FoldingRange> {
+        return computeFoldingRanges(content.lines())
+    }
 
-        val lines = ArrayList<String>(lineCount)
-        for (i in 0 until lineCount) {
-            lines.add(content.getLine(i).toString())
-        }
-
+    fun computeFoldingRanges(lines: List<CharSequence>): List<FoldingRange> {
+        if (lines.size < 2) return emptyList()
+        val strLines = lines.map { it.toString() }
         val ranges = mutableListOf<FoldingRange>()
 
         // 1. Detect comments & docstrings
-        detectCommentsAndDocstrings(lines, ranges)
+        detectCommentsAndDocstrings(strLines, ranges)
 
         // 2. Detect import blocks
-        detectImportBlocks(lines, ranges)
+        detectImportBlocks(strLines, ranges)
 
         // 3. Detect code blocks (braces and python indentation)
-        detectCodeBlocks(lines, ranges)
+        detectCodeBlocks(strLines, ranges)
 
         return ranges.distinctBy { Pair(it.startLine, it.endLine) }
             .sortedWith(compareBy({ it.startLine }, { it.endLine }))

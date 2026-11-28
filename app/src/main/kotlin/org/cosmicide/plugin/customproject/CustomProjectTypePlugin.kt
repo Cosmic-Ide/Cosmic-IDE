@@ -225,7 +225,7 @@ private class CustomProjectCreationProvider(
                 val result = commands.execute(
                     CommandRequest(
                         command = "bash",
-                        arguments = listOf("-lc", configuration.createCommand),
+                        arguments = listOf("-i", "-c", configuration.createCommand),
                         workingDirectory = root,
                         environment = projectEnvironment(root, configuration)
                     )

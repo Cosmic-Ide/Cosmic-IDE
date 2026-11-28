@@ -49,6 +49,48 @@ class LspServerBuilder {
         }
     }
 
+    data class TreeSitterRegistration(
+        val query: String,
+        val extensions: List<String>,
+        val languagePointer: Long = 0L,
+        val languageId: String? = null
+    )
+
+    val treeSitterRegistrations = mutableListOf<TreeSitterRegistration>()
+    val treeSitterHighlightQueries = mutableMapOf<String, String>()
+
+    var treeSitterHighlightQuery: String?
+        get() = treeSitterRegistrations.firstOrNull()?.query
+        set(value) {
+            if (value != null) {
+                treeSitterRegistrations.add(TreeSitterRegistration(value, emptyList()))
+            }
+        }
+    var treeSitterLanguagePointer: Long = 0L
+    var treeSitterLanguageId: String? = null
+
+    fun registerTreeSitter(
+        query: String,
+        vararg extensions: String,
+        languagePointer: Long = 0L,
+        languageId: String? = null
+    ) {
+        require(query.isNotBlank()) { "Tree-sitter query must not be blank" }
+        val extList = extensions.map { it.lowercase().removePrefix(".") }
+        treeSitterRegistrations.add(
+            TreeSitterRegistration(
+                query = query,
+                extensions = extList,
+                languagePointer = languagePointer,
+                languageId = languageId
+            )
+        )
+        for (ext in extList) {
+            treeSitterHighlightQueries[ext] = query
+        }
+        fileExtensions(*extensions)
+    }
+
     fun getGrammarLink(extension: String): String? {
         return grammarMap[extension] ?: grammarMap[extension.lowercase()]
     }
@@ -69,7 +111,30 @@ fun PluginContext.registerLspServer(
     require(builder.command.isNotBlank()) { "LSP command must not be blank" }
     require(builder.fileExtensions.isNotEmpty()) { "LSP server must register at least one file extension" }
 
-    return registerLspServer(
+    val disposables = mutableListOf<Disposable>()
+
+    for (reg in builder.treeSitterRegistrations) {
+        val resolvedLangId = reg.languageId
+            ?: (reg.extensions.firstOrNull() ?: id.removeSuffix(".lsp").substringAfterLast('.'))
+        val targetExtensions = if (reg.extensions.isNotEmpty()) {
+            reg.extensions.toTypedArray()
+        } else {
+            builder.fileExtensions.toTypedArray()
+        }
+        disposables.add(
+            registerTreeSitterGrammar(
+                id = "$id.treesitter.$resolvedLangId",
+                displayName = "$displayName TreeSitter ($resolvedLangId)",
+                languageId = resolvedLangId,
+                highlightQuery = reg.query,
+                languagePointer = reg.languagePointer,
+                priority = builder.priority,
+                fileExtensions = targetExtensions
+            )
+        )
+    }
+
+    val lspDisposable = registerLspServer(
         id = id,
         displayName = displayName,
         fileExtensions = builder.fileExtensions,
@@ -80,11 +145,19 @@ fun PluginContext.registerLspServer(
         },
         grammarLinkProvider = { ext -> builder.getGrammarLink(ext) },
         grammarScopeName = builder.grammarScopeName,
+        treeSitterHighlightQueries = builder.treeSitterHighlightQueries,
         enableInlayHints = builder.enableInlayHints,
         enableSignatureHelp = builder.enableSignatureHelp,
         initializationTimeoutMillis = builder.initializationTimeoutMillis,
         priority = builder.priority
     )
+    disposables.add(lspDisposable)
+
+    return Disposable {
+        for (d in disposables) {
+            d.dispose()
+        }
+    }
 }
 
 /**
@@ -102,6 +175,7 @@ fun PluginContext.registerLspServer(
     },
     grammarLinkProvider: ((extension: String) -> String?)? = null,
     grammarScopeName: String? = null,
+    treeSitterHighlightQueries: Map<String, String> = emptyMap(),
     enableInlayHints: Boolean = true,
     enableSignatureHelp: Boolean = true,
     initializationTimeoutMillis: Int = 120_000,
@@ -122,6 +196,7 @@ fun PluginContext.registerLspServer(
         environmentBuilder = environmentBuilder,
         grammarLinkProvider = grammarLinkProvider,
         grammarScopeName = grammarScopeName,
+        treeSitterHighlightQueries = treeSitterHighlightQueries,
         enableInlayHints = enableInlayHints,
         enableSignatureHelp = enableSignatureHelp,
         initializationTimeoutMillis = initializationTimeoutMillis,
@@ -156,6 +231,7 @@ fun PluginContext.registerLspServer(
     environmentBuilder = environmentBuilder,
     grammarLinkProvider = grammarLink?.let { link -> { _: String -> link } },
     grammarScopeName = grammarScopeName,
+    treeSitterHighlightQueries = emptyMap(),
     enableInlayHints = enableInlayHints,
     enableSignatureHelp = enableSignatureHelp,
     initializationTimeoutMillis = initializationTimeoutMillis,
@@ -171,6 +247,7 @@ private class ProcessLspServerProvider(
     private val environmentBuilder: (LspServerRequest) -> Map<String, String>,
     private val grammarLinkProvider: ((extension: String) -> String?)?,
     private val grammarScopeName: String?,
+    private val treeSitterHighlightQueries: Map<String, String> = emptyMap(),
     private val enableInlayHints: Boolean,
     private val enableSignatureHelp: Boolean,
     private val initializationTimeoutMillis: Int,
@@ -200,6 +277,7 @@ private class ProcessLspServerProvider(
             },
             grammarScopeName = grammarScopeName,
             textMateGrammarLink = grammarLinkProvider?.invoke(request.extension),
+            treeSitterHighlightQueries = treeSitterHighlightQueries,
             enableInlayHints = enableInlayHints,
             enableSignatureHelp = enableSignatureHelp,
             initializationTimeoutMillis = initializationTimeoutMillis
@@ -252,7 +330,15 @@ private class ProcessLspConnection(
         runCatching { running.outputStream.close() }
         runCatching { running.inputStream.close() }
         runCatching { running.errorStream.close() }
-        if (running.isAlive) running.destroy()
+        if (running.isAlive) {
+            val exited = runCatching { running.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+            if (!exited && running.isAlive) {
+                running.destroy()
+                if (runCatching { !running.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(true) && running.isAlive) {
+                    running.destroyForcibly()
+                }
+            }
+        }
     }
 
     private fun drainStderr(stderr: InputStream) {

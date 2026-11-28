@@ -5,39 +5,71 @@
 
 package org.cosmicide.editor
 
+import org.cosmicide.core.editor.syntax.textmate.TextMateGrammar
+import org.cosmicide.core.editor.syntax.textmate.TextMateGrammarRegistry
 import org.cosmicide.plugin.api.Disposable
 import org.cosmicide.plugin.api.PluginContext
 import org.cosmicide.plugin.api.register
 
 /**
- * Helper for contributing a TextMate syntax highlighting grammar for file extensions.
+ * Contributes a compiled [TextMateGrammar] for syntax highlighting.
+ */
+fun PluginContext.registerTextMateGrammar(
+    grammar: TextMateGrammar,
+    displayName: String = grammar.scopeName,
+    priority: Int = 350
+): Disposable {
+    TextMateGrammarRegistry.registerGrammar(grammar)
+
+    val provider = object : TextMateGrammarProvider {
+        override val id: String = grammar.scopeName
+        override val displayName: String = displayName
+        override val fileExtensions: List<String> = grammar.fileTypes
+        override fun getGrammar(): TextMateGrammar = grammar
+    }
+
+    return register(EditorExtensionPoints.TEXTMATE_GRAMMAR_PROVIDER, provider, priority)
+}
+
+/**
+ * Contributes a TextMate syntax highlighting grammar from a JSON string.
  */
 fun PluginContext.registerTextMateGrammar(
     id: String,
     displayName: String,
-    grammarLink: String,
+    grammarJson: String,
     priority: Int = 350,
     vararg fileExtensions: String
 ): Disposable {
     require(id.isNotBlank()) { "Grammar id must not be blank" }
     require(displayName.isNotBlank()) { "Display name must not be blank" }
-    require(grammarLink.isNotBlank()) { "Grammar link must not be blank" }
-    require(fileExtensions.isNotEmpty()) { "At least one file extension must be provided" }
+    require(grammarJson.isNotBlank()) { "Grammar JSON/content must not be blank" }
 
-    val extensionsSet = fileExtensions.map { it.lowercase().removePrefix(".") }.toSet()
+    val extensionsList = if (fileExtensions.isNotEmpty()) {
+        fileExtensions.map { it.lowercase().removePrefix(".") }
+    } else emptyList()
 
-    val provider = object : EditorLanguageProvider {
-        override val id: String = id
-        override val displayName: String = displayName
-
-        override fun supports(request: EditorLanguageRequest): Boolean {
-            return request.file.extension.lowercase() in extensionsSet
-        }
-
-        override fun configure(request: EditorLanguageRequest): Boolean {
-            return true
+    // Dynamically register in TextMateGrammarRegistry
+    runCatching {
+        val grammar = TextMateGrammarRegistry.registerGrammarJson(grammarJson)
+        // If fileExtensions were provided explicitly, register them in registry as well
+        if (extensionsList.isNotEmpty()) {
+            for (ext in extensionsList) {
+                TextMateGrammarRegistry.registerGrammar(
+                    grammar.rawGrammar.copy(fileTypes = grammar.rawGrammar.fileTypes + ext)
+                )
+            }
         }
     }
 
-    return register(EditorExtensionPoints.LANGUAGE_PROVIDER, provider, priority)
+    val provider = object : TextMateGrammarProvider {
+        override val id: String = id
+        override val displayName: String = displayName
+        override val fileExtensions: List<String> = extensionsList
+        override fun getGrammarJson(): String = grammarJson
+    }
+
+    return register(EditorExtensionPoints.TEXTMATE_GRAMMAR_PROVIDER, provider, priority)
 }
+
+

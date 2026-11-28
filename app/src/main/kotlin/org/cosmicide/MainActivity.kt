@@ -28,8 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
-import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
 import org.cosmicide.app.AppContainer
 import org.cosmicide.app.LocalAppContainer
 import org.cosmicide.common.Prefs
@@ -45,7 +43,6 @@ import org.cosmicide.ui.plugin.DeeplinkInstallRequest
 import org.cosmicide.ui.theme.IDETheme
 import org.cosmicide.ui.theme.isDeviceInDarkTheme
 import org.cosmicide.util.PreferenceKeys
-import org.eclipse.tm4e.core.registry.IThemeSource
 
 class MainActivity : ComponentActivity() {
 
@@ -105,43 +102,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadEditorThemes(colorScheme: ColorScheme, darkTheme: Boolean) {
-        val themeRegistry = ThemeRegistry.getInstance()
-
-        arrayOf("darcula.json", "QuietLight.tmTheme.json").forEach { name ->
-            themeRegistry.loadTheme(
-                ThemeModel(
-                    IThemeSource.fromInputStream(
-                        resolveTheme(this, colorScheme, name),
-                        name,
-                        null,
-                    ),
-                    name.substringBefore('.'),
-                ).apply {
-                    isDark = name.substringBefore('.') == "darcula"
-                }
-            )
-        }
-
-        val enabledThemes = CosmicPluginHost
-            .enabledExtensions(EditorExtensionPoints.THEME_PROVIDER)
-            .mapNotNull { provider ->
-                val theme = runCatching { provider.createTheme() }
-                    .onFailure {
-                        Log.w(TAG, "Theme provider ${provider.id} failed to build its theme", it)
-                    }
-                    .getOrNull()
-                theme?.let { provider to it }
-            }
-
-        enabledThemes.forEach { (_, theme) ->
-            runCatching { themeRegistry.loadTheme(theme) }
-                .onFailure {
-                    Log.w(TAG, "Failed to register theme '${theme.name}'", it)
-                }
-        }
-
-        applyEditorThemeSelection(themeRegistry, darkTheme)
-
         LspEditorLanguageProvider.updateColors(colorScheme)
     }
 
@@ -161,16 +121,4 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "MainActivity"
     }
-}
-
-/**
- * Activates the editor theme selected in settings. The automatic option keeps the bundled
- * darcula/Quiet Light themes for the active dark/light mode.
- */
-internal fun applyEditorThemeSelection(themeRegistry: ThemeRegistry, darkTheme: Boolean) {
-    val requested = Prefs.editorTheme
-    val applied =
-        (requested != PreferenceKeys.EDITOR_THEME_AUTO) && themeRegistry.setTheme(requested)
-    if (applied) return
-    themeRegistry.setTheme(if (darkTheme) "darcula" else "QuietLight")
 }

@@ -1,6 +1,6 @@
 package org.cosmicide.editor.lsp
 
-import io.github.rosemoe.sora.text.Content
+import org.cosmicide.core.editor.model.TextBuffer
 import org.cosmicide.editor.navigation.EditorNavigationCoordinator
 import org.cosmicide.editor.navigation.NavigationTarget
 import org.eclipse.lsp4j.Position
@@ -113,22 +113,22 @@ class LspNavigationServiceTest {
 
     @Test
     fun `extracts identifier under cursor correctly`() {
-        val content = Content("val myCustomVariable = 42\nfun calculateTotal(amount: Int) {}")
+        val buffer = TextBuffer("val myCustomVariable = 42\nfun calculateTotal(amount: Int) {}")
 
         // In the middle of 'myCustomVariable' (line 0, col 8)
-        val id1 = content.getIdentifierAt(0, 8)
+        val id1 = buffer.getIdentifierAt(0, 8)
         assertEquals("myCustomVariable", id1)
 
         // At the start of 'calculateTotal' (line 1, col 4)
-        val id2 = content.getIdentifierAt(1, 4)
+        val id2 = buffer.getIdentifierAt(1, 4)
         assertEquals("calculateTotal", id2)
 
         // On whitespace or operator
-        val idWhitespace = content.getIdentifierAt(0, 3) // space after 'val'
+        val idWhitespace = buffer.getIdentifierAt(0, 3) // space after 'val'
         assertNull(idWhitespace)
 
         // Out of bounds
-        assertNull(content.getIdentifierAt(99, 0))
+        assertNull(buffer.getIdentifierAt(99, 0))
     }
 
     @Test
@@ -245,26 +245,26 @@ class LspNavigationServiceTest {
 
     @Test
     fun `applyTextEdits applies multiple edits correctly from end to start`() {
-        val content = Content("val a = 1\nval b = 2\nval c = 3")
+        val buffer = TextBuffer("val a = 1\nval b = 2\nval c = 3")
         // Edit 1: change "val a = 1" to "val a = 10" (line 0, col 8..9 -> "10")
         // Edit 2: change "val c = 3" to "val c = 300" (line 2, col 8..9 -> "300")
         val edits = listOf(
             TextEdit(Range(Position(0, 8), Position(0, 9)), "10"),
             TextEdit(Range(Position(2, 8), Position(2, 9)), "300")
         )
-        LspNavigationService.applyTextEdits(content, edits)
-        assertEquals("val a = 10\nval b = 2\nval c = 300", content.toString())
+        LspNavigationService.applyTextEdits(buffer, edits)
+        assertEquals("val a = 10\nval b = 2\nval c = 300", buffer.getText())
     }
 
     @Test
     fun `applyTextEdits applies range insertion and replacement`() {
-        val content = Content("hello world")
+        val buffer = TextBuffer("hello world")
         val edits = listOf(
             TextEdit(Range(Position(0, 5), Position(0, 5)), ","),
             TextEdit(Range(Position(0, 6), Position(0, 11)), "universe")
         )
-        LspNavigationService.applyTextEdits(content, edits)
-        assertEquals("hello, universe", content.toString())
+        LspNavigationService.applyTextEdits(buffer, edits)
+        assertEquals("hello, universe", buffer.getText())
     }
 
     @Test

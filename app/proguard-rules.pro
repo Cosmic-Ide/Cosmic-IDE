@@ -24,16 +24,6 @@
 
 -keep class com.github.luben.zstd.** { *; }
 
--keepclassmembers class com.termux.view.TerminalView {
-  public void inputCodePoint(int, int, boolean, boolean);
-  public boolean handleKeyCode(int, int);
-}
-
--keepclassmembers class com.termux.view.textselection.TextSelectionCursorController {
-  public java.lang.String getSelectedText();
-  private com.termux.view.TerminalView terminalView;
-}
-
 -dontwarn java.lang.management.ManagementFactory
 -dontwarn java.lang.management.RuntimeMXBean
 -dontwarn org.gradle.internal.impldep.com.google.j2objc.annotations.*

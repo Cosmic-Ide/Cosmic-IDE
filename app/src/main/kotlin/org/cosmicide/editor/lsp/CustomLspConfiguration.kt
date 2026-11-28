@@ -158,13 +158,12 @@ class CustomLspServerProvider(
                     ProcessExecutor.startCommand(
                         context = context,
                         command = "bash",
-                        args = listOf("-c", configuration.startScript),
+                        args = listOf("-i", "-c", configuration.startScript),
                         workingDir = request.project.root,
                         redirectErrorStream = false,
                         environmentOverrides = mapOf(
                             "COSMIC_PROJECT_ROOT" to request.project.root.absolutePath,
                             "COSMIC_FILE" to request.file.absolutePath,
-                            "BASH_ENV" to context.filesDir.resolve("arch/home.bashrc").absolutePath,
                             "APP_FILES_DIR" to context.filesDir.resolve("arch").absolutePath
                         )
                     ).also { streamStderr(configuration.name, it.errorStream) }

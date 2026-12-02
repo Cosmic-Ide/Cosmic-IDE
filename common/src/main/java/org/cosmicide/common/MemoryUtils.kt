@@ -14,32 +14,17 @@ object MemoryUtils {
         get() = getRuntime().freeMemory()
 
     val usedMemory: Long
-        get() = totalMemory - freeMemory
+        get() = (totalMemory - freeMemory).coerceAtLeast(0L)
 
     val availableMemory: Long
-        get() = maxMemory - usedMemory
+        get() = (maxMemory - usedMemory).coerceAtLeast(0L)
 
     val memoryPressureLevel: MemoryPressure
-        get() {
-            val usageRatio = usedMemory.toFloat() / maxMemory
-            return when {
-                usageRatio > 0.9f -> MemoryPressure.CRITICAL
-                usageRatio > 0.75f -> MemoryPressure.HIGH
-                usageRatio > 0.5f -> MemoryPressure.MODERATE
-                else -> MemoryPressure.LOW
-            }
-        }
+        get() = classifyMemoryPressure(usedMemory, maxMemory)
 
     fun recommendedWorkerCount(): Int {
-        val cores = getRuntime().availableProcessors()
-        val memMb = availableMemory / (1024 * 1024)
-
-        return when {
-            memMb < 128 -> 1
-            memMb < 256 -> minOf(2, cores)
-            memMb < 512 -> minOf(4, cores)
-            else -> minOf(cores, 8)
-        }
+        val cores = getRuntime().availableProcessors().coerceAtLeast(1)
+        return computeRecommendedWorkerCount(cores, availableMemory)
     }
 
     fun recommendedIOThreads(): Int {
@@ -48,6 +33,28 @@ object MemoryUtils {
     }
 
     fun isLowMemory(): Boolean = memoryPressureLevel.ordinal >= MemoryPressure.HIGH.ordinal
+
+    internal fun classifyMemoryPressure(usedBytes: Long, maxBytes: Long): MemoryPressure {
+        if (maxBytes <= 0L) return MemoryPressure.LOW
+        val usageRatio = usedBytes.coerceAtLeast(0L).toFloat() / maxBytes.toFloat()
+        return when {
+            usageRatio > 0.9f -> MemoryPressure.CRITICAL
+            usageRatio > 0.75f -> MemoryPressure.HIGH
+            usageRatio > 0.5f -> MemoryPressure.MODERATE
+            else -> MemoryPressure.LOW
+        }
+    }
+
+    internal fun computeRecommendedWorkerCount(cores: Int, availableBytes: Long): Int {
+        val safeCores = cores.coerceAtLeast(1)
+        val memMb = availableBytes.coerceAtLeast(0L) / (1024L * 1024L)
+        return when {
+            memMb < 128L -> 1
+            memMb < 256L -> minOf(2, safeCores)
+            memMb < 512L -> minOf(4, safeCores)
+            else -> minOf(safeCores, 8)
+        }
+    }
 
     enum class MemoryPressure {
         LOW,

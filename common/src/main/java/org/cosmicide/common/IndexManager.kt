@@ -1,17 +1,29 @@
 package org.cosmicide.common
 
 import android.content.Context
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 object IndexManager {
 
-    private lateinit var store: DiskIndexStore
+    @Volatile
+    private var store: DiskIndexStore? = null
     private val cache = BlockCache(maxBlocks = 512)
     private val activeSegments = ConcurrentHashMap<String, DiskIndexSegment>()
+
+    private fun requireStore(): DiskIndexStore = checkNotNull(store) {
+        "IndexManager.init(context) must be called before using IndexManager"
+    }
 
     fun init(context: Context) {
         val cacheDir = context.cacheDir.resolve("index-cache").apply { mkdirs() }
         store = DiskIndexStore(cacheDir)
+    }
+
+    internal fun initForTesting(storeDir: File) {
+        shutdown()
+        storeDir.mkdirs()
+        store = DiskIndexStore(storeDir)
     }
 
     fun getOrBuildIndex(
@@ -19,13 +31,11 @@ object IndexManager {
         indexType: String,
         builder: () -> ByteArray
     ): DiskIndexSegment {
+        val currentStore = requireStore()
         val key = "$projectKey:$indexType"
-
-        activeSegments[key]?.let { return it }
-
-        val segment = store.getOrCreateSegment(key, builder)
-        activeSegments[key] = segment
-        return segment
+        return activeSegments.computeIfAbsent(key) {
+            currentStore.getOrCreateSegment(key, builder)
+        }
     }
 
     fun readCached(key: String, blockOffset: Long, blockLength: Int): ByteArray {
@@ -39,22 +49,30 @@ object IndexManager {
     fun invalidateProject(projectKey: String) {
         val prefix = "$projectKey:"
         activeSegments.keys.filter { it.startsWith(prefix) }.forEach { key ->
-            activeSegments[key]?.close()
-            activeSegments.remove(key)
-            store.invalidate(key)
+            activeSegments.remove(key)?.close()
+            store?.invalidate(key)
         }
+        cache.invalidatePrefix(prefix)
     }
 
     fun invalidateAll() {
-        activeSegments.values.forEach { it.close() }
-        activeSegments.clear()
+        val iterator = activeSegments.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            iterator.remove()
+            entry.value.close()
+        }
         cache.clear()
-        store.clear()
+        store?.clear()
     }
 
     fun shutdown() {
-        activeSegments.values.forEach { it.close() }
-        activeSegments.clear()
+        val iterator = activeSegments.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            iterator.remove()
+            entry.value.close()
+        }
         cache.clear()
     }
 }

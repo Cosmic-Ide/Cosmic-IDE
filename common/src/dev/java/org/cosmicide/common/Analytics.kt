@@ -9,68 +9,40 @@ package org.cosmicide.common
 
 import android.content.Context
 import android.os.Bundle
-import android.util.Log
-
-//import com.google.firebase.FirebaseApp
-//import com.google.firebase.analytics.ktx.analytics
-//import com.google.firebase.ktx.Firebase
 
 object Analytics {
 
+    @Volatile
     private var isAnalyticsCollectionEnabled = true
 
-//    private val analytics by lazy { Firebase.analytics }
-
     @JvmStatic
-    fun init(context: Context) {
-//        FirebaseApp.initializeApp(context)
+    fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
-    fun logEvent(event: String, value: Any) {
-//        if (!isAnalyticsCollectionEnabled) return
-//        Log.d("Analytics", "Logging event: $event")
-//
-//        try {
-//            analytics.logEvent(event, Bundle().apply {
-//                putString("value", value.toString())
-//            })
-//        } catch (e: Exception) {
-//            e.printStackTrace()
-//        }
+    fun logEvent(
+        @Suppress("UNUSED_PARAMETER") event: String,
+        @Suppress("UNUSED_PARAMETER") value: Any
+    ) {
+        if (!isAnalyticsCollectionEnabled) return
     }
 
-    fun logEvent(event: String, bundle: Bundle) {
-//        if (!isAnalyticsCollectionEnabled) return
-//        Log.d("Analytics", "Logging event: $event")
-//
-//        try {
-//            analytics.logEvent(event, bundle)
-//        } catch (e: Exception) {
-//            e.printStackTrace()
-//        }
+    fun logEvent(
+        @Suppress("UNUSED_PARAMETER") event: String,
+        @Suppress("UNUSED_PARAMETER") bundle: Bundle
+    ) {
+        if (!isAnalyticsCollectionEnabled) return
     }
 
     @JvmStatic
-    fun logEvent(event: String, vararg pairs: Pair<String, String>) {
-//        if (!isAnalyticsCollectionEnabled) return
-//
-//        try {
-//            val bundle = Bundle()
-//            for (pair in pairs) {
-//                bundle.putString(pair.first, pair.second)
-//            }
-//            logEvent(event, bundle)
-//        } catch (e: Exception) {
-//            e.printStackTrace()
-//        }
+    fun logEvent(
+        @Suppress("UNUSED_PARAMETER") event: String,
+        @Suppress("UNUSED_PARAMETER") vararg pairs: Pair<String, String>
+    ) {
+        if (!isAnalyticsCollectionEnabled) return
     }
 
     @JvmStatic
     fun setAnalyticsCollectionEnabled(enabled: Boolean) {
-//        try {
-//            isAnalyticsCollectionEnabled = enabled
-//        } catch (e: Exception) {
-//            e.printStackTrace()
-//        }
+        isAnalyticsCollectionEnabled = enabled
     }
 }

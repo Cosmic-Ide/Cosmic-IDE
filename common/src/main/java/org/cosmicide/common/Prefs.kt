@@ -16,19 +16,74 @@ import android.os.Build
  */
 object Prefs {
 
-    private lateinit var prefs: SharedPreferences
+    const val KEY_THEME_MODE = "theme_mode"
+    const val KEY_DYNAMIC_COLOR = "dynamic_color"
+    const val KEY_AUTO_SAVE_ENABLED = "auto_save_enabled"
+    const val KEY_CODE_ACCESSORY_BAR_ENABLED = "code_accessory_bar_enabled"
+    const val KEY_EDITOR_SHOW_STATUS_BAR = "editor_show_status_bar"
+
+    const val THEME_MODE_SYSTEM = "system"
+    const val THEME_MODE_LIGHT = "light"
+    const val THEME_MODE_DARK = "dark"
+
+    @Volatile
+    private var sharedPreferences: SharedPreferences? = null
+
+    private val prefs: SharedPreferences
+        get() = checkNotNull(sharedPreferences) {
+            "Prefs.init(context) must be called before accessing preferences"
+        }
 
     /**
      * Initializes shared preferences.
      * @param context The context of the application.
      */
     fun init(context: Context) {
-        prefs =
-            context.getSharedPreferences(context.packageName + "_preferences", Context.MODE_PRIVATE)
+        val appContext = context.applicationContext ?: context
+        sharedPreferences =
+            appContext.getSharedPreferences(appContext.packageName + "_preferences", Context.MODE_PRIVATE)
+    }
+
+    internal fun initForTesting(preferences: SharedPreferences) {
+        sharedPreferences = preferences
+    }
+
+    internal fun resetForTesting() {
+        sharedPreferences = null
     }
 
     val appTheme: String
         get() = prefs.getString("app_theme", "auto") ?: "auto"
+
+    var themeMode: String
+        get() = normalizeThemeMode(prefs.getString(KEY_THEME_MODE, THEME_MODE_SYSTEM))
+        set(value) {
+            prefs.edit().putString(KEY_THEME_MODE, normalizeThemeMode(value)).apply()
+        }
+
+    var dynamicColor: Boolean
+        get() = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, value).apply()
+        }
+
+    var autoSaveEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SAVE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_SAVE_ENABLED, value).apply()
+        }
+
+    var codeAccessoryBarEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CODE_ACCESSORY_BAR_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CODE_ACCESSORY_BAR_ENABLED, value).apply()
+        }
+
+    var editorShowStatusBar: Boolean
+        get() = prefs.getBoolean(KEY_EDITOR_SHOW_STATUS_BAR, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_EDITOR_SHOW_STATUS_BAR, value).apply()
+        }
 
     val stickyScroll: Boolean
         get() = prefs.getBoolean("sticky_scroll", false)
@@ -96,10 +151,16 @@ object Prefs {
         }
 
     val clientName: String
-        get() = prefs.getString("client_name", null)?.replace(" ", "") ?: Build.ID
+        get() = prefs.getString("client_name", null)?.replace(" ", "") ?: Build.ID ?: "unknown"
 
     val isCustomComposeEditor: Boolean
         get() = true
+}
+
+internal fun normalizeThemeMode(value: String?): String = when (value?.trim()?.lowercase()) {
+    Prefs.THEME_MODE_LIGHT -> Prefs.THEME_MODE_LIGHT
+    Prefs.THEME_MODE_DARK -> Prefs.THEME_MODE_DARK
+    else -> Prefs.THEME_MODE_SYSTEM
 }
 
 internal fun parseIntPreference(value: String?, default: Int): Int =

@@ -13,6 +13,7 @@ object Analytics {
     fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
+    @Volatile
     private var isAnalyticsCollectionEnabled = true
 
     fun logEvent(
@@ -20,8 +21,6 @@ object Analytics {
         @Suppress("UNUSED_PARAMETER") value: Any
     ) {
         if (!isAnalyticsCollectionEnabled) return
-
-        // log event
     }
 
     @JvmStatic
@@ -30,16 +29,10 @@ object Analytics {
         @Suppress("UNUSED_PARAMETER") vararg pairs: Pair<String, String>
     ) {
         if (!isAnalyticsCollectionEnabled) return
-
-        // log event
     }
 
     @JvmStatic
     fun setAnalyticsCollectionEnabled(enabled: Boolean) {
-        try {
-            isAnalyticsCollectionEnabled = enabled
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        isAnalyticsCollectionEnabled = enabled
     }
 }

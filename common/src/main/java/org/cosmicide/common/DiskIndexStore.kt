@@ -1,11 +1,17 @@
 package org.cosmicide.common
 
+import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Locale
 
 class DiskIndexStore(private val storeDir: File) {
 
@@ -18,14 +24,17 @@ class DiskIndexStore(private val storeDir: File) {
         val segmentFile = storeDir.resolve("$hash.idx")
         val metaFile = storeDir.resolve("$hash.meta")
 
-        if (segmentFile.exists() && metaFile.exists()) {
-            val size = metaFile.readText().trim().toLongOrNull() ?: 0L
-            return DiskIndexSegment(segmentFile, size)
+        if (segmentFile.isFile && metaFile.isFile) {
+            val size = runCatching { metaFile.readText().trim().toLongOrNull() }.getOrNull()
+            if (size != null && size >= 0L && segmentFile.length() == size) {
+                return DiskIndexSegment(segmentFile, size)
+            }
         }
 
+        storeDir.mkdirs()
         val data = builder()
         writeAtomic(segmentFile, data)
-        metaFile.writeText(data.size.toString())
+        writeAtomic(metaFile, data.size.toString().toByteArray(Charsets.UTF_8))
 
         return DiskIndexSegment(segmentFile, data.size.toLong())
     }
@@ -41,10 +50,27 @@ class DiskIndexStore(private val storeDir: File) {
     }
 
     private fun writeAtomic(file: File, data: ByteArray) {
-        val temp = File.createTempFile(file.name, ".tmp", file.parentFile)
+        val parent = file.parentFile ?: storeDir
+        parent.mkdirs()
+        val temp = File.createTempFile(file.name, ".tmp", parent)
         try {
             temp.writeBytes(data)
-            temp.renameTo(file)
+            try {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (e: IOException) {
+            throw e
         } finally {
             if (temp.exists()) temp.delete()
         }
@@ -53,31 +79,60 @@ class DiskIndexStore(private val storeDir: File) {
     private fun sha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         return digest.digest(input.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.US, it) }
     }
 }
 
 class DiskIndexSegment(
     private val file: File,
     val size: Long
-) {
-    private val raf: RandomAccessFile by lazy { RandomAccessFile(file, "r") }
-    private val channel: FileChannel by lazy { raf.channel }
+) : Closeable {
+    private var raf: RandomAccessFile? = null
+    private var channel: FileChannel? = null
+    private var closed = false
 
     @Volatile
     private var mappedBuffer: MappedByteBuffer? = null
 
+    private fun ensureChannelLocked(): FileChannel {
+        check(!closed) { "DiskIndexSegment is closed" }
+        channel?.let { return it }
+        val openedRaf = RandomAccessFile(file, "r")
+        val openedChannel = openedRaf.channel
+        raf = openedRaf
+        channel = openedChannel
+        return openedChannel
+    }
+
     fun readBlock(offset: Long, length: Int): ByteArray {
+        require(offset >= 0L) { "offset must be non-negative" }
+        require(length >= 0) { "length must be non-negative" }
+        if (length == 0) return ByteArray(0)
+
         val buf = ByteArray(length)
-        synchronized(this) {
-            channel.read(ByteBuffer.wrap(buf), offset)
+        val totalRead = synchronized(this) {
+            val ch = ensureChannelLocked()
+            val wrapper = ByteBuffer.wrap(buf)
+            var position = offset
+            var readSoFar = 0
+            while (readSoFar < length) {
+                val n = ch.read(wrapper, position)
+                if (n <= 0) break
+                readSoFar += n
+                position += n
+            }
+            readSoFar
         }
-        return buf
+        return if (totalRead == length) buf else buf.copyOf(totalRead)
     }
 
     fun map(): MappedByteBuffer {
-        return mappedBuffer ?: synchronized(this) {
-            mappedBuffer ?: channel.map(
+        mappedBuffer?.let { buffer ->
+            if (!closed) return buffer
+        }
+        return synchronized(this) {
+            check(!closed) { "DiskIndexSegment is closed" }
+            mappedBuffer ?: ensureChannelLocked().map(
                 FileChannel.MapMode.READ_ONLY,
                 0,
                 size
@@ -85,12 +140,15 @@ class DiskIndexSegment(
         }
     }
 
-    fun close() {
+    override fun close() {
         synchronized(this) {
-            mappedBuffer?.force()
+            if (closed) return
+            closed = true
             mappedBuffer = null
-            channel.close()
-            raf.close()
+            runCatching { channel?.close() }
+            runCatching { raf?.close() }
+            channel = null
+            raf = null
         }
     }
 }

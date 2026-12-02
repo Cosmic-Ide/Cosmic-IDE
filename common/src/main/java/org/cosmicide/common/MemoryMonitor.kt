@@ -7,39 +7,64 @@ class MemoryMonitor(
     private val intervalMs: Long = 5000L,
     private val onMemoryPressureChanged: (MemoryUtils.MemoryPressure) -> Unit
 ) {
+    init {
+        require(intervalMs > 0L) { "intervalMs must be positive" }
+    }
+
+    private val lock = Any()
     private var monitorThread: HandlerThread? = null
     private var handler: Handler? = null
+
+    @Volatile
     private var lastPressure = MemoryUtils.MemoryPressure.LOW
+
+    @Volatile
     private var running = false
 
     fun start() {
-        if (running) return
-        running = true
+        synchronized(lock) {
+            if (running) return
+            running = true
 
-        monitorThread = HandlerThread("cosmic-memory-monitor").apply { start() }
-        handler = Handler(monitorThread!!.looper)
-
-        handler?.post(object : Runnable {
-            override fun run() {
-                if (!running) return
-
-                val currentPressure = MemoryUtils.memoryPressureLevel
-                if (currentPressure != lastPressure) {
-                    lastPressure = currentPressure
-                    onMemoryPressureChanged(currentPressure)
-                }
-
-                handler?.postDelayed(this, intervalMs)
+            val thread = HandlerThread("cosmic-memory-monitor").apply { start() }
+            val looper = thread.looper
+            if (looper == null) {
+                thread.quitSafely()
+                running = false
+                return
             }
-        })
+            val currentHandler = Handler(looper)
+            monitorThread = thread
+            handler = currentHandler
+
+            currentHandler.post(object : Runnable {
+                override fun run() {
+                    if (!running) return
+
+                    val currentPressure = MemoryUtils.memoryPressureLevel
+                    if (currentPressure != lastPressure) {
+                        lastPressure = currentPressure
+                        onMemoryPressureChanged(currentPressure)
+                    }
+
+                    synchronized(lock) {
+                        if (running && handler === currentHandler) {
+                            currentHandler.postDelayed(this, intervalMs)
+                        }
+                    }
+                }
+            })
+        }
     }
 
     fun stop() {
-        running = false
-        handler?.removeCallbacksAndMessages(null)
-        monitorThread?.quitSafely()
-        monitorThread = null
-        handler = null
+        synchronized(lock) {
+            running = false
+            handler?.removeCallbacksAndMessages(null)
+            monitorThread?.quitSafely()
+            monitorThread = null
+            handler = null
+        }
     }
 
     val currentPressure: MemoryUtils.MemoryPressure

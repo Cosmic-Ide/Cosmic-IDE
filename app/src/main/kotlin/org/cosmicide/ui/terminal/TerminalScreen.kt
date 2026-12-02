@@ -10,13 +10,12 @@ package org.cosmicide.ui.terminal
 import android.content.Context
 import android.graphics.Typeface
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +28,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -63,12 +64,13 @@ import org.cosmicide.core.terminal.model.TerminalColorScheme
 import org.cosmicide.core.terminal.ui.TerminalDefaults
 import org.cosmicide.core.terminal.ui.TerminalExtraKeysBar
 import org.cosmicide.core.terminal.ui.TerminalView
+import org.cosmicide.ui.theme.LocalDarkTheme
 import java.io.File
 
 @Composable
 fun TerminalScreen(
     onNavigateBack: () -> Unit,
-    initialCommand: String = "bash -i",
+    initialCommand: String = "bash -l +m",
     workingDir: File? = null,
     setup: Boolean = false,
     terminalTextSizeDp: Int = 14,
@@ -79,7 +81,7 @@ fun TerminalScreen(
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val terminalColorScheme = remember(colorScheme, isDark) {
         createTerminalColorScheme(isDark, colorScheme)
     }
@@ -93,8 +95,8 @@ fun TerminalScreen(
         mutableIntStateOf(
             terminalTextSizeDp.coerceIn(
                 TerminalDefaults.MIN_TEXT_SIZE_DP,
-                TerminalDefaults.MAX_TEXT_SIZE_DP
-            )
+                TerminalDefaults.MAX_TEXT_SIZE_DP,
+            ),
         )
     }
     var nextSessionId by remember { mutableIntStateOf(2) }
@@ -110,7 +112,7 @@ fun TerminalScreen(
             textSizeDp = currentTextSizeDp,
             colorScheme = terminalColorScheme,
             scope = scope,
-            onProcessExit = onProcessExit
+            onProcessExit = onProcessExit,
         )
     }
 
@@ -142,7 +144,7 @@ fun TerminalScreen(
 
         if (wasActive) {
             activeSessionId = sessions[
-                removedIndex.coerceIn(0, sessions.lastIndex)
+                removedIndex.coerceIn(0, sessions.lastIndex),
             ].id
         }
     }
@@ -158,7 +160,7 @@ fun TerminalScreen(
             session.controller.updateAppearance(
                 colorScheme = terminalColorScheme,
                 textSizeDp = currentTextSizeDp,
-                typeface = terminalTypeface
+                typeface = terminalTypeface,
             )
         }
     }
@@ -178,7 +180,7 @@ fun TerminalScreen(
                     sessions = sessions,
                     activeSessionId = activeSession?.id,
                     onSelect = { activeSessionId = it.id },
-                    onClose = ::closeSession
+                    onClose = ::closeSession,
                 )
             }
         },
@@ -189,10 +191,10 @@ fun TerminalScreen(
                 modifier = Modifier
                     .imePadding()
                     .navigationBarsPadding()
-                    .padding(2.dp)
+                    .padding(2.dp),
             )
         },
-        containerColor = MaterialTheme.colorScheme.surfaceContainer
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { padding ->
         if (activeSession != null) {
             key(activeSession.id) {
@@ -202,19 +204,20 @@ fun TerminalScreen(
                     onTextSizeChange = { nextSize ->
                         currentTextSizeDp = nextSize.coerceIn(
                             TerminalDefaults.MIN_TEXT_SIZE_DP,
-                            TerminalDefaults.MAX_TEXT_SIZE_DP
+                            TerminalDefaults.MAX_TEXT_SIZE_DP,
                         )
                     },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
-                        .padding(8.dp, 8.dp, 8.dp, 2.dp)
+                        .padding(8.dp, 8.dp, 8.dp, 2.dp),
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TerminalTopBar(
     title: String,
@@ -228,58 +231,65 @@ private fun TerminalTopBar(
             Column {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "$sessionCount terminal ${if (sessionCount == 1) "session" else "sessions"}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         navigationIcon = {
-            IconButton(onClick = onNavigateBack) {
+            IconButton(
+                onClick = onNavigateBack,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back"
+                    contentDescription = "Back",
                 )
             }
         },
         actions = {
-            IconButton(onClick = onAddSession) {
+            IconButton(
+                onClick = onAddSession,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = "New terminal session"
+                    contentDescription = "New terminal session",
                 )
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = colorScheme.surfaceContainer
-        )
+            containerColor = colorScheme.surfaceContainer,
+        ),
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TerminalSessionSwitcher(
     sessions: List<TerminalUiSession>,
     activeSessionId: Int?,
     onSelect: (TerminalUiSession) -> Unit,
-    onClose: (TerminalUiSession) -> Unit
+    onClose: (TerminalUiSession) -> Unit,
 ) {
     val scrollState = rememberScrollState()
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 1.dp
+        tonalElevation = 1.dp,
     ) {
         Row(
             modifier = Modifier
                 .horizontalScroll(scrollState)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             sessions.forEachIndexed { index, session ->
                 val selected = session.id == activeSessionId
@@ -295,41 +305,40 @@ private fun TerminalSessionSwitcher(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    shape = MaterialTheme.shapes.medium
+                    shape = MaterialTheme.shapes.large,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = { onSelect(session) },
                             modifier = Modifier
-                                .height(36.dp)
+                                .heightIn(min = 48.dp)
                                 .widthIn(min = 76.dp, max = 180.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
                             shapes = ButtonDefaults.shapes(),
                             colors = ButtonDefaults.textButtonColors(
                                 contentColor = if (selected) {
                                     MaterialTheme.colorScheme.onSecondaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
+                                },
+                            ),
                         ) {
                             Text(
                                 text = "${index + 1}  ${session.displayTitle}",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
 
                         IconButton(
                             onClick = { onClose(session) },
                             shapes = IconButtonDefaults.shapes(),
-                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close session ${index + 1}",
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -341,7 +350,7 @@ private fun TerminalSessionSwitcher(
 
 private class TerminalUiSession(
     val id: Int,
-    val initialCommand: String
+    val initialCommand: String,
 ) {
     var title by mutableStateOf(initialCommand)
     var startupError by mutableStateOf<String?>(null)
@@ -362,7 +371,7 @@ private fun createTerminalUiSession(
     textSizeDp: Int,
     colorScheme: TerminalColorScheme,
     scope: CoroutineScope,
-    onProcessExit: (Int) -> Unit
+    onProcessExit: (Int) -> Unit,
 ): TerminalUiSession {
     val session = TerminalUiSession(id, commandLine)
 
@@ -382,7 +391,7 @@ private fun createTerminalUiSession(
         onFailure = { error ->
             session.startupError = "Terminal fault: ${error.message.orEmpty()}"
         },
-        onProcessExit = onProcessExit
+        onProcessExit = onProcessExit,
     )
 
     session.controller = controller

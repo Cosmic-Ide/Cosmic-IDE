@@ -1,5 +1,7 @@
 package org.cosmicide.ui.editor
 
+import java.io.File
+
 internal data class EditorToolWindowSessionState(
     val selectedTabId: String = SyncToolWindowTabId,
     val buildSessions: List<EditorBuildSession> = emptyList(),
@@ -13,13 +15,17 @@ internal data class EditorToolWindowSessionState(
     fun openTerminal(
         title: String,
         command: String,
-        arguments: List<String>?
+        arguments: List<String>?,
+        workingDirectory: File? = null,
+        environment: Map<String, String> = emptyMap(),
     ): EditorToolWindowSessionState {
         val session = EditorBuildSession(
             id = nextBuildSessionId + 1,
             task = title,
             command = command,
-            arguments = arguments
+            arguments = arguments,
+            workingDirectory = workingDirectory,
+            environment = environment,
         )
         return copy(
             selectedTabId = session.tabId,

@@ -70,15 +70,19 @@ fun resolveEditorTheme(
 
     val contents = themeStream.bufferedReader().readText()
     val json = gson.fromJson(contents, Map::class.java)
-    val settingsList = json["settings"] as? List<Map<String, Any>>
-    val globalSettings = settingsList?.firstOrNull()?.get("settings") as? Map<String, String> ?: emptyMap()
+    val globalSettings = (json["settings"] as? List<*>)
+        ?.firstOrNull()
+        ?.let { it as? Map<*, *> }
+        ?.get("settings") as? Map<*, *>
 
-    val background = parseHexColor(globalSettings["background"], colorScheme.surfaceContainer)
-    val foreground = parseHexColor(globalSettings["foreground"], colorScheme.onSecondaryContainer)
-    val caret = parseHexColor(globalSettings["caret"], colorScheme.primary)
-    val selection = parseHexColor(globalSettings["selection"], colorScheme.secondaryContainer.copy(alpha = 0.5f))
-    val lineHighlight = parseHexColor(globalSettings["lineHighlight"], colorScheme.primaryContainer.copy(alpha = 0.25f))
-    val blockLineColor = parseHexColor(globalSettings["blockLineColor"], colorScheme.primary.copy(alpha = 0.25f))
+    fun setting(name: String): String? = globalSettings?.get(name) as? String
+
+    val background = parseHexColor(setting("background"), colorScheme.surfaceContainer)
+    val foreground = parseHexColor(setting("foreground"), colorScheme.onSecondaryContainer)
+    val caret = parseHexColor(setting("caret"), colorScheme.primary)
+    val selection = parseHexColor(setting("selection"), colorScheme.secondaryContainer.copy(alpha = 0.5f))
+    val lineHighlight = parseHexColor(setting("lineHighlight"), colorScheme.primaryContainer.copy(alpha = 0.25f))
+    val blockLineColor = parseHexColor(setting("blockLineColor"), colorScheme.primary.copy(alpha = 0.25f))
 
     val gutterBackground = if (isDark) colorScheme.surfaceContainerLow else colorScheme.surfaceContainerHigh
     val gutterText = colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
@@ -94,7 +98,7 @@ fun resolveEditorTheme(
         currentLineBackground = lineHighlight,
         selectionColor = selection,
         cursorColor = caret,
-        indentGuideColor = blockLineColor,
+        indentGuideColor = colorScheme.outlineVariant.copy(alpha = 0.45f),
         bracketMatchColor = colorScheme.primaryContainer,
         foldChevronColor = colorScheme.primary,
         textStyle = TextStyle(

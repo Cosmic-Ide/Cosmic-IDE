@@ -54,6 +54,39 @@ class ProjectTreeFileOperationsTest {
         }
     }
 
+    @Test
+    fun `duplicates moves and creates templated classes with inferred package`() = withProject { root, operations ->
+        val pkgDir = File(root, "src/main/kotlin/com/example/demo").apply { mkdirs() }
+        val pkg = operations.inferPackageName(pkgDir)
+        assertEquals("com.example.demo", pkg)
+
+        val created = operations.createWithTemplate(
+            parentDirectory = pkgDir,
+            name = "Greeter",
+            suffix = ".kt",
+            templateContent = ProjectTreeFileOperations.kotlinClassTemplate("Greeter", pkg)
+        )
+        assertTrue(created.readText().contains("package com.example.demo"))
+        assertTrue(created.readText().contains("class Greeter"))
+
+        val dup1 = operations.duplicate(created)
+        assertEquals("Greeter_copy.kt", dup1.name)
+        val dup2 = operations.duplicate(created)
+        assertEquals("Greeter_copy_2.kt", dup2.name)
+
+        val targetDir = operations.create(root, "moved", directory = true)
+        val moved = operations.move(dup1, targetDir)
+        assertEquals(File(targetDir, "Greeter_copy.kt").canonicalFile, moved.canonicalFile)
+        assertFalse(dup1.exists())
+        assertTrue(moved.exists())
+
+        // Cannot move directory into itself
+        val childDir = operations.create(targetDir, "sub", directory = true)
+        assertThrows(IllegalArgumentException::class.java) {
+            operations.move(targetDir, childDir)
+        }
+    }
+
     private fun withProject(block: (File, ProjectTreeFileOperations) -> Unit) {
         val root = Files.createTempDirectory("cosmic-project").toFile()
         try {

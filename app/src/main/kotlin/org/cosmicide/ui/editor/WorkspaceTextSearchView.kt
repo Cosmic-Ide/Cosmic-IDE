@@ -1,36 +1,46 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.editor
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,26 +49,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import org.cosmicide.project.Project
+import org.cosmicide.ui.components.AppDialog
+import org.cosmicide.ui.components.EmptyStateView
+import org.cosmicide.ui.components.AppLoadingIndicator
+import org.cosmicide.ui.components.SearchInputBar
+import org.cosmicide.ui.theme.CodeTypography
+import org.cosmicide.ui.theme.LocalCosmicSemanticColors
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -82,9 +92,19 @@ data class FileSearchResult(
 fun WorkspaceTextSearchView(
     project: Project,
     onNavigate: (file: File, line: Int, column: Int, length: Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    openBuffersProvider: () -> Map<File, String> = { emptyMap() },
+    onReplaceOpenBuffer: ((File, String) -> Unit)? = null,
+    onReplaceCompleted: ((ProjectReplaceSummary) -> Unit)? = null,
 ) {
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
+    var replaceText by remember { mutableStateOf("") }
+    var showReplace by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
+    var includeGlob by remember { mutableStateOf("") }
+    var excludeGlob by remember { mutableStateOf("") }
+
     var caseSensitive by remember { mutableStateOf(false) }
     var wholeWord by remember { mutableStateOf(false) }
     var isRegex by remember { mutableStateOf(false) }
@@ -93,13 +113,23 @@ fun WorkspaceTextSearchView(
     var totalMatchesCount by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var confirmReplaceAll by remember { mutableStateOf(false) }
+    var searchTrigger by remember { mutableIntStateOf(0) }
 
-    // Map of file path to collapsed state
     val collapsedFiles = remember { mutableStateMapOf<String, Boolean>() }
 
-    LaunchedEffect(query, caseSensitive, wholeWord, isRegex, project.root.absolutePath) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
+    val searchOptions = remember(caseSensitive, wholeWord, isRegex, includeGlob, excludeGlob) {
+        ProjectSearchOptions(
+            caseSensitive = caseSensitive,
+            wholeWord = wholeWord,
+            isRegex = isRegex,
+            includeGlob = includeGlob,
+            excludeGlob = excludeGlob
+        )
+    }
+
+    LaunchedEffect(query, searchOptions, project.root.absolutePath, searchTrigger) {
+        if (query.isEmpty()) {
             results = emptyList()
             totalMatchesCount = 0
             isLoading = false
@@ -107,26 +137,24 @@ fun WorkspaceTextSearchView(
             return@LaunchedEffect
         }
 
-        // Debounce input to prevent churning file IO and recompositions on every keystroke
-        delay(300.milliseconds)
+        delay(250.milliseconds)
         isLoading = true
         searchError = null
         results = emptyList()
         totalMatchesCount = 0
 
         try {
-            searchProjectStreaming(
+            ProjectSearchEngine.searchStreaming(
                 projectRoot = project.root,
                 query = query,
-                caseSensitive = caseSensitive,
-                wholeWord = wholeWord,
-                isRegex = isRegex
+                options = searchOptions,
+                openBuffers = openBuffersProvider()
             ).collect { batch ->
                 results = batch
                 totalMatchesCount = batch.sumOf { it.matches.size }
             }
         } catch (e: Exception) {
-            searchError = e.message
+            searchError = e.message ?: "Invalid search pattern"
         } finally {
             isLoading = false
         }
@@ -135,104 +163,133 @@ fun WorkspaceTextSearchView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        TextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            placeholder = {
-                Text(
-                    text = "Find in all files...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Clear,
-                            contentDescription = "Clear",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+        SearchInputBar(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = "Find in all files…",
+            trailingContent = {
+                IconButton(
+                    onClick = { showReplace = !showReplace },
+                    shapes = IconButtonDefaults.shapes()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FindReplace,
+                        contentDescription = "Toggle Replace",
+                        tint = if (showReplace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            },
-            singleLine = true,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = MaterialTheme.colorScheme.primary
-            ),
-            shape = RoundedCornerShape(16.dp)
+                IconButton(
+                    onClick = { showFilters = !showFilters },
+                    shapes = IconButtonDefaults.shapes()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FilterList,
+                        contentDescription = "Toggle file filters",
+                        tint = if (showFilters || includeGlob.isNotBlank() || excludeGlob.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
         )
 
-        // Filter chips row
+        AnimatedVisibility(visible = showReplace) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = replaceText,
+                    onValueChange = { replaceText = it },
+                    placeholder = { Text("Replace with…") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = { confirmReplaceAll = true },
+                    enabled = results.isNotEmpty() && !isLoading && searchError == null,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Replace All")
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showFilters) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = includeGlob,
+                    onValueChange = { includeGlob = it },
+                    label = { Text("Include files (e.g. *.kt, src/**)") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = excludeGlob,
+                    onValueChange = { excludeGlob = it },
+                    label = { Text("Exclude files (e.g. *Test.kt)") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp, vertical = 2.dp),
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilterChip(
                 selected = caseSensitive,
                 onClick = { caseSensitive = !caseSensitive },
-                label = { Text("Aa", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
-                shape = RoundedCornerShape(8.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
-                modifier = Modifier.height(28.dp)
+                label = { Text("Aa") }
             )
             FilterChip(
                 selected = wholeWord,
                 onClick = { wholeWord = !wholeWord },
-                label = { Text("Word", fontWeight = FontWeight.SemiBold, fontSize = 11.sp) },
-                shape = RoundedCornerShape(8.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
-                modifier = Modifier.height(28.dp)
+                label = { Text("Word") }
             )
             FilterChip(
                 selected = isRegex,
                 onClick = { isRegex = !isRegex },
-                label = { Text("Regex", fontWeight = FontWeight.SemiBold, fontSize = 11.sp) },
-                shape = RoundedCornerShape(8.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
-                modifier = Modifier.height(28.dp)
+                label = { Text("Regex") }
             )
         }
 
         if (isLoading) {
-            LinearProgressIndicator(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                color = MaterialTheme.colorScheme.primary
-            )
-        } else {
-            Spacer(modifier = Modifier.height(4.dp))
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AppLoadingIndicator(contained = false, size = 24.dp, contentDescription = "Searching files")
+                Text(
+                    text = "Searching project…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         if (searchError != null) {
@@ -240,67 +297,41 @@ fun WorkspaceTextSearchView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp),
-                shape = RoundedCornerShape(8.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.errorContainer
             ) {
                 Text(
-                    text = "Invalid regex: $searchError",
+                    text = "Invalid pattern: $searchError",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(8.dp)
+                    modifier = Modifier.padding(10.dp)
                 )
             }
         }
 
-        if (query.isNotEmpty() && searchError == null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (totalMatchesCount > 0) {
-                        "$totalMatchesCount match${if (totalMatchesCount == 1) "" else "es"} in ${results.size} file${if (results.size == 1) "" else "s"}"
-                    } else if (isLoading) {
-                        "Searching..."
-                    } else {
-                        "No matches found"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        if (query.isNotEmpty() && searchError == null && !isLoading) {
+            Text(
+                text = if (totalMatchesCount > 0) {
+                    "$totalMatchesCount match${if (totalMatchesCount == 1) "" else "es"} in ${results.size} file${if (results.size == 1) "" else "s"}"
+                } else {
+                    "No matches found"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
         }
 
         if (query.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Search across project files",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                }
-            }
+            EmptyStateView(
+                icon = Icons.Default.Search,
+                title = "Find in files",
+                message = "Search across project files with literal, whole-word, regex, and glob filters.",
+                modifier = Modifier.weight(1f)
+            )
         } else {
-            // Flattened list so Compose virtualizes both file headers and line match items
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 results.forEach { fileResult ->
@@ -316,10 +347,10 @@ fun WorkspaceTextSearchView(
                     }
 
                     if (!isCollapsed) {
-                        items(
+                        itemsIndexed(
                             items = fileResult.matches,
-                            key = { "match:${fileResult.file.absolutePath}:${it.line}:${it.column}" }
-                        ) { match ->
+                            key = { idx, m -> "match:${fileResult.file.absolutePath}:$idx:${m.line}:${m.column}" }
+                        ) { _, match ->
                             LineMatchItem(
                                 match = match,
                                 onClick = {
@@ -330,6 +361,36 @@ fun WorkspaceTextSearchView(
                     }
                 }
             }
+        }
+    }
+
+    if (confirmReplaceAll) {
+        AppDialog(
+            title = "Replace across project?",
+            onDismissRequest = { confirmReplaceAll = false },
+            confirmLabel = "Replace All",
+            destructive = true,
+            onConfirm = {
+                confirmReplaceAll = false
+                val files = results.map { it.file }
+                scope.launch {
+                    val summary = ProjectSearchEngine.replaceInFiles(
+                        targetFiles = files,
+                        query = query,
+                        replacement = replaceText,
+                        options = searchOptions,
+                        openBuffers = openBuffersProvider(),
+                        onReplaceOpenBuffer = onReplaceOpenBuffer
+                    )
+                    onReplaceCompleted?.invoke(summary)
+                    searchTrigger++
+                }
+            }
+        ) {
+            Text(
+                text = "Replace $totalMatchesCount match(es) across ${results.size} file(s) with \"$replaceText\"?",
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
     }
 }
@@ -344,27 +405,29 @@ private fun FileResultHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
-            .clickable { onToggleCollapse() },
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            .clickable(onClick = onToggleCollapse),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Default.Description,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = fileResult.file.name,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -372,21 +435,21 @@ private fun FileResultHeader(
                 Text(
                     text = fileResult.relativePath,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.padding(horizontal = 4.dp)
+                modifier = Modifier.padding(horizontal = 6.dp)
             ) {
                 Text(
                     text = "${fileResult.matches.size}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    style = CodeTypography.tabularLabelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
             Icon(
@@ -404,65 +467,55 @@ private fun LineMatchItem(
     match: TextSearchMatch,
     onClick: () -> Unit
 ) {
+    val semanticColors = LocalCosmicSemanticColors.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 12.dp)
-            .clickable { onClick() },
-        shape = RoundedCornerShape(6.dp),
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.small,
         color = Color.Transparent
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 3.dp),
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                shape = MaterialTheme.shapes.extraSmall,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 Text(
                     text = "${match.line + 1}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
+                    style = CodeTypography.tabularLabelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            val annotatedLine = remember(match.snippetText, match.snippetMatchCol, match.matchLength) {
+            val annotatedLine = remember(match.snippetText, match.snippetMatchCol, match.matchLength, semanticColors) {
                 buildAnnotatedString {
                     val text = match.snippetText
                     val matchStart = match.snippetMatchCol.coerceIn(0, text.length)
                     val matchEnd = (matchStart + match.matchLength).coerceIn(matchStart, text.length)
-
-                    if (matchStart > 0) {
-                        append(text.substring(0, matchStart))
-                    }
+                    if (matchStart > 0) append(text.substring(0, matchStart))
                     withStyle(
                         SpanStyle(
-                            color = Color.Unspecified,
-                            background = Color(0x66FFC107),
+                            color = semanticColors.onSearchMatchContainer,
+                            background = semanticColors.searchMatchContainer,
                             fontWeight = FontWeight.Bold
                         )
                     ) {
                         append(text.substring(matchStart, matchEnd))
                     }
-                    if (matchEnd < text.length) {
-                        append(text.substring(matchEnd))
-                    }
+                    if (matchEnd < text.length) append(text.substring(matchEnd))
                 }
             }
             Text(
                 text = annotatedLine,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                ),
+                style = CodeTypography.codeSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -470,180 +523,3 @@ private fun LineMatchItem(
         }
     }
 }
-
-private val IGNORED_DIRECTORY_NAMES = setOf(
-    ".git", ".gradle", ".idea", ".cxx", ".externalNativeBuild",
-    "build", "bin", "out", "target", "node_modules", ".svn", ".hg",
-    "intermediates", "generated", "outputs", "reports", "tmp", "cache", "caches"
-)
-
-private val BINARY_EXTENSIONS = setOf(
-    "png", "jpg", "jpeg", "gif", "ico", "webp", "bmp",
-    "jar", "aar", "class", "dex", "so", "apk", "aab",
-    "zip", "tar", "gz", "7z", "rar",
-    "pdf", "mp3", "mp4", "wav", "ogg", "flac", "avi", "mkv",
-    "bin", "exe", "dll", "dylib", "obj", "o", "pyc",
-    "keystore", "jks", "flat", "pb"
-)
-
-private const val MAX_MATCHES_TOTAL = 400
-private const val MAX_MATCHES_PER_FILE = 40
-private const val MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024L // 2MB
-private const val SNIPPET_MAX_CHARS = 100
-private const val SNIPPET_PREFIX_CHARS = 25
-
-/**
- * Extracts a compact ~100 characters preview snippet centered around the match position.
- * Returns Pair(snippetText, displayMatchColumn).
- */
-private fun extractSnippet(rawLine: String, matchIdx: Int): Pair<String, Int> {
-    if (rawLine.length <= SNIPPET_MAX_CHARS) {
-        val trimmed = rawLine.trimStart()
-        val leadingSpaces = rawLine.length - trimmed.length
-        val newCol = (matchIdx - leadingSpaces).coerceAtLeast(0)
-        return Pair(trimmed, newCol)
-    }
-
-    val start = (matchIdx - SNIPPET_PREFIX_CHARS).coerceAtLeast(0)
-    val end = (start + SNIPPET_MAX_CHARS).coerceAtMost(rawLine.length)
-    val adjustedStart = (end - SNIPPET_MAX_CHARS).coerceAtLeast(0)
-
-    val prefix = if (adjustedStart > 0) "…" else ""
-    val suffix = if (end < rawLine.length) "…" else ""
-    val snippetText = prefix + rawLine.substring(adjustedStart, end).trim() + suffix
-    val displayColumn = prefix.length + (matchIdx - adjustedStart)
-
-    return Pair(snippetText, displayColumn)
-}
-
-private fun searchProjectStreaming(
-    projectRoot: File,
-    query: String,
-    caseSensitive: Boolean,
-    wholeWord: Boolean,
-    isRegex: Boolean
-): Flow<List<FileSearchResult>> = flow {
-    val results = mutableListOf<FileSearchResult>()
-    var totalMatches = 0
-    var lastEmitTime = System.currentTimeMillis()
-
-    // Pre-build matcher for fast execution
-    val compiledRegex: Regex? = try {
-        when {
-            isRegex -> {
-                val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
-                Regex(query, options)
-            }
-            wholeWord -> {
-                val pattern = "\\b${Regex.escape(query)}\\b"
-                val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
-                Regex(pattern, options)
-            }
-            else -> null
-        }
-    } catch (e: Exception) {
-        throw IllegalArgumentException(e.message ?: "Invalid regex")
-    }
-
-    suspend fun scanDirectory(dir: File) {
-        currentCoroutineContext().ensureActive()
-        if (totalMatches >= MAX_MATCHES_TOTAL) return
-
-        val children = dir.listFiles() ?: return
-
-        for (child in children) {
-            currentCoroutineContext().ensureActive()
-            if (totalMatches >= MAX_MATCHES_TOTAL) break
-
-            val name = child.name
-            if (name.startsWith(".")) continue
-
-            if (child.isDirectory) {
-                if (name !in IGNORED_DIRECTORY_NAMES) {
-                    scanDirectory(child)
-                }
-            } else if (child.isFile) {
-                val ext = child.extension.lowercase()
-                if (ext in BINARY_EXTENSIONS || child.length() > MAX_FILE_SIZE_BYTES) {
-                    continue
-                }
-
-                val matchesInFile = mutableListOf<TextSearchMatch>()
-                try {
-                    child.useLines { lines ->
-                        var lineIndex = 0
-                        for (rawLine in lines) {
-                            if (matchesInFile.size >= MAX_MATCHES_PER_FILE || (totalMatches + matchesInFile.size) >= MAX_MATCHES_TOTAL) {
-                                break
-                            }
-
-                            // High-speed literal check: if line doesn't contain query, skip immediately without allocation
-                            if (!rawLine.contains(query, ignoreCase = !caseSensitive)) {
-                                lineIndex++
-                                continue
-                            }
-
-                            if (compiledRegex == null) {
-                                // Fast literal indexOf matching
-                                var startIdx = 0
-                                while (startIdx < rawLine.length) {
-                                    val matchIdx = rawLine.indexOf(query, startIdx, ignoreCase = !caseSensitive)
-                                    if (matchIdx == -1) break
-
-                                    val (snippetText, snippetCol) = extractSnippet(rawLine, matchIdx)
-                                    matchesInFile.add(
-                                        TextSearchMatch(
-                                            line = lineIndex,
-                                            column = matchIdx,
-                                            snippetText = snippetText,
-                                            snippetMatchCol = snippetCol,
-                                            matchLength = query.length
-                                        )
-                                    )
-                                    startIdx = matchIdx + query.length.coerceAtLeast(1)
-                                    if (matchesInFile.size >= MAX_MATCHES_PER_FILE) break
-                                }
-                            } else {
-                                // Whole word or regex matching
-                                val matches = compiledRegex.findAll(rawLine)
-                                for (m in matches) {
-                                    val matchIdx = m.range.first
-                                    val (snippetText, snippetCol) = extractSnippet(rawLine, matchIdx)
-                                    matchesInFile.add(
-                                        TextSearchMatch(
-                                            line = lineIndex,
-                                            column = matchIdx,
-                                            snippetText = snippetText,
-                                            snippetMatchCol = snippetCol,
-                                            matchLength = m.range.last - m.range.first + 1
-                                        )
-                                    )
-                                    if (matchesInFile.size >= MAX_MATCHES_PER_FILE) break
-                                }
-                            }
-                            lineIndex++
-                        }
-                    }
-                } catch (_: Exception) {
-                    // Skip unreadable files
-                }
-
-                if (matchesInFile.isNotEmpty()) {
-                    val relPath = child.relativeToOrNull(projectRoot)?.path ?: child.name
-                    results.add(FileSearchResult(file = child, relativePath = relPath, matches = matchesInFile))
-                    totalMatches += matchesInFile.size
-
-                    // Throttle streaming emissions to reduce recomposition lag
-                    val now = System.currentTimeMillis()
-                    if (results.size <= 2 || now - lastEmitTime >= 300) {
-                        emit(results.toList())
-                        lastEmitTime = now
-                    }
-                }
-            }
-        }
-    }
-
-    scanDirectory(projectRoot)
-    emit(results.toList())
-}.flowOn(Dispatchers.IO)

@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,36 +31,47 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import org.cosmicide.common.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.cosmicide.common.Prefs
 import org.cosmicide.core.editor.dsl.codeEditorOptions
 import org.cosmicide.core.editor.lsp.LspCodeEditor
 import org.cosmicide.core.editor.lsp.LspEditorCallbacks
+import org.cosmicide.core.editor.lsp.LspEditorCoordinator
+import org.cosmicide.core.editor.lsp.LspFoldingAdapter
 import org.cosmicide.core.editor.lsp.LspSemanticTokensAdapter
 import org.cosmicide.core.editor.lsp.LspSemanticTokensGenerator
-import org.cosmicide.core.editor.lsp.attachLsp
 import org.cosmicide.core.editor.lsp.attachLspAsync
+import org.cosmicide.core.editor.span.SpanStyle
+import org.cosmicide.core.editor.syntax.textmate.styleForSemanticToken
 import org.cosmicide.core.editor.treesitter.attachTreeSitter
 import org.cosmicide.core.editor.treesitter.attachTreeSitterForFile
-import org.cosmicide.core.editor.span.SpanStyle
-import org.cosmicide.core.editor.ui.CodeEditor
+import org.cosmicide.core.editor.ui.SelectionAction
+import org.cosmicide.editor.EditorContextMenuContext
+import org.cosmicide.editor.EditorExtensionPoints
+import org.cosmicide.editor.EditorTextActionContext
 import org.cosmicide.editor.lsp.LspNavigationService
 import org.cosmicide.editor.lsp.LspSessionManager
+import org.cosmicide.editor.lsp.SyntacticFoldingProvider
 import org.cosmicide.editor.lsp.WorkspaceEditManager
 import org.cosmicide.editor.navigation.EditorNavigationCoordinator
 import org.cosmicide.editor.navigation.NavigationTarget
 import org.cosmicide.editor.theme.EditorThemeResolver
 import org.cosmicide.model.EditorViewModel
+import org.cosmicide.plugin.CosmicPluginHost
+import org.cosmicide.plugin.api.CompositeDisposable
 import org.cosmicide.project.Project
 import org.cosmicide.util.PreferenceKeys
+import org.eclipse.lsp4j.Location
 import java.io.File
-import java.net.URI
 
 /**
  * Native Jetpack Compose editor screen content.
  * All editing, completion popups, diagnostic squiggles, tooltips, folding,
- * selection, and syntax highlighting are rendered natively via [CodeEditor]
- * and [LspCodeEditor] in core:editor and core:editor-lsp, with reactive theme and font settings.
+ * selection, and syntax highlighting are rendered natively via [org.cosmicide.core.editor.ui.CodeEditor]
+ * and [LspCodeEditor] in `:core:editor` and `:core:editor-lsp`, with reactive theme and editor settings.
  */
 @Composable
 fun CustomComposeEditorContent(
@@ -67,6 +80,7 @@ fun CustomComposeEditorContent(
     modifier: Modifier = Modifier,
     project: Project? = null,
     onContentChange: ((String) -> Unit)? = null,
+    onCoordinatorChanged: ((LspEditorCoordinator?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -78,7 +92,13 @@ fun CustomComposeEditorContent(
     var lineNumbersPref by remember { mutableStateOf(Prefs.lineNumbers) }
     var wordWrapPref by remember { mutableStateOf(Prefs.wordWrap) }
     var tabSizePref by remember { mutableIntStateOf(Prefs.tabSize) }
+    var useSpacesPref by remember { mutableStateOf(Prefs.useSpaces) }
     var bracketPairAutocompletePref by remember { mutableStateOf(Prefs.bracketPairAutocomplete) }
+    var scrollbarPref by remember { mutableStateOf(Prefs.scrollbarEnabled) }
+    var nonPrintablePref by remember { mutableStateOf(Prefs.nonPrintableCharacters) }
+    var useLigaturesPref by remember { mutableStateOf(Prefs.useLigatures) }
+
+    var pendingLocationsPicker by remember { mutableStateOf<Pair<String, List<Location>>?>(null) }
 
     DisposableEffect(editorViewModel) {
         WorkspaceEditManager.activeViewModel = java.lang.ref.WeakReference(editorViewModel)
@@ -100,8 +120,13 @@ fun CustomComposeEditorContent(
                 PreferenceKeys.EDITOR_LINE_NUMBERS_SHOW -> lineNumbersPref = Prefs.lineNumbers
                 PreferenceKeys.EDITOR_WORDWRAP_ENABLE -> wordWrapPref = Prefs.wordWrap
                 PreferenceKeys.EDITOR_TAB_SIZE -> tabSizePref = Prefs.tabSize
+                PreferenceKeys.EDITOR_USE_SPACES -> useSpacesPref = Prefs.useSpaces
                 PreferenceKeys.BRACKET_PAIR_AUTOCOMPLETE -> bracketPairAutocompletePref =
                     Prefs.bracketPairAutocomplete
+                PreferenceKeys.EDITOR_SCROLLBAR_SHOW -> scrollbarPref = Prefs.scrollbarEnabled
+                PreferenceKeys.EDITOR_NON_PRINTABLE_SYMBOLS_SHOW -> nonPrintablePref =
+                    Prefs.nonPrintableCharacters
+                PreferenceKeys.EDITOR_LIGATURES_ENABLE -> useLigaturesPref = Prefs.useLigatures
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -121,21 +146,27 @@ fun CustomComposeEditorContent(
         val bridgeDisposable =
             org.cosmicide.editor.EditorDebuggerBridge.attachEditor(file, state, project)
         val subscriberDisposables = mutableListOf<org.cosmicide.plugin.api.Disposable>()
+        val sessionDisposables = CompositeDisposable()
         if (project != null) {
-            val subscribers = org.cosmicide.plugin.CosmicPluginHost.enabledExtensions(
-                org.cosmicide.editor.EditorExtensionPoints.EVENT_SUBSCRIBER
-            )
+            val subscribers = CosmicPluginHost.enabledExtensions(EditorExtensionPoints.EVENT_SUBSCRIBER)
             for (subscriber in subscribers) {
                 var subCleanup: (() -> Unit)? = null
                 val subDisposable = org.cosmicide.plugin.api.Disposable { subCleanup?.invoke() }
                 runCatching {
                     subscriber.onEditorCreated(state, project, file, subDisposable)
                     subscriberDisposables.add(subDisposable)
-                }
+                }.onFailure { it.printStackTrace() }
+            }
+            val sessionSubscribers = CosmicPluginHost.enabledExtensions(EditorExtensionPoints.SESSION_SUBSCRIBER)
+            for (subscriber in sessionSubscribers) {
+                runCatching {
+                    subscriber.onEditorSessionStarted(state, project, file, sessionDisposables)
+                }.onFailure { it.printStackTrace() }
             }
         }
         onDispose {
             bridgeDisposable.dispose()
+            runCatching { sessionDisposables.dispose() }.onFailure { it.printStackTrace() }
             subscriberDisposables.forEach { runCatching { it.dispose() } }
         }
     }
@@ -159,15 +190,18 @@ fun CustomComposeEditorContent(
         state.fontSize = editorFontSizePref.sp
     }
 
-    // Notify document content changes for autosave
+    // Notify preview/external listeners on buffer edits without triggering redundant disk writes
     LaunchedEffect(state.contentVersion) {
-        val current = state.buffer.getText()
-        onContentChange?.invoke(current)
+        if (state.contentVersion > 0) {
+            onContentChange?.invoke(state.buffer.getText())
+        }
     }
 
-    // Configure semantic token color palette based on theme (Darcula / Quiet Light / Material You)
-    LaunchedEffect(editorThemePref, isDark) {
-        if (editorThemePref == PreferenceKeys.EDITOR_THEME_AUTO || editorThemePref.isEmpty()) {
+    // Configure semantic token colors from a custom TextMate theme or the bundled auto palette
+    LaunchedEffect(theme, editorThemePref, isDark) {
+        if (theme.syntaxStyles.isNotEmpty()) {
+            LspSemanticTokensAdapter.customStyleProvider = { type -> theme.styleForSemanticToken(type) }
+        } else if (editorThemePref == PreferenceKeys.EDITOR_THEME_AUTO || editorThemePref.isEmpty()) {
             val palette = resolveSyntaxColors(isDark)
             LspSemanticTokensAdapter.customStyleProvider = { type ->
                 when (type) {
@@ -194,24 +228,96 @@ fun CustomComposeEditorContent(
         }
     }
 
+    val pluginSelectionActions = remember(
+        project?.root?.absolutePath,
+        file.absolutePath,
+        state.hasSelection,
+        state.selection,
+        state.cursorPosition
+    ) {
+        if (project == null || !state.hasSelection) {
+            emptyList()
+        } else {
+            val selected = state.selectedText
+            val cursor = state.cursorPosition
+            val textCtx = object : EditorTextActionContext {
+                override val editor = state
+                override val selectedText: String = selected
+                override val project: Project = project
+                override val file: File = file
+            }
+            val menuCtx = object : EditorContextMenuContext {
+                override val editor = state
+                override val project: Project = project
+                override val file: File = file
+                override val selectedText: String = selected
+                override val line: Int = cursor.line
+                override val column: Int = cursor.column
+            }
+            buildList {
+                CosmicPluginHost.enabledExtensions(EditorExtensionPoints.TEXT_ACTION_PROVIDER)
+                    .forEach { provider ->
+                        runCatching { provider.textActions(textCtx) }
+                            .onFailure { it.printStackTrace() }
+                            .getOrDefault(emptyList())
+                            .forEach { item ->
+                                add(
+                                    SelectionAction(
+                                        id = "plugin.text.${item.id}",
+                                        label = item.label,
+                                        onClick = { item.onClick(textCtx) }
+                                    )
+                                )
+                            }
+                    }
+                CosmicPluginHost.enabledExtensions(EditorExtensionPoints.CONTEXT_MENU_PROVIDER)
+                    .forEach { provider ->
+                        runCatching { provider.menuItems(menuCtx) }
+                            .onFailure { it.printStackTrace() }
+                            .getOrDefault(emptyList())
+                            .forEach { item ->
+                                add(
+                                    SelectionAction(
+                                        id = "plugin.ctx.${item.id}",
+                                        label = item.label,
+                                        onClick = { item.onClick(menuCtx) }
+                                    )
+                                )
+                            }
+                    }
+            }
+        }
+    }
+
     val isReadOnly = remember(file.absolutePath) { !file.canWrite() }
     val options = remember(
         lineNumbersPref,
         wordWrapPref,
         tabSizePref,
+        useSpacesPref,
         bracketPairAutocompletePref,
-        isReadOnly
+        scrollbarPref,
+        nonPrintablePref,
+        useLigaturesPref,
+        isReadOnly,
+        pluginSelectionActions
     ) {
         codeEditorOptions {
             lineNumbers = lineNumbersPref
             wordWrap = wordWrapPref
             tabSize = tabSizePref
+            useSpaces = useSpacesPref
             codeFolding = true
             indentGuides = true
             bracketMatching = true
             autoCloseBrackets = bracketPairAutocompletePref
+            showScrollbar = scrollbarPref
+            showNonPrintableCharacters = nonPrintablePref
+            useLigatures = useLigaturesPref
             showSelectionMenu = true
+            enableBreakpoints = org.cosmicide.editor.EditorDebuggerBridge.onStartDebugging != null
             readOnly = isReadOnly
+            customSelectionActions = pluginSelectionActions
         }
     }
 
@@ -251,6 +357,9 @@ fun CustomComposeEditorContent(
                             ).show()
                         }
                     },
+                    onLocationsFound = { title, locations ->
+                        pendingLocationsPicker = title to locations
+                    },
                     onShowMessage = { msg, _ ->
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     },
@@ -265,13 +374,22 @@ fun CustomComposeEditorContent(
         }
     }
 
+    LaunchedEffect(coordinator, tabSizePref, useSpacesPref) {
+        coordinator?.tabSize = tabSizePref
+        coordinator?.insertSpaces = useSpacesPref
+    }
+
     DisposableEffect(coordinator) {
+        onCoordinatorChanged?.invoke(coordinator)
         if (coordinator != null && project != null) {
             LspSessionManager.notifyDocumentOpened(project, file)
         }
         onDispose {
-            coordinator?.dispose()
-            if (project != null) {
+            onCoordinatorChanged?.invoke(null)
+            // Keep LSP document open across tab switches; EditorViewModel.onDocumentClosed sends didClose when tab closes
+            val stillOpen = file in editorViewModel.openFiles
+            coordinator?.dispose(sendDidClose = !stillOpen)
+            if (project != null && !stillOpen) {
                 LspSessionManager.notifyDocumentClosed(project, file)
             }
         }
@@ -288,18 +406,7 @@ fun CustomComposeEditorContent(
                 }
                 launch {
                     session.client.diagnostics.collect { params ->
-                        val incomingUri = runCatching { URI(params.uri) }.getOrNull()
-                        val targetUri = file.toURI()
-                        val isMatch = if (incomingUri != null) {
-                            val p1 = incomingUri.path ?: incomingUri.schemeSpecificPart
-                            val p2 = targetUri.path ?: targetUri.schemeSpecificPart
-                            p1?.trimEnd('/') == p2?.trimEnd('/') ||
-                                    params.uri.endsWith("/${file.name}") ||
-                                    params.uri.endsWith(file.name)
-                        } else {
-                            params.uri.endsWith(file.name)
-                        }
-                        if (isMatch) {
+                        if (LspSessionManager.matchesFileUri(params.uri, file)) {
                             coordinator.setDiagnostics(params.diagnostics)
                         }
                     }
@@ -328,14 +435,32 @@ fun CustomComposeEditorContent(
         }
     }
 
-    // Fallback baseline semantic token highlighting if LSP server is not connected or no LSP is provided
+    // Fallback baseline semantic token highlighting when LSP server is not connected
     LaunchedEffect(state.contentVersion, coordinator?.connectionStatus, editorThemePref, isDark) {
         if (coordinator == null || !coordinator.isConnected) {
-            val tokens = LspSemanticTokensGenerator.generateSemanticTokens(
-                buffer = state.buffer,
-                languageId = languageIdFromExtension(file.extension)
-            )
-            LspSemanticTokensAdapter.applySemanticTokens(tokens, null, state.spanManager)
+            val tokens = withContext(Dispatchers.Default) {
+                LspSemanticTokensGenerator.generateSemanticTokens(
+                    buffer = state.buffer,
+                    languageId = languageIdFromExtension(file.extension)
+                )
+            }
+            if (tokens.data.isNotEmpty()) {
+                LspSemanticTokensAdapter.applySemanticTokens(tokens, null, state.spanManager)
+            }
+        }
+    }
+
+    // Fallback syntactic code folding when LSP is absent or provides no folding ranges
+    LaunchedEffect(state.contentVersion, coordinator?.connectionStatus) {
+        if (coordinator == null || !coordinator.isConnected || state.foldingModel.regions.isEmpty()) {
+            delay(200L)
+            val text = state.buffer.getText()
+            val ranges = withContext(Dispatchers.Default) {
+                SyntacticFoldingProvider.computeFoldingRanges(text)
+            }
+            if (ranges.isNotEmpty() && (coordinator == null || !coordinator.isConnected || state.foldingModel.regions.isEmpty())) {
+                LspFoldingAdapter.applyFoldingRanges(ranges, state.foldingModel)
+            }
         }
     }
 
@@ -350,10 +475,36 @@ fun CustomComposeEditorContent(
         modifier = modifier.fillMaxSize(),
         theme = theme,
         options = options,
+        autoDisposeCoordinator = false,
         onCursorChange = { (line, column) ->
             onPositionChange(line, column)
         }
     )
+
+    pendingLocationsPicker?.let { (title, locations) ->
+        ReferencesBottomSheet(
+            title = title,
+            locations = locations,
+            project = project,
+            currentFile = file,
+            currentContent = state.buffer.getText(),
+            onSelect = { target ->
+                val targetFile = target.file
+                if (targetFile != null && targetFile.exists()) {
+                    EditorNavigationCoordinator.navigate(
+                        NavigationTarget(
+                            file = targetFile,
+                            startLine = target.range.start.line,
+                            startColumn = target.range.start.character,
+                            endLine = target.range.end.line,
+                            endColumn = target.range.end.character
+                        )
+                    )
+                }
+            },
+            onDismiss = { pendingLocationsPicker = null }
+        )
+    }
 }
 
 private fun languageIdFromExtension(ext: String?): String {

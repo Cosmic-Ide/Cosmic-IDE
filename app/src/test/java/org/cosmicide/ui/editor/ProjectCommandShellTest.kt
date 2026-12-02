@@ -8,6 +8,6 @@ class ProjectCommandShellTest {
     fun `project commands use the same interactive bash mode as terminal screen`() {
         val arguments = projectCommandShellArguments("scala-cli setup-ide .")
 
-        assertEquals(listOf("-i", "-c", "scala-cli setup-ide ."), arguments)
+        assertEquals(listOf("-l", "+m", "-c", "scala-cli setup-ide ."), arguments)
     }
 }

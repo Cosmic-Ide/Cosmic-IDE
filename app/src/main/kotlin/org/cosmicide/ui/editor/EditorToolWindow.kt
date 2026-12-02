@@ -1,8 +1,19 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.editor
 
 import android.graphics.Typeface
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,28 +23,45 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.BottomSheetDefaults.DragHandle
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,14 +77,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,8 +96,13 @@ import org.cosmicide.project.ProjectCommand
 import org.cosmicide.ui.compile.CommandTerminal
 import org.cosmicide.ui.compile.TerminalSessionHandle
 import org.cosmicide.ui.terminal.LocalTerminalFocusObserver
+import org.cosmicide.ui.theme.CodeTypography
+import org.cosmicide.ui.theme.LocalCosmicSemanticColors
+import org.cosmicide.ui.theme.LocalReducedMotion
+import java.io.File
 
 internal const val SyncToolWindowTabId = "sync"
+internal const val ProblemsToolWindowTabId = "problems"
 internal const val LspLogsToolWindowTabId = "lsp-logs"
 internal const val CollapsedEditorToolWindowHeightDp = 64f
 internal const val DefaultEditorToolWindowHeightDp = 280f
@@ -77,13 +112,16 @@ internal data class EditorBuildSession(
     val task: String,
     val command: String,
     val arguments: List<String>? = null,
+    val workingDirectory: File? = null,
+    val environment: Map<String, String> = emptyMap(),
     val runId: Int = 0,
-    val status: String = "Running"
+    val status: String = "Running",
 ) {
     val tabId: String
         get() = "build:$id"
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun EditorToolWindowLayout(
     project: Project,
@@ -92,110 +130,159 @@ internal fun EditorToolWindowLayout(
     heightDp: Float,
     onStateChange: (EditorToolWindowSessionState) -> Unit,
     onHeightChange: (Float) -> Unit,
-    activeFile: java.io.File? = null,
+    activeFile: File? = null,
     pluginTabs: List<org.cosmicide.editor.EditorToolWindowProvider> = emptyList(),
-    editorContent: @Composable (additionalBottomPadding: Float) -> Unit
+    problemsContent: (@Composable () -> Unit)? = null,
+    problemsBadgeCount: Int = 0,
+    editorContent: @Composable (additionalBottomPadding: Float) -> Unit,
 ) {
     var isTerminalFocused by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
 
     CompositionLocalProvider(LocalTerminalFocusObserver provides { isTerminalFocused = it }) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (isTerminalFocused) Modifier.imePadding() else Modifier)
+                .then(if (isTerminalFocused) Modifier.imePadding() else Modifier),
         ) {
             val density = LocalDensity.current
             val maxToolWindowHeight =
                 maxHeight.value.coerceAtLeast(CollapsedEditorToolWindowHeightDp)
-            val resolvedHeight = heightDp.coerceIn(
-                CollapsedEditorToolWindowHeightDp, maxToolWindowHeight
+            val targetHeightDp = heightDp.coerceIn(
+                CollapsedEditorToolWindowHeightDp,
+                maxToolWindowHeight,
+            )
+            val animatedHeight by animateDpAsState(
+                targetValue = targetHeightDp.dp,
+                animationSpec = if (isDragging || reducedMotion) {
+                    snap()
+                } else {
+                    MaterialTheme.motionScheme.defaultSpatialSpec()
+                },
+                label = "toolWindowHeight",
             )
             val imeBottom = WindowInsets.ime.getBottom(density)
             val imeBottomDp = with(density) { imeBottom.toDp().value }
-            val additionalEditorPadding = if (!isTerminalFocused && imeBottomDp > resolvedHeight) {
-                imeBottomDp - resolvedHeight
+            val additionalEditorPadding = if (!isTerminalFocused && imeBottomDp > animatedHeight.value) {
+                imeBottomDp - animatedHeight.value
             } else {
                 0f
             }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = resolvedHeight.dp)
-            ) {
-                editorContent(additionalEditorPadding)
-            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = animatedHeight),
+                ) {
+                    editorContent(additionalEditorPadding)
+                }
 
-            EditorToolWindow(
-                project = project,
-                projectSyncCommand = projectSyncCommand,
-                state = state,
-                heightDp = resolvedHeight,
-                activeFile = activeFile,
-                pluginTabs = pluginTabs,
-                onStateChange = onStateChange,
-                onSelectTab = { tabId ->
-                    if (state.selectedTabId == tabId && resolvedHeight > CollapsedEditorToolWindowHeightDp) {
-                        onHeightChange(CollapsedEditorToolWindowHeightDp)
-                    } else {
-                        onStateChange(state.selectTab(tabId))
-                        if (resolvedHeight <= CollapsedEditorToolWindowHeightDp) {
-                            onHeightChange(DefaultEditorToolWindowHeightDp)
+                EditorToolWindow(
+                    project = project,
+                    projectSyncCommand = projectSyncCommand,
+                    state = state,
+                    heightDp = animatedHeight.value,
+                    activeFile = activeFile,
+                    pluginTabs = pluginTabs,
+                    problemsContent = problemsContent,
+                    problemsBadgeCount = problemsBadgeCount,
+                    onStateChange = onStateChange,
+                    onToggleExpand = {
+                        if (targetHeightDp > CollapsedEditorToolWindowHeightDp + 1f) {
+                            onHeightChange(CollapsedEditorToolWindowHeightDp)
+                        } else {
+                            onHeightChange(DefaultEditorToolWindowHeightDp.coerceAtMost(maxToolWindowHeight))
                         }
-                    }
-                },
-                onResize = { dragAmountPx ->
-                    val dragAmountDp = with(density) { dragAmountPx.toDp().value }
-                    onHeightChange(
-                        (resolvedHeight - dragAmountDp).coerceIn(
-                            CollapsedEditorToolWindowHeightDp, maxToolWindowHeight
+                    },
+                    onSelectTab = { tabId ->
+                        if (state.selectedTabId == tabId && targetHeightDp > CollapsedEditorToolWindowHeightDp + 1f) {
+                            onHeightChange(CollapsedEditorToolWindowHeightDp)
+                        } else {
+                            onStateChange(state.selectTab(tabId))
+                            if (targetHeightDp <= CollapsedEditorToolWindowHeightDp + 1f) {
+                                onHeightChange(DefaultEditorToolWindowHeightDp.coerceAtMost(maxToolWindowHeight))
+                            }
+                        }
+                    },
+                    onResizeStarted = { isDragging = true },
+                    onResize = { dragAmountPx ->
+                        val dragAmountDp = with(density) { dragAmountPx.toDp().value }
+                        onHeightChange(
+                            (targetHeightDp - dragAmountDp).coerceIn(
+                                CollapsedEditorToolWindowHeightDp,
+                                maxToolWindowHeight,
+                            ),
                         )
-                    )
-                },
-                onResizeFinished = {
-                    if (resolvedHeight < CollapseSnapThresholdDp) {
-                        onHeightChange(CollapsedEditorToolWindowHeightDp)
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(resolvedHeight.dp)
-            )
-        }
+                    },
+                    onResizeFinished = {
+                        isDragging = false
+                        if (targetHeightDp < CollapseSnapThresholdDp) {
+                            onHeightChange(CollapsedEditorToolWindowHeightDp)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(animatedHeight),
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun EditorToolWindow(
     project: Project,
     projectSyncCommand: ProjectCommand?,
     state: EditorToolWindowSessionState,
     heightDp: Float,
-    activeFile: java.io.File?,
+    activeFile: File?,
     pluginTabs: List<org.cosmicide.editor.EditorToolWindowProvider>,
+    problemsContent: (@Composable () -> Unit)?,
+    problemsBadgeCount: Int,
     onStateChange: (EditorToolWindowSessionState) -> Unit,
+    onToggleExpand: () -> Unit,
     onSelectTab: (String) -> Unit,
+    onResizeStarted: () -> Unit,
     onResize: (Float) -> Unit,
     onResizeFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val selectedTabId = state.selectedTabId
     val buildSessions = state.buildSessions
+    val orderedPluginTabs = remember(pluginTabs) { pluginTabs.sortedBy { it.order } }
+    val hasProblemsTab = problemsContent != null
     val isExpanded = heightDp > CollapsedEditorToolWindowHeightDp + 1f
+
+    val currentOnResizeStarted by rememberUpdatedState(onResizeStarted)
     val currentOnResize by rememberUpdatedState(onResize)
     val currentOnResizeFinished by rememberUpdatedState(onResizeFinished)
+
     val resizeGestureModifier = Modifier.pointerInput(Unit) {
         detectVerticalDragGestures(
+            onDragStart = { currentOnResizeStarted() },
             onDragEnd = { currentOnResizeFinished() },
+            onDragCancel = { currentOnResizeFinished() },
             onVerticalDrag = { change, dragAmount ->
                 change.consume()
                 currentOnResize(dragAmount)
-            })
+            },
+        )
     }
+
+    val tabOrder = remember(hasProblemsTab, buildSessions, orderedPluginTabs) {
+        buildList {
+            add(SyncToolWindowTabId)
+            if (hasProblemsTab) add(ProblemsToolWindowTabId)
+            buildSessions.forEach { add(it.tabId) }
+            orderedPluginTabs.forEach { add(it.tabId) }
+            add(LspLogsToolWindowTabId)
+        }
+    }
+    val selectedTabIndex = tabOrder.indexOf(selectedTabId).coerceIn(0, (tabOrder.size - 1).coerceAtLeast(0))
 
     Surface(
         modifier = modifier,
@@ -209,34 +296,20 @@ private fun EditorToolWindow(
                     .fillMaxWidth()
                     .height(ResizeHandleHeightDp.dp)
                     .then(resizeGestureModifier)
+                    .clickable(onClick = onToggleExpand)
                     .padding(vertical = 5.dp),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
-
                 DragHandle(
                     modifier = Modifier
                         .widthIn(min = 48.dp, max = 72.dp)
                         .height(3.dp)
                         .background(
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                            MaterialTheme.shapes.extraSmall
+                            MaterialTheme.shapes.extraSmall,
                         )
-                        .padding(vertical = 2.dp)
+                        .padding(vertical = 2.dp),
                 )
-            }
-
-            val selectedTabIndex = when (selectedTabId) {
-                SyncToolWindowTabId -> 0
-                LspLogsToolWindowTabId -> buildSessions.size + pluginTabs.size + 1
-                else -> {
-                    val buildIdx = buildSessions.indexOfFirst { it.tabId == selectedTabId }
-                    if (buildIdx >= 0) {
-                        buildIdx + 1
-                    } else {
-                        val pluginIdx = pluginTabs.indexOfFirst { it.tabId == selectedTabId }
-                        if (pluginIdx >= 0) buildSessions.size + pluginIdx + 1 else 0
-                    }
-                }
             }
 
             PrimaryScrollableTabRow(
@@ -247,11 +320,26 @@ private fun EditorToolWindow(
                     .then(resizeGestureModifier),
                 edgePadding = 0.dp,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                divider = {}) {
+                divider = {},
+            ) {
                 Tab(
                     selected = selectedTabId == SyncToolWindowTabId,
                     onClick = { onSelectTab(SyncToolWindowTabId) },
-                    text = { Text("Sync") })
+                    text = { Text("Sync") },
+                )
+
+                if (hasProblemsTab) {
+                    Tab(
+                        selected = selectedTabId == ProblemsToolWindowTabId,
+                        onClick = { onSelectTab(ProblemsToolWindowTabId) },
+                        text = {
+                            Text(
+                                text = if (problemsBadgeCount > 0) "Problems ($problemsBadgeCount)" else "Problems",
+                                maxLines = 1,
+                            )
+                        },
+                    )
+                }
 
                 buildSessions.forEach { session ->
                     Tab(
@@ -263,52 +351,58 @@ private fun EditorToolWindow(
                                     text = session.task,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 140.dp)
+                                    modifier = Modifier.widthIn(max = 140.dp),
                                 )
                                 IconButton(
-                                    onClick = {
-                                        onStateChange(state.closeBuild(session.id))
-                                    }, modifier = Modifier.size(28.dp)
+                                    onClick = { onStateChange(state.closeBuild(session.id)) },
+                                    modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = "Close ${session.task} build",
-                                        modifier = Modifier.size(15.dp)
+                                        contentDescription = "Close ${session.task}",
+                                        modifier = Modifier.size(15.dp),
                                     )
                                 }
                             }
-                        })
+                        },
+                    )
                 }
 
-                pluginTabs.forEach { pluginTab ->
+                orderedPluginTabs.forEach { pluginTab ->
+                    val badgeCount by remember(pluginTab, project.root.absolutePath) {
+                        runCatching { pluginTab.observeBadgeCount(project) }
+                            .getOrElse { kotlinx.coroutines.flow.flowOf(0) }
+                    }.collectAsStateWithLifecycle(initialValue = 0)
+
                     Tab(
                         selected = selectedTabId == pluginTab.tabId,
                         onClick = { onSelectTab(pluginTab.tabId) },
                         text = {
                             Text(
-                                text = pluginTab.title,
+                                text = if (badgeCount > 0) "${pluginTab.title} ($badgeCount)" else pluginTab.title,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
+                        },
                     )
                 }
 
                 Tab(
                     selected = selectedTabId == LspLogsToolWindowTabId,
                     onClick = { onSelectTab(LspLogsToolWindowTabId) },
-                    text = { Text("LSP Logs") })
+                    text = { Text("LSP Logs") },
+                )
             }
 
             if (isExpanded) {
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clipToBounds()
+                    .clipToBounds(),
             ) {
                 if (projectSyncCommand != null) {
                     ProjectSyncTab(
@@ -316,48 +410,49 @@ private fun EditorToolWindow(
                         command = projectSyncCommand,
                         runId = state.projectSyncRunId,
                         status = state.projectSyncStatus,
-                        onRerun = {
-                            onStateChange(state.rerunProjectSync())
-                        },
-                        onStop = {
-                            onStateChange(state.stopProjectSync())
-                        },
+                        onRerun = { onStateChange(state.rerunProjectSync()) },
+                        onStop = { onStateChange(state.stopProjectSync()) },
                         onStatusChange = { status ->
                             onStateChange(state.updateProjectSyncStatus(status))
                         },
-                        modifier = Modifier.visibleToolWindowTab(
-                            selectedTabId == SyncToolWindowTabId
-                        )
+                        modifier = Modifier.visibleToolWindowTab(selectedTabId == SyncToolWindowTabId),
                     )
                 } else if (selectedTabId == SyncToolWindowTabId) {
                     SyncTab(
                         output = "No project sync command is configured.",
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
                     )
+                }
+
+                if (hasProblemsTab && selectedTabId == ProblemsToolWindowTabId) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        problemsContent.invoke()
+                    }
                 }
 
                 buildSessions.forEach { session ->
                     key(session.id) {
                         BuildTab(
-                            project = project, session = session, onRerun = {
-                                onStateChange(state.rerunBuild(session.id))
-                            }, onStop = {
-                                onStateChange(state.stopBuild(session.id))
-                            }, onStatusChange = { status ->
+                            project = project,
+                            session = session,
+                            onRerun = { onStateChange(state.rerunBuild(session.id)) },
+                            onStop = { onStateChange(state.stopBuild(session.id)) },
+                            onStatusChange = { status ->
                                 onStateChange(state.updateBuildStatus(session.id, status))
-                            }, modifier = Modifier.visibleToolWindowTab(
-                                selectedTabId == session.tabId
-                            )
+                            },
+                            modifier = Modifier.visibleToolWindowTab(selectedTabId == session.tabId),
                         )
                     }
                 }
-                pluginTabs.forEach { pluginTab ->
+
+                orderedPluginTabs.forEach { pluginTab ->
                     if (selectedTabId == pluginTab.tabId) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             pluginTab.Content(project = project, activeFile = activeFile)
                         }
                     }
                 }
+
                 if (selectedTabId == LspLogsToolWindowTabId) {
                     LspLogsTab(modifier = Modifier.fillMaxSize())
                 }
@@ -366,8 +461,67 @@ private fun EditorToolWindow(
     }
 }
 
+@Composable
+private fun ToolWindowTabLabel(
+    title: String,
+    icon: ImageVector?,
+    badgeCount: Int = 0,
+    badgeIsError: Boolean = false,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (badgeCount > 0) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = if (badgeIsError) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                contentColor = if (badgeIsError) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                },
+            ) {
+                Text(
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                    style = CodeTypography.tabularLabelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun resolveToolWindowIcon(iconName: String?): ImageVector = when (iconName?.trim()?.lowercase()) {
+    "bug", "debug", "debugger" -> Icons.Rounded.BugReport
+    "terminal", "console", "shell" -> Icons.Rounded.Terminal
+    "git", "vcs", "branch" -> Icons.Rounded.Hub
+    "build", "gradle", "task" -> Icons.Rounded.Build
+    "search", "find" -> Icons.Rounded.Search
+    "code", "lsp" -> Icons.Rounded.Code
+    "problems", "warning", "error", "diagnostics" -> Icons.Rounded.WarningAmber
+    else -> Icons.Rounded.Extension
+}
+
 private fun Modifier.visibleToolWindowTab(selected: Boolean): Modifier {
     return fillMaxSize()
+        .requiredHeightIn(min = 160.dp)
         .alpha(if (selected) 1f else 0f)
         .zIndex(if (selected) 1f else 0f)
 }
@@ -375,22 +529,19 @@ private fun Modifier.visibleToolWindowTab(selected: Boolean): Modifier {
 @Composable
 private fun SyncTab(
     output: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(12.dp)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberScrollState()),
     ) {
         SelectionContainer {
             Text(
                 text = output,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = CodeTypography.codeMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -398,7 +549,7 @@ private fun SyncTab(
 
 @Composable
 private fun LspLogsTab(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val scrollState = rememberScrollState()
     val rawLogs by org.cosmicide.editor.lsp.LspLogStore.entries.collectAsStateWithLifecycle()
@@ -414,19 +565,19 @@ private fun LspLogsTab(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .verticalScroll(scrollState)
-            .padding(12.dp)
+            .padding(12.dp),
     ) {
         SelectionContainer {
             Text(
                 text = output.ifEmpty { "No LSP logs yet." },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
+                style = CodeTypography.codeSmall,
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProjectSyncTab(
     project: Project,
@@ -436,7 +587,7 @@ private fun ProjectSyncTab(
     onRerun: () -> Unit,
     onStop: () -> Unit,
     onStatusChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val sessionHandle = remember(runId) { TerminalSessionHandle() }
 
@@ -446,13 +597,20 @@ private fun ProjectSyncTab(
                 .fillMaxWidth()
                 .height(40.dp)
                 .padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(command.label, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = command.label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = "  ·  $status",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.weight(1f))
             SyncActionButton(
@@ -463,9 +621,10 @@ private fun ProjectSyncTab(
                 onStop = {
                     onStop()
                     sessionHandle.terminate()
-                })
+                },
+            )
         }
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         key(runId) {
             EmbeddedCommand(
                 project = project,
@@ -479,36 +638,47 @@ private fun ProjectSyncTab(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 6.dp),
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SyncActionButton(
-    isRunning: Boolean, isStopping: Boolean, label: String, onRerun: () -> Unit, onStop: () -> Unit
+    isRunning: Boolean,
+    isStopping: Boolean,
+    label: String,
+    onRerun: () -> Unit,
+    onStop: () -> Unit,
 ) {
     val showStop = isRunning || isStopping
     IconButton(
         onClick = if (showStop) onStop else onRerun,
         enabled = !isStopping,
-        modifier = Modifier.size(36.dp)
+        shapes = IconButtonDefaults.shapes(),
     ) {
         if (showStop) {
             Icon(
-                Icons.Default.Stop, contentDescription = "Stop $label", tint = if (isStopping) {
+                imageVector = Icons.Default.Stop,
+                contentDescription = "Stop $label",
+                tint = if (isStopping) {
                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                 } else {
-                    Color.Red
-                }
+                    MaterialTheme.colorScheme.error
+                },
             )
         } else {
-            Icon(Icons.Default.Refresh, contentDescription = "Rerun $label")
+            Icon(
+                imageVector = Icons.Default.Refresh,
+                contentDescription = "Rerun $label",
+            )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BuildTab(
     project: Project,
@@ -516,57 +686,72 @@ private fun BuildTab(
     onRerun: () -> Unit,
     onStop: () -> Unit,
     onStatusChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val sessionHandle = remember(session.runId) { TerminalSessionHandle() }
+    val isRunning = session.status == "Running"
 
     Column(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(40.dp)
                 .padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = session.task,
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "  ·  ${session.status}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.weight(1f))
             IconButton(
                 onClick = {
                     onStop()
                     sessionHandle.terminate()
-                }, enabled = session.status == "Running", modifier = Modifier.size(36.dp)
+                },
+                enabled = isRunning,
+                shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
-                    Icons.Default.Stop,
+                    imageVector = Icons.Default.Stop,
                     contentDescription = "Stop ${session.task}",
-                    tint = Color.Red
+                    tint = if (isRunning) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
                 )
             }
-            IconButton(onClick = onRerun, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.Refresh, contentDescription = "Rerun ${session.task}")
+            IconButton(
+                onClick = onRerun,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Rerun ${session.task}",
+                )
             }
         }
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         key(session.runId) {
             EmbeddedCommand(
                 project = project,
                 command = session.command,
                 arguments = session.arguments,
+                workingDirectory = session.workingDirectory ?: project.root,
+                environmentOverrides = session.environment,
                 onExit = { exitCode ->
                     onStatusChange(if (exitCode == 0) "Finished" else "Exited ($exitCode)")
                 },
@@ -575,9 +760,35 @@ private fun BuildTab(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 6.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun ProcessStatusPill(status: String) {
+    val semanticColors = LocalCosmicSemanticColors.current
+    val (container, content) = when {
+        status == "Finished" -> semanticColors.successContainer to semanticColors.onSuccessContainer
+        status == "Running" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        status.startsWith("Exited") || status.contains("fail", ignoreCase = true) -> {
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        }
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = container,
+        contentColor = content,
+    ) {
+        Text(
+            text = status,
+            style = CodeTypography.tabularLabelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 
@@ -589,7 +800,9 @@ private fun EmbeddedCommand(
     onExit: (Int) -> Unit,
     onError: (String) -> Unit,
     sessionHandle: TerminalSessionHandle,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    workingDirectory: File = project.root,
+    environmentOverrides: Map<String, String> = emptyMap(),
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
@@ -601,7 +814,7 @@ private fun EmbeddedCommand(
     CommandTerminal(
         modifier = modifier,
         context = context,
-        workingDirectory = project.root,
+        workingDirectory = workingDirectory,
         commandLine = command,
         commandArguments = arguments,
         colorScheme = colorScheme,
@@ -610,7 +823,8 @@ private fun EmbeddedCommand(
         onTextSizeChange = { textSizeDp = it },
         onProcessExit = onExit,
         onFailure = onError,
-        sessionHandle = sessionHandle
+        environmentOverrides = environmentOverrides,
+        sessionHandle = sessionHandle,
     )
 }
 

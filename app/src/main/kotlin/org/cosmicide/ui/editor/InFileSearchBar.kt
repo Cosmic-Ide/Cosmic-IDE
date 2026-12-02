@@ -8,17 +8,21 @@
 package org.cosmicide.ui.editor
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -28,16 +32,19 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,20 +57,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.cosmicide.core.editor.model.TextRange
 import org.cosmicide.core.editor.state.EditorState
+import org.cosmicide.ui.theme.CodeTypography
+import org.cosmicide.ui.theme.LocalReducedMotion
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun InFileSearchBar(
     editorState: EditorState?,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visible: Boolean = true,
 ) {
+    val reducedMotion = LocalReducedMotion.current
     var query by remember { mutableStateOf("") }
     var replaceText by remember { mutableStateOf("") }
     var showReplace by remember { mutableStateOf(false) }
@@ -71,6 +81,7 @@ fun InFileSearchBar(
     var caseSensitive by remember { mutableStateOf(false) }
     var wholeWord by remember { mutableStateOf(false) }
     var isRegex by remember { mutableStateOf(false) }
+    var regexError by remember { mutableStateOf<String?>(null) }
 
     var matches by remember { mutableStateOf<List<IntRange>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -84,6 +95,7 @@ fun InFileSearchBar(
         val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
         editorState.selection = TextRange(startPos, endPos)
         editorState.cursorPosition = endPos
+        editorState.scrollToPosition(startPos, center = true)
         currentIndex = index
     }
 
@@ -91,6 +103,7 @@ fun InFileSearchBar(
         if (editorState == null || query.isEmpty()) {
             matches = emptyList()
             currentIndex = -1
+            regexError = null
             return
         }
 
@@ -104,13 +117,15 @@ fun InFileSearchBar(
             val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
             val regex = Regex(pattern, options)
             val found = regex.findAll(text).map { it.range }.toList()
+            regexError = null
             matches = found
             if (found.isNotEmpty()) {
                 selectMatch(0)
             } else {
                 currentIndex = -1
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            regexError = t.message ?: "Invalid regex"
             matches = emptyList()
             currentIndex = -1
         }
@@ -120,220 +135,65 @@ fun InFileSearchBar(
         executeSearch()
     }
 
-    LaunchedEffect(Unit) {
-        try {
-            focusRequester.requestFocus()
-        } catch (_: Throwable) {}
+    LaunchedEffect(visible) {
+        if (visible) {
+            runCatching { focusRequester.requestFocus() }
+        }
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntSize>()
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            expandVertically(animationSpec = spatialSpec) + fadeIn(animationSpec = effectsSpec)
+        },
+        exit = if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            shrinkVertically(animationSpec = spatialSpec) + fadeOut(animationSpec = effectsSpec)
+        },
     ) {
-        Column(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            shape = MaterialTheme.shapes.largeIncreased,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         ) {
-            // Main search row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-
-                TextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester),
-                    placeholder = {
-                        Text(
-                            text = "Find in file...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        )
-                    },
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        cursorColor = MaterialTheme.colorScheme.primary
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = {
-                        if (matches.isNotEmpty()) {
-                            val nextIndex = (currentIndex + 1) % matches.size
-                            selectMatch(nextIndex)
-                        }
-                    })
-                )
-
-                // Match count badge
-                if (query.isNotEmpty()) {
-                    val countLabel = if (matches.isNotEmpty()) {
-                        "${if (currentIndex >= 0) currentIndex + 1 else 0}/${matches.size}"
-                    } else {
-                        "0/0"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (matches.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = countLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = if (matches.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                // Prev match button
-                IconButton(
-                    onClick = {
-                        if (matches.isNotEmpty()) {
-                            val prevIndex = if (currentIndex - 1 < 0) matches.lastIndex else currentIndex - 1
-                            selectMatch(prevIndex)
-                        }
-                    },
-                    enabled = matches.isNotEmpty(),
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowUp,
-                        contentDescription = "Previous Match",
-                        tint = if (matches.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Next match button
-                IconButton(
-                    onClick = {
-                        if (matches.isNotEmpty()) {
-                            val nextIndex = (currentIndex + 1) % matches.size
-                            selectMatch(nextIndex)
-                        }
-                    },
-                    enabled = matches.isNotEmpty(),
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Next Match",
-                        tint = if (matches.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Toggle replace row button
-                IconButton(
-                    onClick = { showReplace = !showReplace },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FindReplace,
-                        contentDescription = "Toggle Replace",
-                        tint = if (showReplace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Dismiss button
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close Search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            // Options filter chips row
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 4.dp, bottom = if (showReplace) 4.dp else 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                FilterChip(
-                    selected = caseSensitive,
-                    onClick = { caseSensitive = !caseSensitive },
-                    label = { Text("Aa", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier.height(26.dp)
-                )
-                FilterChip(
-                    selected = wholeWord,
-                    onClick = { wholeWord = !wholeWord },
-                    label = { Text("Word", fontWeight = FontWeight.SemiBold, fontSize = 11.sp) },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier.height(26.dp)
-                )
-                FilterChip(
-                    selected = isRegex,
-                    onClick = { isRegex = !isRegex },
-                    label = { Text("Regex", fontWeight = FontWeight.SemiBold, fontSize = 11.sp) },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier.height(26.dp)
-                )
-            }
-
-            // Expandable replace row
-            AnimatedVisibility(visible = showReplace) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+
                     TextField(
-                        value = replaceText,
-                        onValueChange = { replaceText = it },
-                        modifier = Modifier.weight(1f),
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester),
                         placeholder = {
                             Text(
-                                text = "Replace with...",
+                                text = "Find in file…",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
                         singleLine = true,
@@ -342,67 +202,246 @@ fun InFileSearchBar(
                             unfocusedContainerColor = Color.Transparent,
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,
-                            cursorColor = MaterialTheme.colorScheme.primary
+                            cursorColor = MaterialTheme.colorScheme.primary,
                         ),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace
+                        textStyle = CodeTypography.codeMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
                         ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            if (editorState != null && currentIndex in matches.indices) {
-                                val matchRange = matches[currentIndex]
-                                val startPos = editorState.buffer.offsetToPosition(matchRange.first)
-                                val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
-                                editorState.buffer.replace(TextRange(startPos, endPos), replaceText)
-                            }
-                        })
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(
+                            onNext = {
+                                if (matches.isNotEmpty()) {
+                                    val nextIndex = (currentIndex + 1) % matches.size
+                                    selectMatch(nextIndex)
+                                }
+                            },
+                        ),
                     )
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    if (query.isNotEmpty()) {
+                        val hasMatches = matches.isNotEmpty()
+                        val countLabel = if (hasMatches) {
+                            "${if (currentIndex >= 0) currentIndex + 1 else 0}/${matches.size}"
+                        } else {
+                            "0/0"
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = if (hasMatches) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer
+                            },
+                            contentColor = if (hasMatches) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        ) {
+                            Text(
+                                text = countLabel,
+                                style = CodeTypography.tabularLabelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
 
-                    TextButton(
+                    IconButton(
                         onClick = {
-                            if (editorState != null && currentIndex in matches.indices) {
-                                val matchRange = matches[currentIndex]
-                                val startPos = editorState.buffer.offsetToPosition(matchRange.first)
-                                val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
-                                editorState.buffer.replace(TextRange(startPos, endPos), replaceText)
+                            if (matches.isNotEmpty()) {
+                                val prevIndex = if (currentIndex - 1 < 0) matches.lastIndex else currentIndex - 1
+                                selectMatch(prevIndex)
                             }
                         },
                         enabled = matches.isNotEmpty(),
-                        shape = ButtonDefaults.textShape
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
-                        Text(
-                            text = "Replace",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = "Previous Match",
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(2.dp))
-
-                    TextButton(
+                    IconButton(
                         onClick = {
-                            if (editorState != null && matches.isNotEmpty()) {
-                                val text = editorState.buffer.getText()
-                                val pattern = when {
-                                    isRegex -> query
-                                    wholeWord -> "\\b${Regex.escape(query)}\\b"
-                                    else -> Regex.escape(query)
-                                }
-                                val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
-                                val newText = Regex(pattern, options).replace(text, replaceText)
-                                editorState.buffer.setText(newText)
+                            if (matches.isNotEmpty()) {
+                                val nextIndex = (currentIndex + 1) % matches.size
+                                selectMatch(nextIndex)
                             }
                         },
                         enabled = matches.isNotEmpty(),
-                        shape = ButtonDefaults.textShape
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
-                        Text(
-                            text = "All",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Next Match",
                         )
+                    }
+
+                    IconButton(
+                        onClick = { showReplace = !showReplace },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FindReplace,
+                            contentDescription = "Toggle Replace",
+                            tint = if (showReplace) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                regexError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+
+                // Filter toggles with 48dp accessible touch targets
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = caseSensitive,
+                        onClick = { caseSensitive = !caseSensitive },
+                        shapes = FilterChipDefaults.shapes(),
+                        label = { Text("Aa", fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    )
+                    FilterChip(
+                        selected = wholeWord,
+                        onClick = { wholeWord = !wholeWord },
+                        shapes = FilterChipDefaults.shapes(),
+                        label = { Text("Word") },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    )
+                    FilterChip(
+                        selected = isRegex,
+                        onClick = { isRegex = !isRegex },
+                        shapes = FilterChipDefaults.shapes(),
+                        label = { Text("Regex") },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = showReplace,
+                    enter = if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        expandVertically(animationSpec = spatialSpec) + fadeIn(animationSpec = effectsSpec)
+                    },
+                    exit = if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        shrinkVertically(animationSpec = spatialSpec) + fadeOut(animationSpec = effectsSpec)
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextField(
+                            value = replaceText,
+                            onValueChange = { replaceText = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text(
+                                    text = "Replace with…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            singleLine = true,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                cursorColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            textStyle = CodeTypography.codeMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (editorState != null && currentIndex in matches.indices) {
+                                        val matchRange = matches[currentIndex]
+                                        val startPos = editorState.buffer.offsetToPosition(matchRange.first)
+                                        val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
+                                        editorState.buffer.replace(TextRange(startPos, endPos), replaceText)
+                                    }
+                                },
+                            ),
+                        )
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        TextButton(
+                            onClick = {
+                                if (editorState != null && currentIndex in matches.indices) {
+                                    val matchRange = matches[currentIndex]
+                                    val startPos = editorState.buffer.offsetToPosition(matchRange.first)
+                                    val endPos = editorState.buffer.offsetToPosition(matchRange.last + 1)
+                                    editorState.buffer.replace(TextRange(startPos, endPos), replaceText)
+                                }
+                            },
+                            enabled = matches.isNotEmpty(),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text("Replace")
+                        }
+
+                        TextButton(
+                            onClick = {
+                                if (editorState != null && matches.isNotEmpty()) {
+                                    runCatching {
+                                        val text = editorState.buffer.getText()
+                                        val pattern = when {
+                                            isRegex -> query
+                                            wholeWord -> "\\b${Regex.escape(query)}\\b"
+                                            else -> Regex.escape(query)
+                                        }
+                                        val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                                        val replacement = if (isRegex) replaceText else Regex.escapeReplacement(replaceText)
+                                        val newText = Regex(pattern, options).replace(text, replacement)
+                                        editorState.buffer.setText(newText)
+                                        regexError = null
+                                    }.onFailure { err ->
+                                        regexError = err.message ?: "Replace failed"
+                                    }
+                                }
+                            },
+                            enabled = matches.isNotEmpty(),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text("All")
+                        }
                     }
                 }
             }

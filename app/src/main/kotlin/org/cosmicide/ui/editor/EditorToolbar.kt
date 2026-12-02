@@ -7,32 +7,26 @@
 
 package org.cosmicide.ui.editor
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ZoomOutMap
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,22 +37,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.saket.cascade.CascadeColumnScope
 import me.saket.cascade.CascadeDropdownMenu
+import org.cosmicide.core.editor.lsp.LspEditorCoordinator
 import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.editor.EditorAction
 import org.cosmicide.editor.formatter.EditorFormatters
@@ -67,43 +55,25 @@ import org.cosmicide.project.ProjectCommand
 import org.cosmicide.project.ProjectCommandKind
 import org.cosmicide.project.ProjectTask
 import org.cosmicide.project.ProjectTaskProvider
+import org.cosmicide.project.RunConfiguration
+import org.cosmicide.ui.components.EmptyStateView
+import org.cosmicide.ui.theme.LocalCosmicSemanticColors
 import java.io.File
 
 @Composable
-internal fun EmptyWorkspaceState(onOpenDrawer: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.Code,
-            contentDescription = null,
-            modifier = Modifier.size(80.dp),
-            tint = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = "No file open",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Select a file from the project explorer to begin editing.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            onClick = onOpenDrawer,
-            shapes = ButtonDefaults.shapes(),
-            modifier = Modifier.height(48.dp)
-        ) {
-            Text("Open Project Explorer", fontFamily = FontFamily.SansSerif)
-        }
-    }
+internal fun EmptyWorkspaceState(
+    onOpenDrawer: () -> Unit,
+    onOpenCommandPalette: (() -> Unit)? = null,
+) {
+    EmptyStateView(
+        icon = Icons.Default.Code,
+        title = "No file open",
+        message = "Select a file from the project explorer or press Quick Open to start editing.",
+        actionLabel = if (onOpenCommandPalette != null) "Quick Open File" else "Open Project Explorer",
+        actionIcon = if (onOpenCommandPalette != null) Icons.Rounded.Search else Icons.Default.FolderOpen,
+        onAction = onOpenCommandPalette ?: onOpenDrawer,
+        usePrimaryButton = true
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,15 +90,23 @@ internal fun EditorToolbar(
     contributedActions: List<EditorAction>,
     onRunEditorAction: (EditorAction) -> Unit,
     onOpenTerminal: () -> Unit,
-    onFindInFile: () -> Unit = {}
+    onFindInFile: () -> Unit = {},
+    showNavigationIcon: Boolean = true,
+    isDirty: Boolean = false,
+    onSave: (() -> Unit)? = null,
+    onOpenCommandPalette: (() -> Unit)? = null,
+    activeCoordinator: LspEditorCoordinator? = null,
+    onShowMessage: ((String) -> Unit)? = null,
+    runConfigurations: List<RunConfiguration> = emptyList(),
+    onRunConfiguration: (RunConfiguration) -> Unit = {},
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var showGoToLineDialog by remember { mutableStateOf(false) }
-    var showStatsDialog by remember { mutableStateOf(false) }
     var selectedTaskProvider by remember(project.root.absolutePath) {
         mutableStateOf<ProjectTaskProvider?>(null)
     }
     val coroutineScope = rememberCoroutineScope()
+    val semanticColors = LocalCosmicSemanticColors.current
 
     val canUndo = editorState?.canUndo ?: false
     val canRedo = editorState?.canRedo ?: false
@@ -152,11 +130,13 @@ internal fun EditorToolbar(
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         navigationIcon = {
-            IconButton(
-                onClick = onOpenDrawer,
-                shapes = IconButtonDefaults.shapes()
-            ) {
-                Icon(Icons.Default.Menu, contentDescription = "Open Drawer")
+            if (showNavigationIcon) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    shapes = IconButtonDefaults.shapes()
+                ) {
+                    Icon(Icons.Default.Menu, contentDescription = "Open Explorer")
+                }
             }
         },
         actions = {
@@ -169,8 +149,12 @@ internal fun EditorToolbar(
             ) {
                 Icon(
                     Icons.Filled.PlayArrow,
-                    contentDescription = contributedRunCommand?.label,
-                    tint = MaterialTheme.colorScheme.onSurface
+                    contentDescription = contributedRunCommand?.label ?: "Run",
+                    tint = if (contributedRunCommand != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
                 )
             }
             val startDebuggingHandler = org.cosmicide.editor.EditorDebuggerBridge.onStartDebugging
@@ -182,40 +166,44 @@ internal fun EditorToolbar(
                     shapes = IconButtonDefaults.shapes()
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Code,
+                        imageVector = Icons.Rounded.BugReport,
                         contentDescription = "Debug Project (DAP)",
                         tint = when {
-                            isPaused -> Color(0xFFF9E2AF)
-                            isDebugging -> Color(0xFFA6E3A1)
+                            isPaused -> semanticColors.debugPaused
+                            isDebugging -> semanticColors.debugActive
                             else -> MaterialTheme.colorScheme.primary
                         }
                     )
                 }
             }
             IconButton(
-                onClick = {
-                    editorState?.undo()
-                },
+                onClick = { editorState?.undo() },
                 enabled = file != null && canUndo,
                 shapes = IconButtonDefaults.shapes()
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.Undo,
                     contentDescription = "Undo",
-                    tint = if (canUndo) MaterialTheme.colorScheme.onSurface else Color.Gray
+                    tint = if (file != null && canUndo) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
                 )
             }
             IconButton(
-                onClick = {
-                    editorState?.redo()
-                },
+                onClick = { editorState?.redo() },
                 enabled = file != null && canRedo,
                 shapes = IconButtonDefaults.shapes()
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.Redo,
                     contentDescription = "Redo",
-                    tint = if (canRedo) MaterialTheme.colorScheme.onSurface else Color.Gray
+                    tint = if (file != null && canRedo) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
                 )
             }
             if (contributedSyncCommand != null) {
@@ -246,13 +234,37 @@ internal fun EditorToolbar(
             ) {
                 Icon(
                     Icons.Filled.MoreVert,
-                    contentDescription = "More",
+                    contentDescription = "More actions",
                     tint = MaterialTheme.colorScheme.onSurface
                 )
                 CascadeDropdownMenu(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false }
                 ) {
+                    if (onOpenCommandPalette != null) {
+                        DropdownMenuItem(
+                            text = { Text("Command Palette") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onOpenCommandPalette()
+                            }
+                        )
+                    }
+                    if (isDirty && onSave != null) {
+                        DropdownMenuItem(
+                            text = { Text("Save") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Save, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onSave()
+                            }
+                        )
+                    }
                     if (executableCommands.isNotEmpty()) {
                         DropdownMenuItem(
                             text = { Text("Project Commands") },
@@ -283,6 +295,23 @@ internal fun EditorToolbar(
                         )
                     }
 
+                    if (runConfigurations.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("Run Configurations") },
+                            children = {
+                                runConfigurations.forEach { config ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(config.name) },
+                                        onClick = {
+                                            onRunConfiguration(config)
+                                            showMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+
                     if (contributedActions.isNotEmpty()) {
                         contributedActions.forEach { action ->
                             androidx.compose.material3.DropdownMenuItem(
@@ -298,67 +327,62 @@ internal fun EditorToolbar(
                     DropdownMenuItem(
                         text = { Text("Find in File") },
                         leadingIcon = {
-                            Icon(
-                                Icons.Rounded.FindInPage,
-                                contentDescription = null
-                            )
+                            Icon(Icons.Rounded.FindInPage, contentDescription = null)
                         },
                         onClick = {
                             onFindInFile()
                             showMenu = false
-                        })
+                        }
+                    )
                     DropdownMenuItem(
-                        text = { Text(if (editorState?.hasSelection == true) "Format Selection" else "Format") },
+                        text = { Text(if (editorState?.hasSelection == true) "Format Selection" else "Format Document") },
                         leadingIcon = {
-                            Icon(
-                                Icons.AutoMirrored.Filled.FormatAlignLeft,
-                                contentDescription = null
-                            )
+                            Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, contentDescription = null)
                         },
                         onClick = {
+                            showMenu = false
                             if (editorState != null && file != null) {
-                                if (editorState.hasSelection) {
-                                    EditorFormatters.format(project, file, editorState, editorState.selection)
-                                } else {
-                                    EditorFormatters.format(project, file, editorState)
+                                coroutineScope.launch {
+                                    val formatted = EditorFormatters.formatAsync(
+                                        project = project,
+                                        file = file,
+                                        state = editorState,
+                                        range = if (editorState.hasSelection) editorState.selection else null
+                                    )
+                                    if (!formatted) {
+                                        onShowMessage?.invoke("No formatter available for ${file.name}")
+                                    }
                                 }
                             }
-                            showMenu = false
-                        })
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Expand Selection") },
                         leadingIcon = {
-                            Icon(
-                                Icons.Rounded.ZoomOutMap,
-                                contentDescription = null
-                            )
+                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = null)
                         },
                         onClick = {
-                            editorState?.let {
-                                if (!it.hasSelection) {
-                                    it.selectWordAt(it.cursorPosition)
-                                } else {
-                                    it.selectAll()
-                                }
-                            }
                             showMenu = false
-                        })
+                            if (activeCoordinator != null && activeCoordinator.isConnected) {
+                                coroutineScope.launch {
+                                    val expanded = activeCoordinator.expandSelection()
+                                    if (!expanded) editorState?.expandSelection()
+                                }
+                            } else {
+                                editorState?.expandSelection()
+                            }
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Code Folding") },
                         leadingIcon = {
-                            Icon(
-                                Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = null
-                            )
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
                         },
                         children = {
                             DropdownMenuItem(
                                 text = { Text("Fold All") },
                                 leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.KeyboardArrowUp,
-                                        contentDescription = null
-                                    )
+                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null)
                                 },
                                 onClick = {
                                     editorState?.foldAll()
@@ -368,10 +392,7 @@ internal fun EditorToolbar(
                             DropdownMenuItem(
                                 text = { Text("Unfold All") },
                                 leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null
-                                    )
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
                                 },
                                 onClick = {
                                     editorState?.unfoldAll()
@@ -383,30 +404,17 @@ internal fun EditorToolbar(
                     DropdownMenuItem(
                         text = { Text("Go To Line") },
                         leadingIcon = {
-                            Icon(
-                                Icons.Filled.KeyboardDoubleArrowRight,
-                                contentDescription = null
-                            )
+                            Icon(Icons.Filled.KeyboardDoubleArrowRight, contentDescription = null)
                         },
                         onClick = {
                             showGoToLineDialog = true
                             showMenu = false
-                        })
-                    DropdownMenuItem(
-                        text = { Text("Statistics") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Notes,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            showStatsDialog = true
-                            showMenu = false
-                        })
+                        }
+                    )
                 }
             }
-        })
+        }
+    )
 
     selectedTaskProvider?.let { provider ->
         ProjectTasksDialog(
@@ -424,13 +432,11 @@ internal fun EditorToolbar(
             onConfirm = { lineNumber ->
                 editorState.jumpToLine(lineNumber - 1)
                 showGoToLineDialog = false
-            })
-    }
-
-    if (showStatsDialog && editorState != null) {
-        Statistics(
-            content = editorState.buffer.getText(),
-            onDismiss = { showStatsDialog = false }
+            },
+            onConfirmPosition = { lineNumber, colNumber ->
+                editorState.jumpToLine(lineNumber - 1, colNumber - 1)
+                showGoToLineDialog = false
+            }
         )
     }
 }

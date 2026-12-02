@@ -1351,6 +1351,26 @@ static int path_target_exists(const char* path) {
     return exists;
 }
 
+static const char* canonicalize_android_user_path_exec(
+    const char* path,
+    char* buf,
+    size_t buf_size
+) {
+    if (!path) return NULL;
+    if (strncmp(path, "/data/user/", 11) == 0 &&
+        path[11] >= '0' && path[11] <= '9') {
+        const char* p = path + 11;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p == '/') {
+            int len = snprintf(buf, buf_size, "/data/data%s", p);
+            if (len > 0 && (size_t)len < buf_size) {
+                return buf;
+            }
+        }
+    }
+    return path;
+}
+
 static char* redirect_virtual_exec_path(
     const char* path,
     char* const envp[]
@@ -1360,14 +1380,11 @@ static char* redirect_virtual_exec_path(
     }
 
     /*
-     * Canonicalize /data/user/0/ to /data/data/ to prevent string mismatch
+     * Canonicalize /data/user/<id>/ to /data/data/ to prevent string mismatch
      * with physical app directory checks.
      */
-    char user0_buf[PATH_MAX];
-    if (strncmp(path, "/data/user/0/", 13) == 0) {
-        snprintf(user0_buf, sizeof(user0_buf), "/data/data/%s", path + 13);
-        path = user0_buf;
-    }
+    char user_buf[PATH_MAX];
+    path = canonicalize_android_user_path_exec(path, user_buf, sizeof(user_buf));
 
     const char* root = runtime_env_get_from(envp, "APP_FILES_DIR");
     if (!root || !*root) {
@@ -1375,19 +1392,38 @@ static char* redirect_virtual_exec_path(
     }
 
     char root_buf[PATH_MAX];
-    if (strncmp(root, "/data/user/0/", 13) == 0) {
-        snprintf(root_buf, sizeof(root_buf), "/data/data/%s", root + 13);
-        root = root_buf;
+    root = canonicalize_android_user_path_exec(root, root_buf, sizeof(root_buf));
+
+    char trimmed_root[PATH_MAX];
+    size_t root_len_trim = strlen(root);
+    while (root_len_trim > 1 && root[root_len_trim - 1] == '/') {
+        root_len_trim--;
+    }
+    if (root_len_trim < sizeof(trimmed_root)) {
+        memcpy(trimmed_root, root, root_len_trim);
+        trimmed_root[root_len_trim] = '\0';
+        root = trimmed_root;
     }
 
-    if (strcmp(path, "/usr") == 0 ||
-        string_starts_with(path, "/usr/")) {
-        return prepend_root(root, "", path);
-    }
-
-    if (strcmp(path, "/home") == 0 ||
-        string_starts_with(path, "/home/")) {
-        return prepend_root(root, "", path);
+    static const char* const direct_roots[] = {
+        "/usr",
+        "/home",
+        "/etc",
+        "/opt",
+        "/var",
+        "/tmp",
+        "/root",
+        "/srv",
+        "/run",
+        "/lib",
+        "/lib64",
+    };
+    for (size_t i = 0; i < sizeof(direct_roots) / sizeof(direct_roots[0]); i++) {
+        size_t prefix_len = strlen(direct_roots[i]);
+        if (strncmp(path, direct_roots[i], prefix_len) == 0 &&
+            (path[prefix_len] == '\0' || path[prefix_len] == '/')) {
+            return prepend_root(root, "", path);
+        }
     }
 
     if (strcmp(path, "/bin") == 0 ||
@@ -1418,14 +1454,26 @@ static char* redirect_virtual_exec_path(
 
     if (strcmp(path, "/sbin") == 0 ||
         string_starts_with(path, "/sbin/")) {
-        return prepend_root(root, "/usr/sbin", path + strlen("/sbin"));
-    }
+        const char* remainder = path + strlen("/sbin");
+        char* primary = prepend_root(root, "", path);
+        if (!primary) return NULL;
+        if (path_target_exists(primary)) return primary;
 
-    if (strcmp(path, "/lib") == 0 ||
-        string_starts_with(path, "/lib/") ||
-        strcmp(path, "/lib64") == 0 ||
-        string_starts_with(path, "/lib64/")) {
-        return prepend_root(root, "", path);
+        char* usr_sbin = prepend_root(root, "/usr/sbin", remainder);
+        if (usr_sbin && path_target_exists(usr_sbin)) {
+            free(primary);
+            return usr_sbin;
+        }
+        free(usr_sbin);
+
+        char* usr_bin = prepend_root(root, "/usr/bin", remainder);
+        if (!usr_bin) {
+            free(primary);
+            return NULL;
+        }
+        tracef("virtual /sbin fallback: %s -> %s", primary, usr_bin);
+        free(primary);
+        return usr_bin;
     }
 
     /*
@@ -1816,10 +1864,11 @@ static int prepare_wrap(
     tracef("prepare_wrap requested: %s", requested_path);
 
     char canon_req[PATH_MAX];
-    if (requested_path && strncmp(requested_path, "/data/user/0/", 13) == 0) {
-        snprintf(canon_req, sizeof(canon_req), "/data/data/%s", requested_path + 13);
-        requested_path = canon_req;
-    }
+    requested_path = canonicalize_android_user_path_exec(
+        requested_path,
+        canon_req,
+        sizeof(canon_req)
+    );
 
     char* ld_linux = resolve_ld_linux_path();
     const char* inherited_library_path = runtime_env_get_from(envp, "LD_LIBRARY_PATH");
@@ -1888,6 +1937,10 @@ static int prepare_wrap(
         char* true_bin = NULL;
         if (app_root && *app_root) {
             true_bin = join_path2(app_root, "usr/bin/true");
+            if (!true_bin || !is_readable_elf_file(true_bin)) {
+                free(true_bin);
+                true_bin = join_path2(app_root, "bin/true");
+            }
         }
         if (!true_bin || !is_readable_elf_file(true_bin)) {
             free(true_bin);

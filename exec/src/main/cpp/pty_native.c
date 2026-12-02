@@ -434,7 +434,6 @@ Java_org_cosmicide_exec_linux_PtyTerminalKt_nativeSetWindowSize(JNIEnv *env, jcl
         LOGE("setWindowSize failed fd=%d rows=%d columns=%d errno=%d", master_fd, rows, columns, errno);
         return JNI_FALSE;
     }
-    LOGD("setWindowSize fd=%d rows=%d columns=%d", master_fd, rows, columns);
     return JNI_TRUE;
 }
 

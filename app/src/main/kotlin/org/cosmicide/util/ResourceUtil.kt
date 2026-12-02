@@ -9,29 +9,52 @@ package org.cosmicide.util
 
 import org.cosmicide.App
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 object ResourceUtil {
 
     fun isRuntimeMissing(): Boolean {
-        val context = App.instance.get()
-        return !context!!.filesDir.resolve("glibc").exists()
-    }
-
-    fun isBootstrapIncomplete(): Boolean {
-        return isRuntimeMissing()
+        val context = App.instance.get() ?: return true
+        return !context.filesDir.resolve("glibc").exists()
     }
 
     fun prepareSetupScript(): File {
         val context = checkNotNull(App.instance.get()) { "Application context is unavailable" }
-        val script = context.filesDir.resolve("setup.sh")
-        context.assets.open("setup.sh").use { input ->
-            script.outputStream().use { output -> input.copyTo(output) }
-        }
-        context.assets.open("alarm-pkg").use { input ->
-            context.filesDir.resolve("alarm-pkg").outputStream().use { input.copyTo(it) }
-        }
-        script.setExecutable(true)
+        val filesDir = context.filesDir
+        val script = filesDir.resolve("setup.sh")
+        copyAssetAtomically(context.assets.open("setup.sh"), script)
+        copyAssetAtomically(context.assets.open("alarm-pkg"), filesDir.resolve("alarm-pkg"))
+        script.setExecutable(true, true)
         return script
+    }
+
+    private fun copyAssetAtomically(inputStream: java.io.InputStream, destination: File) {
+        val parent = destination.parentFile ?: error("Destination has no parent directory: $destination")
+        parent.mkdirs()
+        val temp = File.createTempFile(destination.name, ".tmp", parent)
+        try {
+            inputStream.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temp.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
     }
 
     /**
@@ -39,6 +62,7 @@ object ResourceUtil {
      * is missing, signifying that setup is required.
      */
     fun isEnvironmentIncomplete(): Boolean {
-        return isBootstrapIncomplete()
+        val context = App.instance.get() ?: return true
+        return !context.filesDir.resolve("arch").exists()
     }
 }

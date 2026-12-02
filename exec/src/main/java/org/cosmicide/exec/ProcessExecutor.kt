@@ -24,17 +24,11 @@ object ProcessExecutor {
         redirectErrorStream: Boolean = true,
         environmentOverrides: Map<String, String> = emptyMap()
     ): Process {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         val archRoot = appContext.filesDir.resolve("arch")
         val shell = LinuxProcessRunner.resolveDefaultShell(archRoot)
 
-        val (binary, finalArgs) = if (File(command).isAbsolute && File(command).exists()) {
-            File(command) to args
-        } else if (command == shell.name || command == "bash" || command == "sh" || command == shell.absolutePath) {
-            shell to args
-        } else {
-            shell to listOf("-l", "-i", "+m", "-c", """exec "$@"""", "_", command) + args
-        }
+        val (binary, finalArgs) = resolveCommand(command, args, shell)
 
         val runnerConfig = LinuxProcessRunner.Configuration(
             binary = binary,
@@ -45,5 +39,25 @@ object ProcessExecutor {
         )
 
         return LinuxProcessRunner.start(appContext, runnerConfig)
+    }
+
+    internal fun resolveCommand(
+        command: String,
+        args: List<String>,
+        shell: File
+    ): Pair<File, List<String>> {
+        val commandFile = File(command)
+        return if (commandFile.isAbsolute && commandFile.isFile) {
+            commandFile to args
+        } else if (
+            command == shell.name ||
+            command == "bash" ||
+            command == "sh" ||
+            command == shell.absolutePath
+        ) {
+            shell to args
+        } else {
+            shell to (listOf("-l", "+m", "-c", """exec "$@"""", "_", command) + args)
+        }
     }
 }

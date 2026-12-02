@@ -1,13 +1,15 @@
 package org.cosmicide.exec.linux
 
+import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Represents a pseudo-terminal (PTY) for interactive terminal I/O.
- * 
+ *
  * DESIGN:
  * - Child process is spawned inside the PTY (attached at native level)
  * - Slave FD never exposed to Kotlin - managed entirely in native code
@@ -16,13 +18,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PtyTerminal(
     private val masterFd: Int, private val childPid: Int
-) {
+) : Closeable {
     private val isClosed = AtomicBoolean(false)
 
     /**
      * Sets the terminal window size
      */
     fun setWindowSize(rows: Int, columns: Int) {
+        if (rows <= 0 || columns <= 0) {
+            throw IllegalArgumentException("Terminal dimensions must be positive")
+        }
         if (isClosed.get()) throw IllegalStateException("PTY is closed")
         if (!nativeSetWindowSize(masterFd, rows, columns)) {
             throw RuntimeException("Failed to set window size")
@@ -44,7 +49,7 @@ class PtyTerminal(
      */
     fun getMasterInputStream(): InputStream {
         if (isClosed.get()) throw IllegalStateException("PTY is closed")
-        return FileInputStream(masterFd)
+        return FileInputStream(masterFd, isClosed)
     }
 
     /**
@@ -52,7 +57,7 @@ class PtyTerminal(
      */
     fun getMasterOutputStream(): OutputStream {
         if (isClosed.get()) throw IllegalStateException("PTY is closed")
-        return FileOutputStream(masterFd)
+        return FileOutputStream(masterFd, isClosed)
     }
 
     /**
@@ -68,7 +73,7 @@ class PtyTerminal(
     /**
      * Closes the PTY master file descriptor
      */
-    fun close() {
+    override fun close() {
         if (isClosed.compareAndSet(false, true)) {
             nativeClosePty(masterFd)
         }
@@ -133,16 +138,20 @@ class PtyTerminal(
 
     /**
      * Helper input stream for file descriptor (BLOCKING mode)
-     * 
+     *
      * For blocking FD:
      * - read() > 0 means bytes available
      * - read() == -1 means EOF (slave closed and no more data)
      * - Never returns 0 (0 would mean NUL byte to caller, which is ambiguous)
      */
-    private class FileInputStream(private val fd: Int) : InputStream() {
+    private class FileInputStream(
+        private val fd: Int,
+        private val closedFlag: AtomicBoolean
+    ) : InputStream() {
         private val buffer = ByteArray(4096)
 
         override fun read(): Int {
+            if (closedFlag.get()) return -1
             val bytes = nativeRead(fd, buffer, 1)
             // For blocking read on PTY: > 0 means data, <= 0 means EOF
             return if (bytes > 0) buffer[0].toInt() and 0xFF else -1
@@ -151,6 +160,7 @@ class PtyTerminal(
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             checkBounds(b.size, off, len)
             if (len == 0) return 0  // Standard InputStream behavior
+            if (closedFlag.get()) return -1
 
             val toRead = minOf(len, buffer.size)
             val bytesRead = nativeRead(fd, buffer, toRead)
@@ -170,10 +180,13 @@ class PtyTerminal(
 
     /**
      * Helper output stream for file descriptor
-     * 
+     *
      * nativeWrite() handles partial writes internally by looping until all bytes are written.
      */
-    private class FileOutputStream(private val fd: Int) : OutputStream() {
+    private class FileOutputStream(
+        private val fd: Int,
+        private val closedFlag: AtomicBoolean
+    ) : OutputStream() {
         override fun write(b: Int) {
             write(byteArrayOf(b.toByte()))
         }
@@ -181,10 +194,11 @@ class PtyTerminal(
         override fun write(b: ByteArray, off: Int, len: Int) {
             checkBounds(b.size, off, len)
             if (len == 0) return
+            if (closedFlag.get()) throw IOException("PTY is closed")
 
             val written = nativeWrite(fd, b, off, len)
             if (written < 0 || written < len) {
-                throw RuntimeException("Write failed on PTY master FD (wrote $written of $len bytes)")
+                throw IOException("Write failed on PTY master FD (wrote $written of $len bytes)")
             }
         }
 

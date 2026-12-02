@@ -1082,19 +1082,194 @@ static const char* redirect_at_path(
 }
 
 /*
+ * Redirect an absolute virtual path against an explicit root (used when a
+ * bootstrap process with APP_FILES_DIR=.../files/glibc creates symlinks inside
+ * the sibling .../files/arch root).
+ */
+static const char* redirect_virtual_path_for_root(
+    const char* path,
+    const char* root,
+    char* buffer,
+    size_t buffer_size
+) {
+    if (path == NULL || path[0] == '\0' || path[0] != '/') return path;
+
+    const char* check_path = canonicalize_android_user_path(path, buffer, buffer_size);
+    if (check_path == NULL) return NULL;
+
+    if (path_is_physical_app_path(check_path)) return check_path;
+
+    if (is_virtual_root_path(check_path)) {
+        int result = snprintf(buffer, buffer_size, "%s", root);
+        if (result < 0 || (size_t)result >= buffer_size) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+        return buffer;
+    }
+
+    static const struct {
+        const char* virtual_prefix;
+        const char* physical_suffix;
+    } mappings[] = {
+        {"/etc", "/etc"},
+        {"/var/run", "/var/run"},
+        {"/var/lock", "/var/lock"},
+        {"/var", "/var"},
+        {"/run", "/run"},
+        {"/usr", "/usr"},
+        {"/home", "/home"},
+        {"/bin", "/bin"},
+        {"/sbin", "/sbin"},
+        {"/lib64", "/lib64"},
+        {"/lib", "/lib"},
+        {"/dev/shm", "/tmp"},
+        {"/tmp", "/tmp"},
+        {"/boot", "/boot"},
+        {"/include32", "/include32"},
+        {"/include", "/include"},
+        {"/local", "/local"},
+        {"/mnt", "/mnt"},
+        {"/opt", "/opt"},
+        {"/root", "/root"},
+        {"/share", "/share"},
+        {"/srv", "/srv"},
+    };
+
+    for (size_t i = 0; i < ARRAY_LEN(mappings); ++i) {
+        if (!path_starts_with_component(check_path, mappings[i].virtual_prefix)) {
+            continue;
+        }
+        char physical_prefix[REDIR_BUF_SIZE];
+        int result = snprintf(
+            physical_prefix,
+            sizeof(physical_prefix),
+            "%s%s",
+            root,
+            mappings[i].physical_suffix
+        );
+        if (result < 0 || (size_t)result >= sizeof(physical_prefix)) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+        return redirect_prefix_path(
+            check_path,
+            mappings[i].virtual_prefix,
+            physical_prefix,
+            buffer,
+            buffer_size
+        );
+    }
+
+    return check_path;
+}
+
+static int resolve_sibling_arch_root(
+    int dirfd,
+    const char* link_path,
+    char* root_buffer,
+    size_t root_buffer_size
+) {
+    char base[REDIR_BUF_SIZE];
+    if (!app_files_base_dir(base, sizeof(base))) return 0;
+
+    char arch_root[REDIR_BUF_SIZE];
+    int arch_len = snprintf(arch_root, sizeof(arch_root), "%s/arch", base);
+    if (arch_len < 0 || (size_t)arch_len >= sizeof(arch_root)) return 0;
+
+    /* Already running with APP_FILES_DIR=<base>/arch; default redirect_path applies. */
+    if (strcmp(app_files_dir(), arch_root) == 0) return 0;
+
+    char resolved_link_buf[REDIR_BUF_SIZE];
+    const char* resolved_link = NULL;
+
+    if (link_path != NULL && link_path[0] == '/') {
+        resolved_link = canonicalize_android_user_path(
+            link_path,
+            resolved_link_buf,
+            sizeof(resolved_link_buf)
+        );
+    } else {
+        char dir_path[REDIR_BUF_SIZE];
+        if (dirfd == AT_FDCWD) {
+            if (!get_cached_cwd(dir_path, sizeof(dir_path))) return 0;
+        } else if (!read_dirfd_path(dirfd, dir_path, sizeof(dir_path))) {
+            return 0;
+        }
+
+        if (link_path != NULL && link_path[0] != '\0') {
+            const char* rel = link_path;
+            while (rel[0] == '.' && rel[1] == '/') {
+                rel += 2;
+                while (*rel == '/') rel++;
+            }
+            char combined_link[REDIR_BUF_SIZE];
+            int n = snprintf(combined_link, sizeof(combined_link), "%s/%s", dir_path, rel);
+            if (n < 0 || (size_t)n >= sizeof(combined_link)) return 0;
+            resolved_link = canonicalize_android_user_path(
+                combined_link,
+                resolved_link_buf,
+                sizeof(resolved_link_buf)
+            );
+        } else {
+            resolved_link = canonicalize_android_user_path(
+                dir_path,
+                resolved_link_buf,
+                sizeof(resolved_link_buf)
+            );
+        }
+    }
+
+    if (resolved_link == NULL || !path_starts_with_component(resolved_link, arch_root)) {
+        return 0;
+    }
+
+    if ((size_t)arch_len + 1 > root_buffer_size) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(root_buffer, arch_root, (size_t)arch_len + 1);
+    return 1;
+}
+
+/*
  * The kernel resolves symlink targets without calling libc again. Therefore an
  * absolute virtual target such as /usr/lib/go/bin/go cannot be left unchanged:
  * a symlink stored below APP_FILES_DIR would otherwise escape to Android's real
  * root when followed. Convert absolute virtual targets to their physical app
- * paths. Relative targets already resolve relative to the physical link and
- * must remain byte-for-byte unchanged.
+ * paths (resolving into .../files/arch when a bootstrap tool under files/glibc
+ * creates a symlink inside the sibling arch root). Relative targets already
+ * resolve relative to the physical link and must remain byte-for-byte unchanged.
  */
-static const char* redirect_symlink_target(
+static const char* redirect_symlink_target_for_link(
     const char* target,
+    int dirfd,
+    const char* link_path,
     char* buffer,
     size_t buffer_size
 ) {
     if (target == NULL || target[0] != '/') return target;
+
+    char sibling_root[REDIR_BUF_SIZE];
+    int sibling_status = resolve_sibling_arch_root(
+        dirfd,
+        link_path,
+        sibling_root,
+        sizeof(sibling_root)
+    );
+    if (sibling_status < 0) return NULL;
+    if (sibling_status > 0) {
+        const char* redirected = redirect_virtual_path_for_root(
+            target,
+            sibling_root,
+            buffer,
+            buffer_size
+        );
+        if (redirected == NULL) return NULL;
+
+        debug_redirect("symlink-target-sibling", target, redirected);
+        return redirected;
+    }
 
     const char* redirected = redirect_path(target, buffer, buffer_size);
     if (redirected == NULL) return NULL;
@@ -2215,6 +2390,33 @@ int creat64(const char* pathname, mode_t mode) {
 /* stat wrappers                                                              */
 /* ------------------------------------------------------------------------- */
 
+#ifndef STATX_MNT_ID
+#define STATX_MNT_ID 0x00001000U
+#endif
+#ifndef STATX_MNT_ID_UNIQUE
+#define STATX_MNT_ID_UNIQUE 0x00004000U
+#endif
+
+/* Linux UAPI ABI-fixed offset of stx_mnt_id in struct statx (Linux 5.8+). */
+#define STATX_MNT_ID_OFFSET 0x90U
+
+_Static_assert(
+    sizeof(struct statx) >= STATX_MNT_ID_OFFSET + sizeof(uint64_t),
+    "struct statx layout smaller than expected for stx_mnt_id"
+);
+
+static void fill_statx_mnt_id_if_missing(struct statx* st, unsigned int mask) {
+    if (st == NULL) return;
+    if ((mask & (STATX_MNT_ID | STATX_MNT_ID_UNIQUE)) == 0) return;
+    if ((st->stx_mask & (STATX_MNT_ID | STATX_MNT_ID_UNIQUE)) != 0) return;
+
+    uint32_t dev_hash = (st->stx_dev_major << 20) ^ st->stx_dev_minor;
+    uint32_t mnt_id_32 = dev_hash & 0x7fffffffU;
+    uint64_t mnt_id = mnt_id_32 != 0U ? (uint64_t)mnt_id_32 : 1ULL;
+    memcpy((unsigned char*)st + STATX_MNT_ID_OFFSET, &mnt_id, sizeof(mnt_id));
+    st->stx_mask |= STATX_MNT_ID;
+}
+
 int statx(int dirfd, const char* pathname, int flags, unsigned int mask, struct statx* st) {
     char path_buffer[REDIR_BUF_SIZE];
     const char* path = redirect_at_path(dirfd, pathname, path_buffer, sizeof(path_buffer));
@@ -2242,6 +2444,7 @@ int statx(int dirfd, const char* pathname, int flags, unsigned int mask, struct 
 #endif
     }
 
+    if (result == 0) fill_statx_mnt_id_if_missing(st, mask);
     if (result == 0 && is_perf_path_either(pathname, path)) spoof_statx_if_perf_data(st);
     if (result == 0 && is_sudo_configuration_path_either(pathname, path)) {
         spoof_statx_if_sudo_configuration(st);
@@ -2624,13 +2827,65 @@ int chmod(const char* pathname, mode_t mode) {
     return fn(path, mode);
 }
 
+static int emulate_fchmodat_empty_path(int dirfd, mode_t mode) {
+    if (dirfd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+
+    int (*real_fstatat_fn)(int, const char*, struct stat*, int) =
+        REAL(fstatat, int (*)(int, const char*, struct stat*, int));
+    struct stat st;
+    if (real_fstatat_fn(dirfd, "", &st, AT_EMPTY_PATH) == 0 && S_ISLNK(st.st_mode)) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    if (fchmod(dirfd, mode) == 0) {
+        return 0;
+    }
+
+    /*
+     * O_PATH file descriptors fail fchmod(2) with EBADF. Fall back to chmod()
+     * via /proc/self/fd/<dirfd>, and if Android SELinux blocks that, via the
+     * resolved physical path.
+     */
+    if (errno == EBADF || errno == EINVAL) {
+        int (*real_chmod_fn)(const char*, mode_t) =
+            REAL(chmod, int (*)(const char*, mode_t));
+        char proc_fd[64];
+        int n = snprintf(proc_fd, sizeof(proc_fd), "/proc/self/fd/%d", dirfd);
+        if (n > 0 && (size_t)n < sizeof(proc_fd) &&
+            real_chmod_fn(proc_fd, mode) == 0) {
+            return 0;
+        }
+
+        char resolved[REDIR_BUF_SIZE];
+        if (read_dirfd_path(dirfd, resolved, sizeof(resolved)) &&
+            real_chmod_fn(resolved, mode) == 0) {
+            return 0;
+        }
+    }
+
+    return -1;
+}
+
 int fchmodat(int dirfd, const char* pathname, mode_t mode, int flags) {
     int (*fn)(int, const char*, mode_t, int) =
         REAL(fchmodat, int (*)(int, const char*, mode_t, int));
+    int empty_path = (flags & AT_EMPTY_PATH) != 0 && (pathname == NULL || pathname[0] == '\0');
+    const char* path = "";
     char path_buffer[REDIR_BUF_SIZE];
-    const char* path = redirect_at_path(dirfd, pathname, path_buffer, sizeof(path_buffer));
-    if (path == NULL) return -1;
-    return fn(dirfd, path, mode, flags);
+    if (!empty_path) {
+        path = redirect_at_path(dirfd, pathname, path_buffer, sizeof(path_buffer));
+        if (path == NULL) return -1;
+    }
+    int rc = fn(dirfd, path, mode, flags);
+    if (rc != 0 && empty_path &&
+        (errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP || errno == EBADF)) {
+        return emulate_fchmodat_empty_path(dirfd, mode);
+    }
+    return rc;
 }
 
 int chown(const char* pathname, uid_t owner, gid_t group) {
@@ -3210,17 +3465,20 @@ static const char* redirect_creation_path(
         return path;
     }
 
-    if (path_is_physical_app_path(path)) {
-        return path;
+    const char* check_path = canonicalize_android_user_path(path, buffer, buffer_size);
+    if (check_path == NULL) return NULL;
+
+    if (path_is_physical_app_path(check_path)) {
+        return check_path;
     }
 
     /*
      * Creation below /bin must stay below the physical /bin path.
      * Never use the /usr/bin lookup fallback here.
      */
-    if (path_starts_with_component(path, "/bin")) {
+    if (path_starts_with_component(check_path, "/bin")) {
         const char* redirected = redirect_virtual_root(
-            path,
+            check_path,
             "/bin",
             "/bin",
             buffer,
@@ -3230,9 +3488,9 @@ static const char* redirect_creation_path(
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/sbin")) {
+    if (path_starts_with_component(check_path, "/sbin")) {
         const char* redirected = redirect_virtual_root(
-            path,
+            check_path,
             "/sbin",
             "/sbin",
             buffer,
@@ -3242,9 +3500,9 @@ static const char* redirect_creation_path(
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/lib64")) {
+    if (path_starts_with_component(check_path, "/lib64")) {
         const char* redirected = redirect_virtual_root(
-            path,
+            check_path,
             "/lib64",
             "/lib64",
             buffer,
@@ -3254,9 +3512,9 @@ static const char* redirect_creation_path(
         return redirected;
     }
 
-    if (path_starts_with_component(path, "/lib")) {
+    if (path_starts_with_component(check_path, "/lib")) {
         const char* redirected = redirect_virtual_root(
-            path,
+            check_path,
             "/lib",
             "/lib",
             buffer,
@@ -3266,7 +3524,7 @@ static const char* redirect_creation_path(
         return redirected;
     }
 
-    return redirect_path(path, buffer, buffer_size);
+    return redirect_path(check_path, buffer, buffer_size);
 }
 
 int symlink(const char* target, const char* linkpath) {
@@ -3276,16 +3534,24 @@ int symlink(const char* target, const char* linkpath) {
     char target_buffer[REDIR_BUF_SIZE];
     char link_buffer[REDIR_BUF_SIZE];
 
-    const char* redirected_target =
-        redirect_symlink_target(target, target_buffer, sizeof(target_buffer));
     const char* redirected_link =
         redirect_creation_path(
             linkpath,
             link_buffer,
             sizeof(link_buffer)
         );
+    if (redirected_link == NULL) return -1;
 
-    if (redirected_target == NULL || redirected_link == NULL) return -1;
+    const char* redirected_target =
+        redirect_symlink_target_for_link(
+            target,
+            AT_FDCWD,
+            redirected_link,
+            target_buffer,
+            sizeof(target_buffer)
+        );
+
+    if (redirected_target == NULL) return -1;
 
     int result = fn(redirected_target, redirected_link);
     int operation_errno = errno;
@@ -3318,12 +3584,9 @@ int symlinkat(const char* target, int newdirfd, const char* linkpath) {
     char target_buffer[REDIR_BUF_SIZE];
     char link_buffer[REDIR_BUF_SIZE];
 
-    const char* redirected_target =
-        redirect_symlink_target(target, target_buffer, sizeof(target_buffer));
-
     const char* redirected_link;
 
-    if (linkpath[0] == '/') {
+    if (linkpath != NULL && linkpath[0] == '/') {
         redirected_link = redirect_creation_path(
             linkpath,
             link_buffer,
@@ -3338,7 +3601,18 @@ int symlinkat(const char* target, int newdirfd, const char* linkpath) {
         );
     }
 
-    if (redirected_target == NULL || redirected_link == NULL) return -1;
+    if (redirected_link == NULL) return -1;
+
+    const char* redirected_target =
+        redirect_symlink_target_for_link(
+            target,
+            newdirfd,
+            redirected_link,
+            target_buffer,
+            sizeof(target_buffer)
+        );
+
+    if (redirected_target == NULL) return -1;
 
     int result = fn(
         redirected_target,
@@ -3618,6 +3892,12 @@ long path_redirect_syscall_dispatch(
             argument6
         );
 
+        if (result == 0) {
+            fill_statx_mnt_id_if_missing(
+                (struct statx*)argument5,
+                (unsigned int)argument4
+            );
+        }
         if (result == 0 && is_perf_path_either(original, path)) {
             spoof_statx_if_perf_data((struct statx*)argument5);
         }
@@ -4138,18 +4418,22 @@ long path_redirect_syscall_dispatch(
         const char* target_original = (const char*)argument1;
         const char* link_original = (const char*)argument2;
 
-        const char* target_path = redirect_symlink_target(
-            target_original,
-            second_path_buffer,
-            sizeof(second_path_buffer)
-        );
         const char* link_path = redirect_creation_path(
             link_original,
             path_buffer,
             sizeof(path_buffer)
         );
+        if (link_path == NULL) return -1;
 
-        if (target_path == NULL || link_path == NULL) return -1;
+        const char* target_path = redirect_symlink_target_for_link(
+            target_original,
+            AT_FDCWD,
+            link_path,
+            second_path_buffer,
+            sizeof(second_path_buffer)
+        );
+
+        if (target_path == NULL) return -1;
         debug_path_operation("syscall(SYS_symlink target)", target_original, target_path);
         debug_path_operation("syscall(SYS_symlink link)", link_original, link_path);
         return real_syscall_call(
@@ -4170,11 +4454,6 @@ long path_redirect_syscall_dispatch(
         int newdirfd = (int)argument2;
         const char* link_original = (const char*)argument3;
 
-        const char* target_path = redirect_symlink_target(
-            target_original,
-            second_path_buffer,
-            sizeof(second_path_buffer)
-        );
         const char* link_path;
 
         if (link_original != NULL && link_original[0] == '/') {
@@ -4192,7 +4471,17 @@ long path_redirect_syscall_dispatch(
             );
         }
 
-        if (target_path == NULL || link_path == NULL) return -1;
+        if (link_path == NULL) return -1;
+
+        const char* target_path = redirect_symlink_target_for_link(
+            target_original,
+            newdirfd,
+            link_path,
+            second_path_buffer,
+            sizeof(second_path_buffer)
+        );
+
+        if (target_path == NULL) return -1;
         debug_path_operation("syscall(SYS_symlinkat target)", target_original, target_path);
         debug_path_operation("syscall(SYS_symlinkat link)", link_original, link_path);
         return real_syscall_call(
@@ -4270,21 +4559,54 @@ long path_redirect_syscall_dispatch(
     if (number == SYS_fchmodat) {
         int dirfd = (int)argument1;
         const char* original = (const char*)argument2;
-        const char* path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
-        if (path == NULL) return -1;
+        mode_t mode = (mode_t)argument3;
+        int flags = (int)argument4;
+        int empty_path = (flags & AT_EMPTY_PATH) != 0 && (original == NULL || original[0] == '\0');
+        const char* path = "";
+        if (!empty_path) {
+            path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
+            if (path == NULL) return -1;
+        }
         debug_path_operation("syscall(SYS_fchmodat)", original, path);
-        return real_syscall_call(number, argument1, (long)path, argument3, argument4, argument5, argument6);
+        long rc = real_syscall_call(number, argument1, (long)path, argument3, argument4, argument5, argument6);
+        if (rc != 0 && empty_path &&
+            (errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP || errno == EBADF)) {
+            return emulate_fchmodat_empty_path(dirfd, mode);
+        }
+        return rc;
     }
+#endif
+
+#ifndef SYS_fchmodat2
+#if defined(__aarch64__) || defined(__x86_64__)
+#define SYS_fchmodat2 452
+#endif
 #endif
 
 #ifdef SYS_fchmodat2
     if (number == SYS_fchmodat2) {
         int dirfd = (int)argument1;
         const char* original = (const char*)argument2;
-        const char* path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
-        if (path == NULL) return -1;
+        mode_t mode = (mode_t)argument3;
+        int flags = (int)argument4;
+        int empty_path = (flags & AT_EMPTY_PATH) != 0 && (original == NULL || original[0] == '\0');
+        const char* path = "";
+        if (!empty_path) {
+            path = redirect_at_path(dirfd, original, path_buffer, sizeof(path_buffer));
+            if (path == NULL) return -1;
+        }
         debug_path_operation("syscall(SYS_fchmodat2)", original, path);
-        return real_syscall_call(number, argument1, (long)path, argument3, argument4, argument5, argument6);
+        long rc = real_syscall_call(number, argument1, (long)path, argument3, argument4, argument5, argument6);
+        if (rc != 0 && empty_path &&
+            (errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP || errno == EBADF)) {
+            return emulate_fchmodat_empty_path(dirfd, mode);
+        }
+        if (rc != 0 && errno == ENOSYS && flags == 0) {
+            int (*real_fchmodat_fn)(int, const char*, mode_t, int) =
+                REAL(fchmodat, int (*)(int, const char*, mode_t, int));
+            return real_fchmodat_fn(dirfd, path, mode, 0);
+        }
+        return rc;
     }
 #endif
 
@@ -4343,7 +4665,7 @@ long path_redirect_syscall_dispatch(
 
 #ifdef SYS_chroot
     if (number == SYS_chroot) {
-        return 0;
+        return chroot((const char*)argument1);
     }
 #endif
 
@@ -4997,13 +5319,177 @@ int euidaccess(const char* pathname, int mode) {
     return fn(path, mode);
 }
 
+static void chroot_prepend_env_path(const char* var_name, const char* dir) {
+    if (var_name == NULL || dir == NULL || dir[0] == '\0') return;
+
+    const char* current = getenv(var_name);
+    if (current == NULL || current[0] == '\0') {
+        (void)setenv(var_name, dir, 1);
+        return;
+    }
+
+    size_t dir_len = strlen(dir);
+    if (strncmp(current, dir, dir_len) == 0 &&
+        (current[dir_len] == '\0' || current[dir_len] == ':')) {
+        return;
+    }
+
+    size_t total = dir_len + 1 + strlen(current) + 1;
+    char* combined = (char*)malloc(total);
+    if (combined == NULL) return;
+    snprintf(combined, total, "%s:%s", dir, current);
+    (void)setenv(var_name, combined, 1);
+    free(combined);
+}
+
+static void chroot_prepend_subdir_if_dir(
+    const char* var_name,
+    const char* root,
+    const char* suffix
+) {
+    char candidate[REDIR_BUF_SIZE];
+    int n = snprintf(candidate, sizeof(candidate), "%s%s", root, suffix);
+    if (n <= 0 || (size_t)n >= sizeof(candidate)) return;
+
+    int (*real_stat_fn)(const char*, struct stat*) =
+        REAL(stat, int (*)(const char*, struct stat*));
+    struct stat st;
+    if (real_stat_fn(candidate, &st) == 0 && S_ISDIR(st.st_mode)) {
+        chroot_prepend_env_path(var_name, candidate);
+    }
+}
+
 int chroot(const char* pathname) {
-    (void)pathname;
+    if (pathname == NULL) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (pathname[0] == '\0') {
+        errno = ENOENT;
+        return -1;
+    }
+
+    char combined_buf[REDIR_BUF_SIZE];
+    const char* input_path = pathname;
+    if (pathname[0] != '/') {
+        char cwd_buf[REDIR_BUF_SIZE];
+        if (get_cached_cwd(cwd_buf, sizeof(cwd_buf))) {
+            int n = snprintf(combined_buf, sizeof(combined_buf), "%s/%s", cwd_buf, pathname);
+            if (n < 0 || (size_t)n >= sizeof(combined_buf)) {
+                errno = ENAMETOOLONG;
+                return -1;
+            }
+            input_path = combined_buf;
+        }
+    }
+
+    char path_buffer[REDIR_BUF_SIZE];
+    const char* target = redirect_path(input_path, path_buffer, sizeof(path_buffer));
+    if (target == NULL) return -1;
+
+    int (*real_stat_fn)(const char*, struct stat*) =
+        REAL(stat, int (*)(const char*, struct stat*));
+    struct stat st;
+    if (real_stat_fn(target, &st) != 0) {
+        return -1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+    }
+
+    char resolved_buf[PATH_MAX];
+    char* (*real_realpath_fn)(const char*, char*) =
+        REAL(realpath, char* (*)(const char*, char*));
+    const char* resolved = real_realpath_fn(target, resolved_buf);
+    if (resolved == NULL) {
+        resolved = target;
+    }
+
+    char canon_buf[REDIR_BUF_SIZE];
+    const char* canonical = canonicalize_android_user_path(
+        resolved,
+        canon_buf,
+        sizeof(canon_buf)
+    );
+    if (canonical == NULL) return -1;
+
+    char new_root[REDIR_BUF_SIZE];
+    size_t new_len = strlen(canonical);
+    while (new_len > 1 && canonical[new_len - 1] == '/') {
+        new_len--;
+    }
+    if (new_len + 1 > sizeof(new_root)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(new_root, canonical, new_len);
+    new_root[new_len] = '\0';
+
+    char old_root[REDIR_BUF_SIZE];
+    const char* current_root = app_files_dir();
+    size_t old_len = current_root != NULL ? strlen(current_root) : 0;
+    while (old_len > 1 && current_root[old_len - 1] == '/') {
+        old_len--;
+    }
+    if (old_len >= sizeof(old_root)) old_len = sizeof(old_root) - 1;
+    if (old_len > 0) memcpy(old_root, current_root, old_len);
+    old_root[old_len] = '\0';
+
+    debug_path_operation("chroot", pathname, new_root);
+
+    if (strcmp(new_root, old_root) == 0) {
+        return 0;
+    }
+
     /*
-     * We run inside an Android app sandbox without CAP_SYS_CHROOT.
-     * Return success because our libpath_redirect layer intrinsically 
-     * provides the chroot-like virtual environment pacman hooks expect.
+     * We run inside an Android app sandbox without CAP_SYS_CHROOT. Update the
+     * virtual root environment for this process (typically a forked pacman
+     * child running post-transaction hooks or scriptlets under --root) so
+     * subsequent chdir("/"), open(), and execv() calls resolve inside the
+     * chroot target rather than the bootstrap root.
      */
+    if (setenv("APP_FILES_DIR", new_root, 1) != 0) {
+        return -1;
+    }
+
+    int saved_errno = errno;
+
+    /* Prepend in reverse priority so <new_root>/usr/lib precedes <new_root>/lib. */
+    chroot_prepend_subdir_if_dir("LD_LIBRARY_PATH", new_root, "/lib");
+    chroot_prepend_subdir_if_dir("LD_LIBRARY_PATH", new_root, "/usr/lib");
+
+    /* Prepend in reverse priority so <new_root>/usr/bin precedes <new_root>/bin. */
+    chroot_prepend_subdir_if_dir("PATH", new_root, "/bin");
+    chroot_prepend_subdir_if_dir("PATH", new_root, "/usr/bin");
+
+    static const char* const shell_candidates[] = {
+        "/usr/bin/bash",
+        "/bin/bash",
+        "/usr/bin/sh",
+        "/bin/sh",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(shell_candidates); ++i) {
+        char shell_path[REDIR_BUF_SIZE];
+        int n = snprintf(shell_path, sizeof(shell_path), "%s%s", new_root, shell_candidates[i]);
+        if (n > 0 && (size_t)n < sizeof(shell_path) &&
+            real_stat_fn(shell_path, &st) == 0 && S_ISREG(st.st_mode)) {
+            (void)setenv("SHELL", shell_path, 1);
+            break;
+        }
+    }
+
+    char tmp_path[REDIR_BUF_SIZE];
+    int tmp_len = snprintf(tmp_path, sizeof(tmp_path), "%s/tmp", new_root);
+    if (tmp_len > 0 && (size_t)tmp_len < sizeof(tmp_path) &&
+        real_stat_fn(tmp_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        (void)setenv("TMPDIR", tmp_path, 1);
+        (void)setenv("TEMP", tmp_path, 1);
+        (void)setenv("TMP", tmp_path, 1);
+    }
+
+    invalidate_cwd_cache();
+    errno = saved_errno;
     return 0;
 }
 

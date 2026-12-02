@@ -5,13 +5,27 @@ set -euo pipefail
 FILES_DIR="${1:?Cosmic IDE files directory is required}"
 CACHE_DIR="${2:?Cosmic IDE cache directory is required}"
 
+FILES_DIR="${FILES_DIR%/}"
+CACHE_DIR="${CACHE_DIR%/}"
+
 ARCH_ROOT="$FILES_DIR/arch"
 GLIBC_ROOT="$FILES_DIR/glibc"
 
 mkdir -p "$CACHE_DIR" "$GLIBC_ROOT/tmp"
 
-export SSL_CERT_FILE="$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
-export CURL_CA_BUNDLE="$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
+set_ca_bundle_env() {
+    local bundle="$1"
+    if [[ -s "$bundle" ]]; then
+        export SSL_CERT_FILE="$bundle"
+        export CURL_CA_BUNDLE="$bundle"
+    fi
+}
+
+if [[ -s "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" ]]; then
+    set_ca_bundle_env "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
+else
+    set_ca_bundle_env "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt"
+fi
 
 prompt_yes_no() {
     local prompt="$1"
@@ -24,24 +38,27 @@ prompt_yes_no() {
         fi
 
         case "${answer,,}" in
-            y|yes)
-                return 0
-                ;;
-            ""|n|no)
-                return 1
-                ;;
-            *)
-                echo "Please enter y or n."
-                ;;
+            y|yes) return 0 ;;
+            ""|n|no) return 1 ;;
+            *) echo "Please enter y or n." ;;
         esac
     done
 }
 
+is_arch_runtime_installed() {
+    [[ -x "$ARCH_ROOT/usr/bin/bash" ]] &&
+        [[ -x "$ARCH_ROOT/usr/bin/pacman" ]] &&
+        [[ -L "$ARCH_ROOT/bin" && -L "$ARCH_ROOT/lib" ]] &&
+        compgen -G "$ARCH_ROOT/var/lib/pacman/local/filesystem-*" >/dev/null &&
+        ([[ -e "$ARCH_ROOT/usr/lib/libc.so.6" ]] || [[ -e "$ARCH_ROOT/usr/lib/libc.so" ]])
+}
+
 activate_arch_runtime() {
     export APP_FILES_DIR="$ARCH_ROOT"
-    export PATH="$ARCH_ROOT/bin:$ARCH_ROOT/usr/bin:$ARCH_ROOT/sbin:$ARCH_ROOT/usr/sbin:$GLIBC_ROOT/bin:$GLIBC_ROOT/usr/bin:$GLIBC_ROOT/sbin:$GLIBC_ROOT/usr/sbin:$PATH"
-    export LD_LIBRARY_PATH="$ARCH_ROOT/usr/lib:$ARCH_ROOT/lib:$GLIBC_ROOT/usr/lib:$GLIBC_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export PATH="$ARCH_ROOT/usr/bin:$GLIBC_ROOT/bin:$GLIBC_ROOT/usr/bin:$PATH"
+    export LD_LIBRARY_PATH="$ARCH_ROOT/usr/lib:$GLIBC_ROOT/usr/lib:$GLIBC_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export HOME="$ARCH_ROOT/home"
+    set_ca_bundle_env "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
     mkdir -p "$HOME"
     hash -r
 }
@@ -53,8 +70,44 @@ copy_skel() {
     fi
 }
 
+# gpkg/glibc is packaged under data/data/org.cosmicide/files/arch/... for
+# glibc.tar.zst extraction; relocate its contents into Arch's merged-/usr tree
+# without clobbering `filesystem`'s symlinks.
+relocate_gpkg_glibc() {
+    local staged="$ARCH_ROOT/data/data/org.cosmicide/files/arch"
+    [[ -d "$staged" ]] || return 0
+
+    echo "Relocating gpkg/glibc into Arch /usr layout..."
+    rm -rf "$staged/share/doc" "$staged/share/LICENSES"
+
+    local pair src_rel dst_rel
+    for pair in \
+        "bin:usr/bin" \
+        "sbin:usr/bin" \
+        "lib:usr/lib" \
+        "lib64:usr/lib" \
+        "include:usr/include" \
+        "libexec:usr/libexec" \
+        "share:usr/share"
+    do
+        src_rel="${pair%%:*}"
+        dst_rel="${pair#*:}"
+        if [[ -d "$staged/$src_rel" && ! -L "$staged/$src_rel" ]]; then
+            mkdir -p "$ARCH_ROOT/$dst_rel"
+            cp -a "$staged/$src_rel/." "$ARCH_ROOT/$dst_rel/"
+        fi
+    done
+
+    if [[ -d "$staged/etc" && ! -L "$staged/etc" ]]; then
+        mkdir -p "$ARCH_ROOT/etc"
+        cp -an "$staged/etc/." "$ARCH_ROOT/etc/" 2>/dev/null || cp -rn "$staged/etc/." "$ARCH_ROOT/etc/" 2>/dev/null || true
+    fi
+
+    rm -rf "$ARCH_ROOT/data"
+}
+
 install_makepkg_wrappers() {
-    mkdir -p "$ARCH_ROOT/usr/bin" "$ARCH_ROOT/bin" "$GLIBC_ROOT/bin" "$GLIBC_ROOT/usr/bin"
+    mkdir -p "$ARCH_ROOT/usr/bin"
 
     cat << 'EOF' > "$ARCH_ROOT/usr/bin/fakeroot"
 #!/bin/sh
@@ -92,11 +145,6 @@ done
 exec "$@"
 EOF
     chmod +x "$ARCH_ROOT/usr/bin/sudo"
-
-    for dest in "$ARCH_ROOT/bin" "$GLIBC_ROOT/bin" "$GLIBC_ROOT/usr/bin"; do
-        cp -f "$ARCH_ROOT/usr/bin/fakeroot" "$dest/fakeroot"
-        cp -f "$ARCH_ROOT/usr/bin/sudo" "$dest/sudo"
-    done
 }
 
 setup_paru() {
@@ -136,7 +184,7 @@ setup_pacman() {
     local arch_cache_dir="$ARCH_ROOT/var/cache/pacman/pkg"
     local arch_log_file="$ARCH_ROOT/var/log/pacman.log"
 
-    if [[ -d "$ARCH_ROOT/usr" ]]; then
+    if is_arch_runtime_installed; then
         if ! prompt_yes_no "An Arch runtime already exists. Reinstall/update it? [y/N]"; then
             activate_arch_runtime
             copy_skel
@@ -167,11 +215,10 @@ setup_pacman() {
     export PATH="$GLIBC_ROOT/bin:$GLIBC_ROOT/usr/bin:$GLIBC_ROOT/sbin:$GLIBC_ROOT/usr/sbin:$PATH"
     export LD_LIBRARY_PATH="$GLIBC_ROOT/usr/lib:$GLIBC_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export HOME="$GLIBC_ROOT/home"
+    set_ca_bundle_env "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt"
     mkdir -p "$HOME"
     unset GNUPGHOME
     hash -r
-
-    install_makepkg_wrappers
 
     local bootstrap_conf="$GLIBC_ROOT/usr/etc/pacman.conf"
     local bootstrap_mirrorlist="$GLIBC_ROOT/usr/etc/pacman.d/mirrorlist"
@@ -181,8 +228,7 @@ setup_pacman() {
         return 1
     fi
 
-    mkdir -p "$arch_gpg_dir" "$arch_db_path" "$arch_cache_dir" "$ARCH_ROOT/var/log" \
-        "$ARCH_ROOT/etc/ssl/certs" "$ARCH_ROOT/etc/ca-certificates"
+    mkdir -p "$arch_gpg_dir" "$arch_db_path" "$arch_cache_dir" "$ARCH_ROOT/var/log"
 
     if [[ ! -f "$arch_etc/resolv.conf" ]]; then
         cat > "$arch_etc/resolv.conf" <<'EOF'
@@ -197,11 +243,6 @@ EOF
 ::1 localhost
 EOF
     fi
-
-    [[ -d "$GLIBC_ROOT/etc/ca-certificates" ]] && cp -af "$GLIBC_ROOT/etc/ca-certificates/." "$ARCH_ROOT/etc/ca-certificates/" 2>/dev/null || true
-    [[ -d "$GLIBC_ROOT/etc/ssl/certs" ]] && cp -af "$GLIBC_ROOT/etc/ssl/certs/." "$ARCH_ROOT/etc/ssl/certs/" 2>/dev/null || true
-    [[ ! -e "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" && -f "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt" ]] && \
-        cp -Lf "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt" "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" 2>/dev/null || true
 
     cp -f "$bootstrap_conf" "$arch_pacman_conf"
 
@@ -245,23 +286,34 @@ EOF
 
     pacman "${pacman_args[@]}" -Sy
 
-    local glibc_db_entries=("$arch_db_path"/local/glibc-*)
-    if [[ ! -e "$ARCH_ROOT/usr/lib/libc.so" && ! -e "$ARCH_ROOT/lib/libc.so" && -d "${glibc_db_entries[0]:-}" ]]; then
-        echo "Removing stale glibc package registration before reinstalling..."
-        pacman "${pacman_args[@]}" -R --dbonly --noconfirm glibc linux-api-headers-glibc 2>/dev/null || true
+    # If `filesystem` is not installed yet, clear any conflicting real usr-merge
+    # directories (e.g. a leftover arch/bin from an interrupted setup) so pacman
+    # can create Arch's canonical symlinks cleanly.
+    if ! compgen -G "$arch_db_path/local/filesystem-*" >/dev/null; then
+        local dir
+        for dir in bin sbin lib lib64 usr/sbin data; do
+            [[ -d "$ARCH_ROOT/$dir" && ! -L "$ARCH_ROOT/$dir" ]] && rm -rf "$ARCH_ROOT/$dir"
+        done
     fi
 
-    rm -rf "$ARCH_ROOT/data"
+    local pacman_install=(pacman "${pacman_args[@]}" -S --noconfirm --noscriptlet --overwrite "*")
 
-    local pacman_install=(pacman "${pacman_args[@]}" -S --noconfirm --noscriptlet --hookdir "$CACHE_DIR" --overwrite "*")
+    "${pacman_install[@]}" --needed --quiet filesystem
 
-    "${pacman_install[@]}" --ignore "" gpkg/glibc
+    local glibc_db_entries=("$arch_db_path"/local/glibc-*)
+    if [[ ! -e "$ARCH_ROOT/usr/lib/libc.so" && ! -e "$ARCH_ROOT/usr/lib/libc.so.6" && -d "${glibc_db_entries[0]:-}" ]]; then
+        echo "Removing stale glibc package registration before reinstalling..."
+        pacman "${pacman_args[@]}" -Rdd --dbonly --noconfirm glibc 2>/dev/null || true
+    fi
+
+    # Skip gpkg/glibc's `linux-api-headers-glibc` dependency; Arch's `linux-api-headers`
+    # below supplies the kernel headers cleanly under /usr/include.
+    "${pacman_install[@]}" --ignore "" --nodeps --nodeps gpkg/glibc
+    relocate_gpkg_glibc
 
     "${pacman_install[@]}" \
         --needed \
         --quiet \
-        filesystem \
-        bash \
         bash \
         pacman \
         pacman-mirrorlist \
@@ -275,17 +327,6 @@ EOF
         tar \
         unzip
 
-    local extracted_glibc="$ARCH_ROOT/data/data/org.cosmicide/files/arch"
-    if [[ -d "$extracted_glibc" ]]; then
-        echo "Relocating extracted glibc environment to root and /usr targets..."
-        local glibc_tar="$CACHE_DIR/glibc-relocate.tar"
-        (cd "$extracted_glibc" && tar --exclude='./share/doc' --exclude='./share/LICENSES' -cf "$glibc_tar" .)
-        tar -xf "$glibc_tar" -C "$ARCH_ROOT/usr"
-        tar -xf "$glibc_tar" -C "$ARCH_ROOT"
-        rm -f "$glibc_tar"
-        rm -rf "$ARCH_ROOT/data"
-    fi
-
     # From this point onward, prefer the real pacman-managed Arch userspace.
     activate_arch_runtime
     copy_skel
@@ -294,22 +335,20 @@ EOF
     echo "Pacman-managed Arch root is ready at $ARCH_ROOT."
 }
 
-echo
-
-echo "Configure pacman-managed Arch root..."
-
-echo
-
-setup_pacman
-
-echo
-
-update-ca-trust 2>/dev/null || true
-
-echo
-
-setup_paru
-
-echo
-
-echo "Arch runtime is ready."
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    echo
+    echo "Configure pacman-managed Arch root..."
+    echo
+    setup_pacman
+    echo
+    update-ca-trust 2>/dev/null || true
+    if [[ ! -s "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" && -f "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt" ]]; then
+        mkdir -p "$ARCH_ROOT/etc/ssl/certs"
+        cp -Lf "$GLIBC_ROOT/etc/ssl/certs/ca-certificates.crt" "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt" 2>/dev/null || true
+    fi
+    set_ca_bundle_env "$ARCH_ROOT/etc/ssl/certs/ca-certificates.crt"
+    echo
+    setup_paru
+    echo
+    echo "Arch runtime is ready."
+fi

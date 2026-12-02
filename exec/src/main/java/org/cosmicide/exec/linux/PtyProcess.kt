@@ -1,8 +1,10 @@
 package org.cosmicide.exec.linux
 
 import android.util.Log
+import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -11,8 +13,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PtyProcess(
     private val pty: PtyTerminal
-) {
+) : Closeable {
     private val waited = AtomicBoolean(false)
+    private val waitLatch = CountDownLatch(1)
 
     @Volatile
     private var exitCode: Int? = null
@@ -49,14 +52,14 @@ class PtyProcess(
 
     /**
      * Sends signal to process group
-     * 
+     *
      * Signal codes:
      *  - 1 = SIGHUP (hangup)
      *  - 2 = SIGINT (Ctrl+C - interrupt)
      *  - 3 = SIGQUIT (Ctrl+\)
      *  - 9 = SIGKILL (force kill)
      *  - 15 = SIGTERM (terminate gracefully)
-     * 
+     *
      * Note: Sends to process GROUP, so all children also get the signal.
      */
     fun sendSignal(signal: Int): Boolean {
@@ -100,10 +103,10 @@ class PtyProcess(
 
     /**
      * Waits for child process to complete (BLOCKING)
-     * 
+     *
      * This is a BLOCKING operation that reaps the child exactly once.
-     * After calling waitFor(), the child is consumed.
-     * 
+     * Concurrent callers block until the first reaper finishes and receive the same exit code.
+     *
      * IMPORTANT: Call from a background thread (not UI thread).
      * The caller is responsible for managing process lifecycle:
      * 1. Call terminate() to send SIGTERM
@@ -111,40 +114,48 @@ class PtyProcess(
      * 3. Call kill() to send SIGKILL if still alive
      * 4. Call waitFor() to reap the process
      * 5. Close the PTY with close()
-     * 
+     *
      * Returns: exit code (0 for success, non-zero for failure/signal)
      */
     fun waitFor(): Int {
         exitCode?.let { return it }
 
-        if (!waited.compareAndSet(false, true)) {
-            return exitCode ?: -1
+        if (waited.compareAndSet(false, true)) {
+            var code = -1
+            try {
+                val pid = getChildPid()
+                if (pid > 0) {
+                    code = nativeWaitPid(pid)
+                }
+            } finally {
+                exitCode = code
+                waitLatch.countDown()
+            }
+            return code
         }
 
-        val pid = getChildPid()
-        val code = if (pid > 0) {
-            nativeWaitPid(pid)
-        } else {
-            -1
+        try {
+            waitLatch.await()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
-        exitCode = code
-        return code
+        return exitCode ?: -1
     }
 
     /**
      * Closes the PTY master file descriptor
-     * 
+     *
      * This only closes the file descriptor. It does NOT:
      * - Send signals
      * - Wait for process
      * - Reap the child
-     * 
+     *
      * Process lifecycle is caller's responsibility:
      * 1. Send terminate()/kill() if needed
      * 2. Call waitFor() in a background thread
      * 3. Only then call close()
      */
-    fun close() {
+    override fun close() {
         pty.close()
     }
 

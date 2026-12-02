@@ -1,6 +1,7 @@
 package org.cosmicide.exec.linux
 
 import android.content.Context
+import org.cosmicide.util.resolveConfined
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -83,8 +84,13 @@ object LinuxProcessRunner {
             environment = launchEnvironment
         )
 
-        pty.setWindowSize(config.terminalRows, config.terminalColumns)
-        return PtyProcess.create(pty)
+        try {
+            pty.setWindowSize(config.terminalRows, config.terminalColumns)
+            return PtyProcess.create(pty)
+        } catch (t: Throwable) {
+            pty.close()
+            throw t
+        }
     }
 
     fun parseCommandLine(commandLine: String): List<String> {
@@ -251,12 +257,15 @@ object LinuxProcessRunner {
                         if (parts.size >= 7) {
                             val shellPath = parts[6].trim()
                             if (shellPath.isNotBlank() && shellPath != "/sbin/nologin" && shellPath != "/bin/false") {
-                                val resolved = if (shellPath.startsWith("/")) {
-                                    glibcRoot.resolve(shellPath.removePrefix("/"))
-                                } else {
-                                    glibcRoot.resolve(shellPath)
+                                val relativeShellPath = shellPath.removePrefix("/")
+                                val confined = resolveConfined(
+                                    baseDir = glibcRoot,
+                                    relativePath = relativeShellPath,
+                                    allowBaseDir = false
+                                )
+                                if (confined != null && confined.isFile) {
+                                    return glibcRoot.resolve(relativeShellPath)
                                 }
-                                if (resolved.exists()) return resolved
                             }
                         }
                     }
@@ -309,7 +318,7 @@ object LinuxProcessRunner {
         return try {
             RandomAccessFile(this, "r").use { file ->
                 fun read(offset: Long, size: Int): ByteBuffer {
-                    require(offset >= 0 && size >= 0 && offset + size <= file.length())
+                    require(offset >= 0 && size >= 0 && size.toLong() <= file.length() && offset <= file.length() - size)
                     val bytes = ByteArray(size)
                     file.seek(offset)
                     file.readFully(bytes)
@@ -402,9 +411,37 @@ object LinuxProcessRunner {
      * LD_LIBRARY_PATH cannot accidentally hide libc, libstdc++, or GCC helpers.
      */
     private fun GlibcRuntime.normalizeLibraryPath(value: String?): String {
+        return normalizeLibraryPath(value, File(glibcPath), linkLibraryDirs())
+    }
+
+    internal fun normalizeLibraryPath(
+        value: String?,
+        glibcRoot: File,
+        linkDirs: List<File>
+    ): String {
+        val glibcRootPath = glibcRoot.absolutePath.trimEnd('/')
         return buildList {
-            value.orEmpty().split(':').filter { it.isNotBlank() }
-            addAll(linkLibraryDirs().map { it.absolutePath })
+            value.orEmpty().split(':').forEach { rawEntry ->
+                val entry = rawEntry.trim()
+                if (entry.isEmpty()) return@forEach
+                val mapped = when {
+                    entry == glibcRootPath || entry.startsWith("$glibcRootPath/") -> entry
+                    File(entry).exists() -> entry
+                    entry.startsWith("/") -> {
+                        resolveConfined(
+                            baseDir = glibcRoot,
+                            relativePath = entry.removePrefix("/"),
+                            allowBaseDir = true
+                        )?.absolutePath
+                    }
+
+                    else -> entry
+                }
+                if (!mapped.isNullOrEmpty()) {
+                    add(mapped)
+                }
+            }
+            addAll(linkDirs.map { it.absolutePath })
         }.distinct().joinToString(":")
     }
 
@@ -440,7 +477,7 @@ object LinuxProcessRunner {
         return try {
             RandomAccessFile(this, "r").use { file ->
                 fun read(offset: Long, size: Int): ByteBuffer {
-                    require(offset >= 0 && size >= 0 && offset + size <= file.length())
+                    require(offset >= 0 && size >= 0 && size.toLong() <= file.length() && offset <= file.length() - size)
                     val bytes = ByteArray(size)
                     file.seek(offset)
                     file.readFully(bytes)
@@ -517,7 +554,9 @@ object LinuxProcessRunner {
                 }
 
                 val segment = loadSegments.firstOrNull { segment ->
-                    stringTableAddress >= segment.virtualAddress && stringTableAddress < segment.virtualAddress + segment.fileSize
+                    segment.fileSize > 0 &&
+                        stringTableAddress >= segment.virtualAddress &&
+                        stringTableAddress - segment.virtualAddress < segment.fileSize
                 } ?: return emptyList()
                 val tableFileOffset =
                     segment.fileOffset + (stringTableAddress - segment.virtualAddress)
@@ -579,7 +618,7 @@ object LinuxProcessRunner {
         put("GLIBC_LINKER", runtime.customLinker)
         put("STATIC_LOADER", runtime.staticLoader)
 
-        val tmpDir = runtime.appDir.resolve("tmp").absolutePath
+        val tmpDir = runtime.appDir.resolve("tmp").apply { mkdirs() }.absolutePath
 
         put("TMPDIR", tmpDir)
         put("TEMP", tmpDir)

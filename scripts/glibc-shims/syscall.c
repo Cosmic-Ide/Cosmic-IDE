@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -51,6 +52,21 @@ static int resolve_real_sigaction(void) {
     return real_sigaction_fn != NULL ? 0 : -1;
 }
 
+#ifndef STATX_MNT_ID
+#define STATX_MNT_ID 0x00001000U
+#endif
+#ifndef STATX_MNT_ID_UNIQUE
+#define STATX_MNT_ID_UNIQUE 0x00004000U
+#endif
+
+/* Linux UAPI ABI-fixed offset of stx_mnt_id in struct statx (Linux 5.8+). */
+#define STATX_MNT_ID_OFFSET 0x90U
+
+_Static_assert(
+    sizeof(struct statx) >= STATX_MNT_ID_OFFSET + sizeof(uint64_t),
+    "struct statx layout smaller than expected for stx_mnt_id"
+);
+
 static long emulate_statx(
     int dirfd,
     const char *pathname,
@@ -59,11 +75,13 @@ static long emulate_statx(
     struct statx *result
 ) {
     if (result == NULL) return -EFAULT;
-    (void)mask;
+
+    const char *effective_path =
+        (pathname == NULL && (flags & AT_EMPTY_PATH) != 0) ? "" : pathname;
 
     struct stat stat_result;
     int fstatat_flags = flags & (AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH);
-    if (fstatat(dirfd, pathname, &stat_result, fstatat_flags) != 0) {
+    if (fstatat(dirfd, effective_path, &stat_result, fstatat_flags) != 0) {
         return -errno;
     }
 
@@ -87,6 +105,19 @@ static long emulate_statx(
     result->stx_rdev_minor = minor(stat_result.st_rdev);
     result->stx_dev_major = major(stat_result.st_dev);
     result->stx_dev_minor = minor(stat_result.st_dev);
+
+    /*
+     * systemd v260+ requires STATX_MNT_ID (or STATX_MNT_ID_UNIQUE) during
+     * chase() and fails with -EUNATCH ("Protocol driver not attached") when
+     * omitted. Synthesize a stable positive 32-bit mount ID per device.
+     */
+    if ((mask & (STATX_MNT_ID | STATX_MNT_ID_UNIQUE)) != 0) {
+        uint32_t dev_hash = (result->stx_dev_major << 20) ^ result->stx_dev_minor;
+        uint32_t mnt_id_32 = dev_hash & 0x7fffffffU;
+        uint64_t mnt_id = mnt_id_32 != 0U ? (uint64_t)mnt_id_32 : 1ULL;
+        memcpy((unsigned char *)result + STATX_MNT_ID_OFFSET, &mnt_id, sizeof(mnt_id));
+        result->stx_mask |= STATX_MNT_ID;
+    }
 
     return 0;
 }

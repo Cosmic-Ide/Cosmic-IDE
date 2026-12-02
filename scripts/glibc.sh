@@ -692,6 +692,8 @@ copy_glibc_bits() {
     # Do not list both data/... and ./data/...; after extraction they are the same path.
     for prefixdir in \
         "$root/data/data/org.cosmicide/files/arch" \
+        "$root/data/data/org.cosmicide/files/glibc" \
+        "$root/data/data/com.termux/files/usr/glibc" \
         "$root/usr/glibc" \
         "$root/glibc"
     do

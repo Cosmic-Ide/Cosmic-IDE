@@ -308,6 +308,7 @@ class PluginMarketplace(
                 check(removing.deleteRecursively()) { "Could not remove $pluginId" }
                 pluginManager.forget(pluginId)
             } catch (error: Throwable) {
+                error.printStackTrace()
                 if (removing.exists() && !target.exists()) {
                     removing.renameTo(target)
                 }
@@ -349,6 +350,7 @@ class PluginMarketplace(
             }
             if (backup.exists()) backup.deleteRecursively()
         } catch (error: Throwable) {
+            error.printStackTrace()
             manager.unload(descriptor.id)
             if (target.exists()) target.deleteRecursively()
             if (backup.exists() && backup.renameTo(target)) {

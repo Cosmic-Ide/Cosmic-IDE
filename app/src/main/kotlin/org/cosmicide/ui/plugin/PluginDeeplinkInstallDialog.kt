@@ -1,6 +1,8 @@
 /*
  * This file is part of Cosmic IDE.
- * Cosmic IDE is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
  */
 
 package org.cosmicide.ui.plugin
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,14 +24,13 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,17 +40,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import org.cosmicide.plugin.PluginInstallResult
 import org.cosmicide.plugin.PluginMarketplace
+import org.cosmicide.ui.components.AppDialog
+import org.cosmicide.ui.components.AppLoadingIndicator
+import org.cosmicide.ui.theme.LocalCosmicSemanticColors
 
 data class DeeplinkInstallRequest(
     val licenseKey: String,
     val token: String,
-    val marketplaceUrl: String
+    val marketplaceUrl: String,
 )
 
 sealed interface DeeplinkInstallState {
@@ -57,7 +60,7 @@ sealed interface DeeplinkInstallState {
         val pluginName: String,
         val version: String,
         val author: String,
-        val description: String
+        val description: String,
     ) : DeeplinkInstallState
 
     data object LoadingDetails : DeeplinkInstallState
@@ -66,20 +69,22 @@ sealed interface DeeplinkInstallState {
 
     data class Success(
         val result: PluginInstallResult,
-        val pluginName: String
+        val pluginName: String,
     ) : DeeplinkInstallState
 
     data class Error(val message: String) : DeeplinkInstallState
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PluginDeeplinkInstallDialog(
     request: DeeplinkInstallRequest,
     marketplace: PluginMarketplace,
     onDismiss: () -> Unit,
-    onRunSetupInTerminal: (String) -> Unit
+    onRunSetupInTerminal: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val semanticColors = LocalCosmicSemanticColors.current
 
     var state by remember(request.licenseKey) {
         mutableStateOf<DeeplinkInstallState>(DeeplinkInstallState.LoadingDetails)
@@ -87,16 +92,16 @@ fun PluginDeeplinkInstallDialog(
 
     LaunchedEffect(request.licenseKey) {
         val meta = marketplace.fetchPluginMetadata(request.licenseKey, request.marketplaceUrl)
-        if (meta != null) {
-            state = DeeplinkInstallState.Confirm(
+        state = if (meta != null) {
+            DeeplinkInstallState.Confirm(
                 pluginId = meta.id,
                 pluginName = meta.name,
                 version = meta.version,
                 author = meta.author,
-                description = meta.description
+                description = meta.description,
             )
         } else {
-            state = DeeplinkInstallState.Error("Could not retrieve extension details from the marketplace.")
+            DeeplinkInstallState.Error("Could not retrieve extension details from the marketplace.")
         }
     }
 
@@ -107,292 +112,246 @@ fun PluginDeeplinkInstallDialog(
                 val result = marketplace.installFromDeeplink(
                     licenseKey = request.licenseKey,
                     token = request.token,
-                    marketplaceUrl = request.marketplaceUrl
+                    marketplaceUrl = request.marketplaceUrl,
                 )
                 state = DeeplinkInstallState.Success(
                     result = result,
-                    pluginName = result.plugin.descriptor.name
+                    pluginName = result.plugin.descriptor.name,
                 )
             } catch (e: Throwable) {
+                e.printStackTrace()
                 state = DeeplinkInstallState.Error(e.message ?: "Failed to install plugin.")
             }
         }
     }
 
-    AlertDialog(
-        onDismissRequest = {
-            if (state !is DeeplinkInstallState.Installing) {
-                onDismiss()
+    val current = state
+    val dialogTitle = when (current) {
+        is DeeplinkInstallState.Confirm, is DeeplinkInstallState.LoadingDetails -> "Install Extension?"
+        is DeeplinkInstallState.Installing -> "Installing Extension"
+        is DeeplinkInstallState.Success -> "Extension Installed"
+        is DeeplinkInstallState.Error -> "Installation Failed"
+    }
+
+    val confirmLabel: String? = when (current) {
+        is DeeplinkInstallState.Confirm -> "Install"
+        is DeeplinkInstallState.Success -> {
+            if (current.result.setupActions.singleOrNull() != null) "Run Setup" else "Done"
+        }
+        is DeeplinkInstallState.Error -> "Close"
+        else -> null
+    }
+
+    val onConfirm: (() -> Unit)? = when (current) {
+        is DeeplinkInstallState.Confirm -> { { startInstallation() } }
+        is DeeplinkInstallState.Success -> {
+            val singleAction = current.result.setupActions.singleOrNull()
+            if (singleAction != null) {
+                {
+                    onDismiss()
+                    onRunSetupInTerminal(singleAction.command)
+                }
+            } else {
+                onDismiss
             }
+        }
+        is DeeplinkInstallState.Error -> onDismiss
+        else -> null
+    }
+
+    val dismissLabel: String? = when (current) {
+        is DeeplinkInstallState.Confirm -> "Cancel"
+        is DeeplinkInstallState.Success -> if (current.result.setupActions.isNotEmpty()) "Later" else null
+        else -> null
+    }
+
+    AppDialog(
+        title = dialogTitle,
+        icon = when (current) {
+            is DeeplinkInstallState.Error -> Icons.Rounded.ErrorOutline
+            is DeeplinkInstallState.Success -> Icons.Rounded.CheckCircle
+            else -> Icons.Rounded.Extension
         },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.fillMaxWidth(0.9f),
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    Icons.Rounded.Extension,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = when (state) {
-                        is DeeplinkInstallState.Confirm, is DeeplinkInstallState.LoadingDetails -> "Install Extension?"
-                        is DeeplinkInstallState.Installing -> "Installing Extension"
-                        is DeeplinkInstallState.Success -> "Extension Installed"
-                        is DeeplinkInstallState.Error -> "Installation Failed"
-                    }
-                )
+        iconTint = when (current) {
+            is DeeplinkInstallState.Error -> MaterialTheme.colorScheme.error
+            is DeeplinkInstallState.Success -> semanticColors.success
+            else -> MaterialTheme.colorScheme.primary
+        },
+        onDismissRequest = onDismiss,
+        dismissible = current !is DeeplinkInstallState.Installing,
+        confirmLabel = confirmLabel,
+        onConfirm = onConfirm,
+        dismissLabel = dismissLabel,
+        onDismissClick = if (dismissLabel != null) onDismiss else null,
+    ) {
+        when (current) {
+            is DeeplinkInstallState.LoadingDetails -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppLoadingIndicator(
+                        contained = true,
+                        size = 48.dp,
+                        contentDescription = "Loading extension details",
+                    )
+                    Text(
+                        "Loading extension details…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        },
-        text = {
-            when (val current = state) {
-                is DeeplinkInstallState.LoadingDetails -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
-                        Spacer(Modifier.height(12.dp))
+
+            is DeeplinkInstallState.Confirm -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = current.pluginName,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                    )
+                    if (current.author.isNotBlank() || current.version.isNotBlank()) {
                         Text(
-                            "Loading extension details...",
+                            text = buildString {
+                                if (current.version.isNotBlank()) append("v${current.version}")
+                                if (current.version.isNotBlank() && current.author.isNotBlank()) append(" • ")
+                                if (current.author.isNotBlank()) append("by ${current.author}")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (current.description.isNotBlank()) {
+                        Text(
+                            text = current.description,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-
-                is DeeplinkInstallState.Confirm -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ) {
                         Text(
-                            text = current.pluginName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            text = "Do you want to download and activate this extension in Cosmic IDE?",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        if (current.author.isNotBlank() || current.version.isNotBlank()) {
-                            Text(
-                                text = buildString {
-                                    if (current.version.isNotBlank()) append("v${current.version}")
-                                    if (current.version.isNotBlank() && current.author.isNotBlank()) append(" • ")
-                                    if (current.author.isNotBlank()) append("by ${current.author}")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (current.description.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = current.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                        ) {
-                            Text(
-                                text = "Do you want to download and activate this extension in Cosmic IDE?",
-                                modifier = Modifier.padding(10.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
                     }
                 }
+            }
 
-                is DeeplinkInstallState.Installing -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
-                        Spacer(Modifier.height(12.dp))
+            is DeeplinkInstallState.Installing -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppLoadingIndicator(
+                        contained = true,
+                        size = 48.dp,
+                        contentDescription = "Installing extension",
+                    )
+                    Text(
+                        "Connecting to Marketplace and installing…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            is DeeplinkInstallState.Success -> {
+                val actions = current.result.setupActions
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "${current.pluginName} installed!",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                    )
+                    if (actions.isNotEmpty()) {
                         Text(
-                            "Connecting to Marketplace and installing...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Setup is required to configure tools for this extension. Running setup opens an interactive terminal session.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                }
-
-                is DeeplinkInstallState.Success -> {
-                    val actions = current.result.setupActions
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text(
-                                text = "${current.pluginName} installed!",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        if (actions.isNotEmpty()) {
-                            Text(
-                                text = "Setup is required to configure tools for this extension. Running setup opens an interactive terminal session.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            actions.forEach { action ->
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        actions.forEach { action ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                Icons.Rounded.Terminal,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = action.label,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                        if (action.description.isNotBlank()) {
-                                            Text(
-                                                text = action.description,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (actions.size > 1) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Button(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                onClick = {
-                                                    onDismiss()
-                                                    onRunSetupInTerminal(action.command)
-                                                }
-                                            ) {
-                                                Text(action.label)
-                                            }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = action.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                    }
+                                    if (action.description.isNotBlank()) {
+                                        Text(
+                                            text = action.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (actions.size > 1) {
+                                        Button(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp),
+                                            shapes = ButtonDefaults.shapes(),
+                                            onClick = {
+                                                onDismiss()
+                                                onRunSetupInTerminal(action.command)
+                                            },
+                                        ) {
+                                            Text(action.label)
                                         }
                                     }
                                 }
                             }
-                        } else {
-                            Text(
-                                text = "The extension is now active and ready to use.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                is DeeplinkInstallState.Error -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            current.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            when (val current = state) {
-                is DeeplinkInstallState.Confirm -> {
-                    Button(onClick = { startInstallation() }) {
-                        Text("Install")
-                    }
-                }
-
-                is DeeplinkInstallState.Success -> {
-                    val singleAction = current.result.setupActions.singleOrNull()
-                    if (singleAction != null) {
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onRunSetupInTerminal(singleAction.command)
-                            }
-                        ) {
-                            Text("Run Setup")
                         }
                     } else {
-                        Button(onClick = onDismiss) {
-                            Text("Done")
-                        }
+                        Text(
+                            text = "The extension is now active and ready to use.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-
-                is DeeplinkInstallState.Error -> {
-                    Button(onClick = onDismiss) {
-                        Text("Close")
-                    }
-                }
-
-                else -> {}
             }
-        },
-        dismissButton = {
-            when (val current = state) {
-                is DeeplinkInstallState.Confirm -> {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel")
-                    }
-                }
 
-                is DeeplinkInstallState.Success -> {
-                    if (current.result.setupActions.isNotEmpty()) {
-                        TextButton(onClick = onDismiss) {
-                            Text("Later")
-                        }
-                    }
-                }
-
-                else -> {}
+            is DeeplinkInstallState.Error -> {
+                Text(
+                    text = current.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
-    )
+    }
 }

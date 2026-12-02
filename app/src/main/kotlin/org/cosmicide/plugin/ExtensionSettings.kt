@@ -1,13 +1,19 @@
 package org.cosmicide.plugin
 
 import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.cosmicide.plugin.api.ConfigurableExtension
 import org.cosmicide.util.PreferenceKeys
-import androidx.core.content.edit
 
 class ExtensionSettings(context: Context) {
     private val preferences =
         context.getSharedPreferences(context.packageName + "_preferences", Context.MODE_PRIVATE)
+
+    private val _revision = MutableStateFlow(0L)
+    val revision: StateFlow<Long> = _revision.asStateFlow()
 
     fun isEnabled(extension: ConfigurableExtension): Boolean {
         if (!extension.canDisable) return true
@@ -22,6 +28,7 @@ class ExtensionSettings(context: Context) {
     fun setEnabled(extension: ConfigurableExtension, enabled: Boolean) {
         require(extension.canDisable) { "Extension ${extension.id} cannot be disabled" }
         preferences.edit { putBoolean(key(extension.id), enabled) }
+        _revision.value = _revision.value + 1
     }
 
     private fun key(extensionId: String): String {

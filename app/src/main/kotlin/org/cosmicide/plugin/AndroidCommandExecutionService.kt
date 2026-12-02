@@ -6,12 +6,9 @@
 package org.cosmicide.plugin
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.cosmicide.common.AppDispatchers
 import org.cosmicide.exec.ProcessExecutor
@@ -21,7 +18,6 @@ import org.cosmicide.project.CommandRequest
 import org.cosmicide.project.CommandResult
 import org.cosmicide.project.ToolProcessService
 import java.io.File
-import kotlin.time.Duration.Companion.milliseconds
 
 internal class AndroidCommandExecutionService(context: Context) :
     CommandExecutionService,
@@ -36,7 +32,7 @@ internal class AndroidCommandExecutionService(context: Context) :
                 appContext,
                 LinuxProcessRunner.Configuration(
                     binary = shell,
-                    arguments = listOf("-l", "-i", "+m", "-c", """command -v "$1" >/dev/null 2>&1""", "_", command),
+                    arguments = listOf("-l", "+m", "-c", """command -v "$1" >/dev/null 2>&1""", "_", command),
                     workingDir = workingDirectory,
                     redirectErrorStream = false
                 )
@@ -56,9 +52,10 @@ internal class AndroidCommandExecutionService(context: Context) :
         val process = start(request, redirectErrorStream = true)
         val captured = StringBuilder()
         val callerJob = currentCoroutineContext()[Job]
-        val cancellationWatcher = CoroutineScope(AppDispatchers.IO).launch {
-            while (callerJob?.isActive == true) delay(CANCELLATION_POLL_MILLIS.milliseconds)
-            if (callerJob?.isCancelled == true && process.isAlive) process.destroy()
+        val completionHandle = callerJob?.invokeOnCompletion { cause ->
+            if (cause != null && process.isAlive) {
+                runCatching { process.destroy() }
+            }
         }
 
         try {
@@ -83,7 +80,7 @@ internal class AndroidCommandExecutionService(context: Context) :
                 output = captured.toString()
             )
         } finally {
-            cancellationWatcher.cancel()
+            completionHandle?.dispose()
             if (process.isAlive) {
                 process.destroy()
             }
@@ -110,6 +107,5 @@ internal class AndroidCommandExecutionService(context: Context) :
     private companion object {
         const val APP_FILES_DIR_ENV = "APP_FILES_DIR"
         const val MAX_CAPTURED_OUTPUT_CHARS = 64_000
-        const val CANCELLATION_POLL_MILLIS = 50L
     }
 }

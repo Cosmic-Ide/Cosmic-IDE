@@ -1,27 +1,33 @@
 /*
  * This file is part of Cosmic IDE.
- * Cosmic IDE is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
  */
 
 package org.cosmicide.ui.plugin
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -41,8 +47,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -58,6 +64,10 @@ import org.cosmicide.project.ProjectActionProvider
 import org.cosmicide.project.ProjectActionRequest
 import org.cosmicide.project.ProjectCreationProvider
 import org.cosmicide.project.ProjectCreationRequest
+import org.cosmicide.ui.components.AppDialog
+import org.cosmicide.ui.components.WavyProgressBar
+import org.cosmicide.ui.theme.CodeTypography
+import org.cosmicide.ui.theme.LocalCosmicSemanticColors
 import java.io.File
 
 @Composable
@@ -65,18 +75,18 @@ fun ProjectCreationDialog(
     provider: ProjectCreationProvider,
     projectsDirectory: File,
     onDismiss: () -> Unit,
-    onProjectCreated: (Project, String) -> Unit
+    onProjectCreated: (Project, String) -> Unit,
 ) {
     PluginOperationSheet(
         title = provider.displayName,
         description = provider.description,
         fields = provider.fields,
         runLabel = provider.actionLabel,
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
     ) { values, reporter ->
         val result = provider.create(
             ProjectCreationRequest(projectsDirectory, values),
-            reporter
+            reporter,
         )
         onProjectCreated(result.project, result.message)
         result.message
@@ -89,25 +99,25 @@ fun ProjectActionDialog(
     action: ProjectAction,
     project: Project,
     onDismiss: () -> Unit,
-    onCompleted: (String, Boolean) -> Unit
+    onCompleted: (String, Boolean) -> Unit,
 ) {
     PluginOperationDialog(
         title = action.label,
         description = action.description,
         fields = action.fields,
         runLabel = "Run",
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
     ) { values, reporter ->
         val result = provider.execute(
             ProjectActionRequest(project, action.id, values),
-            reporter
+            reporter,
         )
         onCompleted(result.message, result.refreshProject)
         result.message
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PluginOperationSheet(
     title: String,
@@ -115,14 +125,13 @@ private fun PluginOperationSheet(
     fields: List<PluginFormField>,
     runLabel: String,
     onDismiss: () -> Unit,
-    operation: suspend (Map<String, String>, OperationReporter) -> String
+    operation: suspend (Map<String, String>, OperationReporter) -> String,
 ) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden
-    )
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
     val scope = rememberCoroutineScope()
     val contentScrollState = rememberScrollState()
     val outputScrollState = rememberScrollState()
+    val semanticColors = LocalCosmicSemanticColors.current
 
     var values by remember(fields) {
         mutableStateOf(fields.associate { it.id to it.defaultValue })
@@ -143,25 +152,24 @@ private fun PluginOperationSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = {
-            if (!isRunning) onDismiss()
-        },
+        onDismissRequest = { if (!isRunning) onDismiss() },
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge
+        sheetMaxWidth = 640.dp,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.9f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp)
-                .padding(bottom = 16.dp)
+                .padding(bottom = 16.dp),
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.headlineSmallEmphasized,
             )
 
             Column(
@@ -175,7 +183,8 @@ private fun PluginOperationSheet(
                 if (description.isNotBlank()) {
                     Text(
                         text = description,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -186,34 +195,53 @@ private fun PluginOperationSheet(
                         enabled = !isRunning,
                         onValueChange = { value ->
                             values = values + (field.id to value)
-                        }
+                        },
                     )
                 }
 
                 if (isRunning) {
-                    if (progress == null) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(
-                            progress = { progress ?: 0f },
-                            modifier = Modifier.fillMaxWidth()
+                    val currentProgress = progress
+                    WavyProgressBar(
+                        progress = currentProgress?.let { p -> { p } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                errorMessage?.let { message ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
                         )
                     }
                 }
 
-                errorMessage?.let { message ->
-                    Text(message, color = MaterialTheme.colorScheme.error)
-                }
-
                 completedMessage?.let { message ->
-                    Text(message, color = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = semanticColors.successContainer,
+                        contentColor = semanticColors.onSuccessContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
                 }
 
                 if (output.isNotEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.medium,
                     ) {
                         SelectionContainer {
                             Text(
@@ -221,10 +249,8 @@ private fun PluginOperationSheet(
                                 modifier = Modifier
                                     .heightIn(min = 120.dp, max = 260.dp)
                                     .verticalScroll(outputScrollState)
-                                    .padding(10.dp),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace
-                                )
+                                    .padding(12.dp),
+                                style = CodeTypography.codeSmall,
                             )
                         }
                     }
@@ -235,8 +261,8 @@ private fun PluginOperationSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
                     onClick = {
@@ -247,17 +273,20 @@ private fun PluginOperationSheet(
                             onDismiss()
                         }
                     },
-                    shapes = ButtonDefaults.shapes()
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(if (isRunning) "Cancel" else "Dismiss")
                 }
 
                 if (completedMessage != null) {
-                    TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                    Button(
+                        onClick = onDismiss,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
                         Text("Close")
                     }
                 } else {
-                    TextButton(
+                    Button(
                         enabled = isValid && !isRunning,
                         onClick = {
                             output = ""
@@ -276,10 +305,10 @@ private fun PluginOperationSheet(
                                                         .takeLast(MAX_VISIBLE_OUTPUT_CHARS)
                                                 }
                                             }
-                                        }
+                                        },
                                     )
                                 } catch (_: CancellationException) {
-                                    // Cancellation is user initiated; the process service terminates its child.
+                                    // Cancellation is user initiated.
                                 } catch (error: Throwable) {
                                     errorMessage = error.message ?: "Operation failed"
                                 } finally {
@@ -287,12 +316,14 @@ private fun PluginOperationSheet(
                                 }
                             }
                         },
-                        shapes = ButtonDefaults.shapes()
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         if (isRunning) {
                             CircularProgressIndicator(
-                                modifier = Modifier.padding(end = 8.dp)
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(runLabel)
                     }
@@ -309,10 +340,11 @@ private fun PluginOperationDialog(
     fields: List<PluginFormField>,
     runLabel: String,
     onDismiss: () -> Unit,
-    operation: suspend (Map<String, String>, OperationReporter) -> String
+    operation: suspend (Map<String, String>, OperationReporter) -> String,
 ) {
     val scope = rememberCoroutineScope()
     val outputScrollState = rememberScrollState()
+    val semanticColors = LocalCosmicSemanticColors.current
     var values by remember(fields) {
         mutableStateOf(fields.associate { it.id to it.defaultValue })
     }
@@ -334,140 +366,120 @@ private fun PluginOperationDialog(
         outputScrollState.scrollTo(outputScrollState.maxValue)
     }
 
-    AlertDialog(
-        onDismissRequest = {
-            if (!isRunning) onDismiss()
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = {
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (description.isNotBlank()) {
-                    Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    AppDialog(
+        title = title,
+        onDismissRequest = onDismiss,
+        dismissible = !isRunning,
+        confirmLabel = if (completedMessage != null) "Close" else runLabel,
+        confirmEnabled = completedMessage != null || (isValid && !isRunning),
+        onConfirm = {
+            if (completedMessage != null) {
+                onDismiss()
+            } else {
+                output = ""
+                errorMessage = null
+                progress = null
+                isRunning = true
+                operationJob = scope.launch {
+                    try {
+                        completedMessage = operation(
+                            values,
+                            OperationReporter { update ->
+                                scope.launch {
+                                    progress = update.progress ?: progress
+                                    if (update.message.isNotEmpty()) {
+                                        output = (output + update.message)
+                                            .takeLast(MAX_VISIBLE_OUTPUT_CHARS)
+                                    }
+                                }
+                            },
+                        )
+                    } catch (_: CancellationException) {
+                        // Cancellation is user initiated.
+                    } catch (error: Throwable) {
+                        errorMessage = error.message ?: "Operation failed"
+                    } finally {
+                        isRunning = false
+                    }
                 }
+            }
+        },
+        dismissLabel = "Cancel",
+        onDismissClick = {
+            if (isRunning) {
+                operationJob?.cancel()
+                isRunning = false
+            } else {
+                onDismiss()
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (description.isNotBlank()) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
-                visibleFields.forEach { field ->
-                    PluginField(
-                        field = field,
-                        value = values[field.id].orEmpty(),
-                        enabled = !isRunning,
-                        onValueChange = { value -> values = values + (field.id to value) }
-                    )
-                }
+            visibleFields.forEach { field ->
+                PluginField(
+                    field = field,
+                    value = values[field.id].orEmpty(),
+                    enabled = !isRunning,
+                    onValueChange = { value -> values = values + (field.id to value) },
+                )
+            }
 
-                if (isRunning) {
-                    if (progress == null) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(
-                            progress = { progress ?: 0f },
-                            modifier = Modifier.fillMaxWidth()
+            if (isRunning) {
+                val currentProgress = progress
+                WavyProgressBar(
+                    progress = currentProgress?.let { p -> { p } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            errorMessage?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            completedMessage?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semanticColors.success,
+                )
+            }
+
+            if (output.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = output,
+                            modifier = Modifier
+                                .heightIn(min = 120.dp, max = 260.dp)
+                                .verticalScroll(outputScrollState)
+                                .padding(10.dp),
+                            style = CodeTypography.codeSmall,
                         )
                     }
                 }
-
-                errorMessage?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                }
-                completedMessage?.let {
-                    Text(it, color = MaterialTheme.colorScheme.primary)
-                }
-
-                if (output.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.small
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = output,
-                                modifier = Modifier
-                                    .heightIn(min = 120.dp, max = 260.dp)
-                                    .verticalScroll(outputScrollState)
-                                    .padding(10.dp),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (completedMessage != null) {
-                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Close") }
-            } else {
-                TextButton(
-                    enabled = isValid && !isRunning,
-                    onClick = {
-                        output = ""
-                        errorMessage = null
-                        progress = null
-                        isRunning = true
-                        operationJob = scope.launch {
-                            try {
-                                completedMessage = operation(
-                                    values,
-                                    OperationReporter { update ->
-                                        scope.launch {
-                                            progress = update.progress ?: progress
-                                            if (update.message.isNotEmpty()) {
-                                                output = (output + update.message)
-                                                    .takeLast(MAX_VISIBLE_OUTPUT_CHARS)
-                                            }
-                                        }
-                                    }
-                                )
-                            } catch (_: CancellationException) {
-                                // Cancellation is user initiated; the process service terminates its child.
-                            } catch (error: Throwable) {
-                                errorMessage = error.message ?: "Operation failed"
-                            } finally {
-                                isRunning = false
-                            }
-                        }
-                    },
-                    shapes = ButtonDefaults.shapes()
-                ) {
-                    Text(runLabel)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = {
-                    if (isRunning) {
-                        operationJob?.cancel()
-                        isRunning = false
-                    } else {
-                        onDismiss()
-                    }
-                },
-                shapes = ButtonDefaults.shapes()
-            ) {
-                if (isRunning) {
-                    CircularProgressIndicator(modifier = Modifier.padding(4.dp))
-                    Text("Cancel")
-                } else {
-                    Text("Cancel")
-                }
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -475,29 +487,37 @@ private fun PluginField(
     field: PluginFormField,
     value: String,
     enabled: Boolean,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
 ) {
     if (field.type == PluginFormFieldType.CHOICE) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(field.label, style = MaterialTheme.typography.labelLarge)
             field.options.forEach { option ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(enabled = enabled, role = Role.RadioButton) {
+                            onValueChange(option.value)
+                        }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(
                         selected = value == option.value,
-                        onClick = { onValueChange(option.value) },
-                        enabled = enabled
+                        onClick = null,
+                        enabled = enabled,
                     )
-                    Text(option.label)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(option.label, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (field.description.isNotBlank()) {
                 Text(
                     field.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -506,24 +526,30 @@ private fun PluginField(
 
     if (field.type == PluginFormFieldType.BOOLEAN) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(enabled = enabled, role = Role.Switch) {
+                    onValueChange((!value.toBoolean()).toString())
+                },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(field.label)
+                Text(field.label, style = MaterialTheme.typography.bodyLarge)
                 if (field.description.isNotBlank()) {
                     Text(
                         field.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             Switch(
                 checked = value.toBoolean(),
                 onCheckedChange = { onValueChange(it.toString()) },
-                enabled = enabled
+                enabled = enabled,
             )
         }
         return
@@ -543,7 +569,7 @@ private fun PluginField(
             PasswordVisualTransformation()
         } else {
             VisualTransformation.None
-        }
+        },
     )
 }
 

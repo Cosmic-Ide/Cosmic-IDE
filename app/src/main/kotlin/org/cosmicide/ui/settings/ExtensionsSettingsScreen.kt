@@ -1,3 +1,10 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.settings
 
 import androidx.compose.foundation.layout.Column
@@ -5,8 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -28,12 +38,14 @@ import org.cosmicide.ui.settings.extensions.CustomProjectTypesSettingsSection
 import org.cosmicide.ui.settings.extensions.ExtensionProvidersSection
 import org.cosmicide.ui.settings.extensions.PluginMarketplaceSection
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExtensionsSettingsScreen(
     onBack: () -> Unit,
     onRunSetupInTerminal: (String) -> Unit,
     onNavigateToPluginScreen: ((String, String, Map<String, String>) -> Unit)? = null,
-    initialTab: ExtensionsSettingsTab = ExtensionsSettingsTab.PLUGINS
+    initialTab: ExtensionsSettingsTab = ExtensionsSettingsTab.PLUGINS,
+    showBackButton: Boolean = true,
 ) {
     val repository = LocalAppContainer.current.extensionsSettingsRepository
     var refreshVersion by remember { mutableIntStateOf(0) }
@@ -53,40 +65,42 @@ fun ExtensionsSettingsScreen(
                     title = {
                         Text(
                             "Extensions",
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLargeEmphasized,
                         )
                     },
                     navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            shapes = androidx.compose.material3.IconButtonDefaults.shapes()
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        if (showBackButton) {
+                            IconButton(
+                                onClick = onBack,
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    )
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
                 )
                 PrimaryTabRow(
                     selectedTabIndex = selectedTab.ordinal,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     ExtensionsSettingsTab.entries.forEach { tab ->
                         Tab(
                             selected = selectedTab == tab,
                             onClick = { selectedTabName = tab.name },
-                            text = { Text(tab.label) }
+                            text = { Text(tab.label) },
                         )
                     }
                 }
             }
-        }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(padding),
         ) {
             when (selectedTab) {
                 ExtensionsSettingsTab.PLUGINS -> {
@@ -94,26 +108,26 @@ fun ExtensionsSettingsScreen(
                         repository = repository,
                         refreshVersion = refreshVersion,
                         onChanged = notifyChanged,
-                        onRunSetupInTerminal = onRunSetupInTerminal
+                        onRunSetupInTerminal = onRunSetupInTerminal,
                     )
                 }
 
                 ExtensionsSettingsTab.PROVIDERS -> ExtensionProvidersSection(
                     repository = repository,
                     refreshVersion = refreshVersion,
-                    onChanged = notifyChanged
+                    onChanged = notifyChanged,
                 )
 
                 ExtensionsSettingsTab.LANGUAGES -> CustomLspSettingsSection(
                     repository = repository,
                     refreshVersion = refreshVersion,
-                    onChanged = notifyChanged
+                    onChanged = notifyChanged,
                 )
 
                 ExtensionsSettingsTab.PROJECTS -> CustomProjectTypesSettingsSection(
                     repository = repository,
                     refreshVersion = refreshVersion,
-                    onChanged = notifyChanged
+                    onChanged = notifyChanged,
                 )
             }
         }

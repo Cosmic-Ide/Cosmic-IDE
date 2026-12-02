@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatPaint
@@ -37,17 +39,16 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -64,8 +65,8 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,14 +82,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import me.saket.cascade.CascadeDropdownMenu
 import org.cosmicide.plugin.PluginRepositoryEntry
@@ -96,11 +94,18 @@ import org.cosmicide.plugin.api.PluginHandle
 import org.cosmicide.plugin.api.PluginSetupAction
 import org.cosmicide.plugin.getMarketplaceWebUrl
 import org.cosmicide.plugin.getPluginWebUrl
+import org.cosmicide.ui.components.AppDialog
+import org.cosmicide.ui.components.EmptyStateView
+import org.cosmicide.ui.components.ErrorStateView
+import org.cosmicide.ui.components.LoadingStateView
+import org.cosmicide.ui.components.SearchInputBar
 import org.cosmicide.ui.plugin.DeeplinkInstallRequest
 import org.cosmicide.ui.plugin.PluginDeeplinkInstallDialog
+import org.cosmicide.ui.theme.CodeTypography
 import org.cosmicide.util.CustomTabUtil
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PluginMarketplaceSection(
     repository: ExtensionsSettingsRepository,
@@ -140,6 +145,7 @@ internal fun PluginMarketplaceSection(
             runCatching { repository.availablePlugins() }
                 .onSuccess { available = it }
                 .onFailure {
+                    it.printStackTrace()
                     available = emptyList()
                     errorMessage = it.message ?: "Could not load the plugin repository"
                 }
@@ -158,6 +164,7 @@ internal fun PluginMarketplaceSection(
                     onChanged()
                 }
                 .onFailure {
+                    it.printStackTrace()
                     errorMessage = it.message ?: "Could not install ${plugin.name}"
                 }
             operatingPluginId = null
@@ -174,6 +181,7 @@ internal fun PluginMarketplaceSection(
                     onChanged()
                 }
                 .onFailure {
+                    it.printStackTrace()
                     errorMessage = it.message ?: "Could not uninstall ${plugin.name}"
                 }
             operatingPluginId = null
@@ -210,161 +218,111 @@ internal fun PluginMarketplaceSection(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Unified Expressive Search Bar
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            shape = MaterialTheme.shapes.extraExtraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Rounded.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(10.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            "Search extensions…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    IconButton(
-                        onClick = { query = "" },
-                        modifier = Modifier.size(36.dp),
-                        shapes = IconButtonDefaults.shapes()
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Clear search",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+        // Unified Expressive Search Bar with 48dp touch targets
+        SearchInputBar(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = "Search extensions…",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            trailingContent = {
                 Box {
                     var menuExpanded by remember { mutableStateOf(false) }
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(36.dp),
-                        shapes = IconButtonDefaults.shapes()
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
                             Icons.Default.MoreVert,
                             contentDescription = "Marketplace options",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     CascadeDropdownMenu(
                         expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
+                        onDismissRequest = { menuExpanded = false },
                     ) {
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     "Refresh marketplace",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Refresh,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             },
                             enabled = available != null,
                             onClick = {
                                 menuExpanded = false
                                 refresh()
-                            }
+                            },
                         )
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     "Open web store",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
                             leadingIcon = {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.OpenInNew,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             },
                             onClick = {
                                 menuExpanded = false
                                 val webUrl = getMarketplaceWebUrl(repository.pluginRepository())
                                 CustomTabUtil.openUrl(context, webUrl, toolbarColor)
-                            }
+                            },
                         )
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     "Install via license key",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Key,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             },
                             onClick = {
                                 menuExpanded = false
                                 showLicenseDialog = true
-                            }
+                            },
                         )
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     "Marketplace repository",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Settings,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             },
                             onClick = {
                                 menuExpanded = false
                                 editRepository = true
-                            }
+                            },
                         )
                     }
                 }
-            }
-        }
+            },
+        )
 
         // Streamlined Single-Row Filter Strip
         val installedCount = available.orEmpty().count { it.id in installed }
@@ -559,47 +517,32 @@ internal fun PluginMarketplaceSection(
     }
 
     pendingUninstall?.let { plugin ->
-        AlertDialog(
+        AppDialog(
+            title = "Uninstall ${plugin.name}?",
+            icon = Icons.Rounded.DeleteForever,
             onDismissRequest = { pendingUninstall = null },
-            title = { Text("Uninstall ${plugin.name}?") },
-            text = {
-                Text(
-                    "The extension and its downloaded runtime files will be removed from Cosmic IDE.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+            confirmLabel = "Uninstall",
+            onConfirm = {
+                pendingUninstall = null
+                uninstall(plugin)
             },
-            shape = MaterialTheme.shapes.extraLarge,
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingUninstall = null
-                        uninstall(plugin)
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    )
-                ) {
-                    Text("Uninstall")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingUninstall = null },
-                    shapes = ButtonDefaults.shapes()
-                ) {
-                    Text("Cancel")
-                }
-            }
-        )
+            destructive = true,
+            dismissLabel = "Cancel",
+            onDismissClick = { pendingUninstall = null },
+        ) {
+            Text(
+                "The extension and its downloaded runtime files will be removed from Cosmic IDE.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 
     pendingSetup?.let { setup ->
         PluginSetupDialog(
             setup = setup,
             onDismiss = { pendingSetup = null },
-            onRunSetupInTerminal = onRunSetupInTerminal
+            onRunSetupInTerminal = onRunSetupInTerminal,
         )
     }
 
@@ -611,56 +554,47 @@ internal fun PluginMarketplaceSection(
                 repository.setPluginRepository(it)
                 editRepository = false
                 refresh()
-            }
+            },
         )
     }
 
     if (showLicenseDialog) {
-        AlertDialog(
+        AppDialog(
+            title = "Install via License Key",
+            icon = Icons.Rounded.Key,
             onDismissRequest = { showLicenseDialog = false },
-            title = { Text("Install via License Key") },
-            shape = MaterialTheme.shapes.extraLarge,
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Enter the license key obtained from the marketplace web store to install a paid or private extension.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = manualLicenseInput,
-                        onValueChange = { manualLicenseInput = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("License Key") },
-                        singleLine = true,
-                        placeholder = { Text("e.g. LIC-xxxx-xxxx") },
-                        shape = MaterialTheme.shapes.medium
-                    )
-                }
+            confirmLabel = "Install",
+            confirmEnabled = manualLicenseInput.isNotBlank(),
+            onConfirm = {
+                val key = manualLicenseInput.trim()
+                showLicenseDialog = false
+                manualLicenseInput = ""
+                activeDeeplinkRequest = DeeplinkInstallRequest(
+                    licenseKey = key,
+                    token = "",
+                    marketplaceUrl = repository.pluginRepository(),
+                )
             },
-            confirmButton = {
-                Button(
-                    enabled = manualLicenseInput.isNotBlank(),
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = {
-                        val key = manualLicenseInput.trim()
-                        showLicenseDialog = false
-                        manualLicenseInput = ""
-                        activeDeeplinkRequest = DeeplinkInstallRequest(
-                            licenseKey = key,
-                            token = "",
-                            marketplaceUrl = repository.pluginRepository()
-                        )
-                    }
-                ) { Text("Install") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showLicenseDialog = false },
-                    shapes = ButtonDefaults.shapes()
-                ) { Text("Cancel") }
+            dismissLabel = "Cancel",
+            onDismissClick = { showLicenseDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Enter the license key obtained from the marketplace web store to install a paid or private extension.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = manualLicenseInput,
+                    onValueChange = { manualLicenseInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("License Key") },
+                    singleLine = true,
+                    placeholder = { Text("e.g. LIC-xxxx-xxxx") },
+                    shape = MaterialTheme.shapes.medium,
+                )
             }
-        )
+        }
     }
 
     activeDeeplinkRequest?.let { req ->
@@ -683,6 +617,7 @@ private fun isPluginPaid(plugin: PluginRepositoryEntry): Boolean {
         !plugin.formattedPrice.equals("Free", ignoreCase = true)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PluginSegmentedItem(
     plugin: PluginRepositoryEntry,
@@ -701,8 +636,8 @@ private fun PluginSegmentedItem(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shapes = ListItemDefaults.segmentedShapes(index, totalCount),
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surface
+        colors = ListItemDefaults.segmentedColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         leadingContent = {
@@ -752,20 +687,21 @@ private fun PluginSegmentedItem(
                             FilledTonalButton(
                                 onClick = onInstall,
                                 enabled = !isOperating,
-                                modifier = Modifier.height(32.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 36.dp),
                                 shapes = ButtonDefaults.shapes(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             ) {
                                 if (isOperating) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.5.dp
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
                                     )
                                 } else {
                                     Text(
                                         "Update",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
                                     )
                                 }
                             }
@@ -813,19 +749,21 @@ private fun PluginSegmentedItem(
                         FilledTonalButton(
                             onClick = onInstall,
                             enabled = !isOperating,
-                            modifier = Modifier.height(32.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 36.dp),
                             shapes = ButtonDefaults.shapes(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         ) {
                             if (isOperating) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 1.5.dp
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
                                 )
                             } else {
                                 Text(
                                     "Get",
-                                    style = MaterialTheme.typography.labelMediumEmphasized
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
                                 )
                             }
                         }
@@ -879,7 +817,7 @@ internal fun PluginBadge(
         norm.contains("terminal") || norm.contains("shell") || norm.contains("exec") ->
             Triple(Icons.Rounded.Terminal, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
         else ->
-            Triple(Icons.Rounded.Extension, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f), MaterialTheme.colorScheme.primary)
+            Triple(Icons.Rounded.Extension, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
     }
 
     val shape = MaterialTheme.shapes.large
@@ -903,7 +841,7 @@ internal fun PluginBadge(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PluginDetailsSheet(
     plugin: PluginRepositoryEntry,
@@ -931,13 +869,15 @@ private fun PluginDetailsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 640.dp,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .navigationBarsPadding(),
         ) {
             // Mobile Hero Header Row
             Row(
@@ -1058,9 +998,9 @@ private fun PluginDetailsSheet(
                             FilledTonalButton(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
+                                    .heightIn(min = 48.dp),
                                 onClick = onRunSetup,
-                                shapes = ButtonDefaults.shapes()
+                                shapes = ButtonDefaults.shapes(),
                             ) {
                                 Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1072,9 +1012,9 @@ private fun PluginDetailsSheet(
                             FilledTonalButton(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
+                                    .heightIn(min = 48.dp),
                                 onClick = onOpenSettings,
-                                shapes = ButtonDefaults.shapes()
+                                shapes = ButtonDefaults.shapes(),
                             ) {
                                 Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1083,13 +1023,14 @@ private fun PluginDetailsSheet(
                         }
 
                         OutlinedButton(
-                            modifier = if (onRunSetup != null || onOpenSettings != null) Modifier.weight(1f) else Modifier.fillMaxWidth(),
+                            modifier = (if (onRunSetup != null || onOpenSettings != null) Modifier.weight(1f) else Modifier.fillMaxWidth())
+                                .heightIn(min = 48.dp),
                             enabled = !operating,
                             onClick = onUninstall,
                             shapes = ButtonDefaults.shapes(),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
                         ) {
                             Text("Uninstall")
                         }
@@ -1200,13 +1141,13 @@ private fun PluginDetailsSheet(
                             items(plugin.capabilities) { cap ->
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
                                 ) {
                                     Text(
                                         text = cap,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                 }
                             }
@@ -1290,8 +1231,7 @@ private fun PluginDetailsSheet(
                         supportingContent = {
                             Text(
                                 text = plugin.id,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace
+                                style = CodeTypography.codeSmall,
                             )
                         },
                         trailingContent = {
@@ -1403,74 +1343,18 @@ private fun OperationContent(operating: Boolean, label: String) {
 
 @Composable
 private fun MarketplaceLoading() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(36.dp),
-                strokeWidth = 3.dp
-            )
-            Text(
-                "Connecting to marketplace…",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
+    LoadingStateView(message = "Connecting to marketplace…")
 }
 
 @Composable
 private fun MarketplaceError(message: String, onRetry: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.size(56.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Extension,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                        tint = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
-            }
-            Text(
-                "Failed to Load Marketplace",
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                message,
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Button(
-                onClick = onRetry,
-                shapes = ButtonDefaults.shapes()
-            ) {
-                Text("Try Again")
-            }
-        }
-    }
+    ErrorStateView(
+        title = "Failed to Load Marketplace",
+        message = message,
+        icon = Icons.Rounded.Extension,
+        retryLabel = "Try Again",
+        onRetry = onRetry,
+    )
 }
 
 @Composable
@@ -1478,57 +1362,15 @@ private fun MarketplaceEmpty(
     title: String,
     message: String,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier.size(56.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Extension,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-            if (actionLabel != null && onAction != null) {
-                Spacer(Modifier.height(6.dp))
-                FilledTonalButton(
-                    onClick = onAction,
-                    shapes = ButtonDefaults.shapes()
-                ) {
-                    Text(actionLabel)
-                }
-            }
-        }
-    }
+    EmptyStateView(
+        icon = Icons.Rounded.Extension,
+        title = title,
+        message = message,
+        actionLabel = actionLabel,
+        onAction = onAction,
+    )
 }
 
 private fun formatDownloads(count: Int): String {
@@ -1539,119 +1381,102 @@ private fun formatDownloads(count: Int): String {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PluginSetupDialog(
     setup: PendingPluginSetup,
     onDismiss: () -> Unit,
-    onRunSetupInTerminal: (String) -> Unit
+    onRunSetupInTerminal: (String) -> Unit,
 ) {
     val singleAction = setup.actions.singleOrNull()
-    AlertDialog(
+    AppDialog(
+        title = "Set up ${setup.pluginName}",
+        icon = Icons.Rounded.Terminal,
         onDismissRequest = onDismiss,
-        title = { Text("Set up ${setup.pluginName}") },
-        modifier = Modifier.fillMaxWidth(0.85f),
-        shape = MaterialTheme.shapes.extraLarge,
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Setup actions open in an interactive terminal.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                setup.actions.forEach { action ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (setup.actions.size > 1) {
-                            Text(action.label, style = MaterialTheme.typography.titleSmallEmphasized)
-                        }
-                        if (action.description.isNotBlank()) {
-                            Text(
-                                action.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (setup.actions.size > 1) {
-                            Button(
-                                modifier = Modifier.fillMaxWidth(),
-                                shapes = ButtonDefaults.shapes(),
-                                onClick = {
-                                    onDismiss()
-                                    onRunSetupInTerminal(action.command)
-                                }
-                            ) {
-                                Text(action.label)
-                            }
+        confirmLabel = singleAction?.label,
+        onConfirm = singleAction?.let { action ->
+            {
+                onDismiss()
+                onRunSetupInTerminal(action.command)
+            }
+        },
+        dismissLabel = "Later",
+        onDismissClick = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Setup actions open in an interactive terminal.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            setup.actions.forEach { action ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (setup.actions.size > 1) {
+                        Text(action.label, style = MaterialTheme.typography.titleSmallEmphasized)
+                    }
+                    if (action.description.isNotBlank()) {
+                        Text(
+                            action.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (setup.actions.size > 1) {
+                        Button(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
+                            onClick = {
+                                onDismiss()
+                                onRunSetupInTerminal(action.command)
+                            },
+                        ) {
+                            Text(action.label)
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (singleAction != null) {
-                Button(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = {
-                        onDismiss()
-                        onRunSetupInTerminal(singleAction.command)
-                    }
-                ) { Text(singleAction.label) }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shapes = ButtonDefaults.shapes()
-            ) { Text("Later") }
-        },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    )
+        }
+    }
 }
 
 private data class PendingPluginSetup(
     val pluginName: String,
-    val actions: List<PluginSetupAction>
+    val actions: List<PluginSetupAction>,
 )
 
 @Composable
 private fun PluginRepositoryDialog(
     currentRepository: String,
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit
+    onSave: (String) -> Unit,
 ) {
     var value by remember(currentRepository) { mutableStateOf(currentRepository) }
-    AlertDialog(
+    AppDialog(
+        title = "Marketplace Repository",
+        icon = Icons.Rounded.Settings,
         onDismissRequest = onDismiss,
-        title = { Text("Marketplace Repository") },
-        shape = MaterialTheme.shapes.extraLarge,
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Enter the URL for the plugin repository index JSON.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("HTTPS Index URL") },
-                    minLines = 2,
-                    shape = MaterialTheme.shapes.medium
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = value.isNotBlank(),
-                shapes = ButtonDefaults.shapes(),
-                onClick = { onSave(value.trim()) }
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shapes = ButtonDefaults.shapes()
-            ) { Text("Cancel") }
+        confirmLabel = "Save",
+        confirmEnabled = value.isNotBlank(),
+        onConfirm = { onSave(value.trim()) },
+        dismissLabel = "Cancel",
+        onDismissClick = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Enter the URL for the plugin repository index JSON.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("HTTPS Index URL") },
+                minLines = 2,
+                shape = MaterialTheme.shapes.medium,
+            )
         }
-    )
+    }
 }

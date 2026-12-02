@@ -66,6 +66,7 @@ fun PluginContext.registerEditorAction(
     icon: String? = null,
     description: String = "",
     priority: Int = 350,
+    placement: EditorActionPlacement = EditorActionPlacement.OVERFLOW,
     onClick: (EditorActionContext) -> Unit
 ): Disposable {
     val provider = object : EditorActionProvider {
@@ -79,6 +80,7 @@ fun PluginContext.registerEditorAction(
                     label = label,
                     description = description,
                     icon = icon,
+                    placement = placement,
                     onClick = onClick
                 )
             )

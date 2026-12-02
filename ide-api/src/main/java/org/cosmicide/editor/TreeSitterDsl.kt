@@ -7,12 +7,15 @@
 
 package org.cosmicide.editor
 
+import org.cosmicide.plugin.api.CompositeDisposable
 import org.cosmicide.plugin.api.Disposable
 import org.cosmicide.plugin.api.PluginContext
 import org.cosmicide.plugin.api.register
 
 /**
  * Contributes a Tree-sitter grammar and highlight query for rich, real-time AST syntax highlighting.
+ * Automatically unregisters the grammar from [org.cosmicide.core.editor.treesitter.TreeSitterLanguageRegistry]
+ * when the returned [Disposable] is disposed or the plugin unloads.
  */
 fun PluginContext.registerTreeSitterGrammar(
     id: String,
@@ -29,24 +32,27 @@ fun PluginContext.registerTreeSitterGrammar(
     require(highlightQuery.isNotBlank()) { "Highlight query must not be blank" }
 
     val extensionsList = fileExtensions.map { it.lowercase().removePrefix(".") }
+    var registeredNativeOrQuery = false
 
     if (languagePointer != 0L) {
-        runCatching {
+        registeredNativeOrQuery = runCatching {
             org.cosmicide.core.editor.treesitter.TreeSitterLanguageRegistry.registerFromPointer(
                 languageId = languageId,
                 pointer = languagePointer,
                 highlightQuery = highlightQuery,
                 fileExtensions = extensionsList
             )
-        }
+            true
+        }.getOrDefault(false)
     } else {
-        runCatching {
+        registeredNativeOrQuery = runCatching {
             org.cosmicide.core.editor.treesitter.TreeSitterLanguageRegistry.registerHighlightQuery(
                 languageId = languageId,
                 highlightQuery = highlightQuery,
                 fileExtensions = extensionsList
             )
-        }
+            true
+        }.getOrDefault(false)
     }
 
     val provider = object : TreeSitterGrammarProvider {
@@ -58,5 +64,14 @@ fun PluginContext.registerTreeSitterGrammar(
         override val languagePointer: Long = languagePointer
     }
 
-    return register(EditorExtensionPoints.TREE_SITTER_PROVIDER, provider, priority)
+    val composite = CompositeDisposable()
+    composite.add(register(EditorExtensionPoints.TREE_SITTER_PROVIDER, provider, priority))
+    if (registeredNativeOrQuery) {
+        composite.onDispose {
+            runCatching {
+                org.cosmicide.core.editor.treesitter.TreeSitterLanguageRegistry.unregisterLanguage(languageId)
+            }
+        }
+    }
+    return registerDisposable(composite)
 }

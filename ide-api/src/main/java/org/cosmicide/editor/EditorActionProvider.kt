@@ -21,6 +21,12 @@ interface EditorActionProvider : ConfigurableExtension {
     fun actions(project: Project, file: File?): List<EditorAction>
 }
 
+enum class EditorActionPlacement {
+    OVERFLOW,
+    PRIMARY_TOOLBAR,
+    RUN_MENU
+}
+
 /**
  * Represents a single action contributed by a plugin.
  */
@@ -29,6 +35,7 @@ data class EditorAction(
     val label: String,
     val description: String = "",
     val icon: String? = null,
+    val placement: EditorActionPlacement = EditorActionPlacement.OVERFLOW,
     val onClick: (EditorActionContext) -> Unit
 )
 

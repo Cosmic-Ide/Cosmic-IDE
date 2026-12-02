@@ -59,15 +59,23 @@ class LspServerBuilder {
     val treeSitterRegistrations = mutableListOf<TreeSitterRegistration>()
     val treeSitterHighlightQueries = mutableMapOf<String, String>()
 
+    var treeSitterLanguagePointer: Long = 0L
+    var treeSitterLanguageId: String? = null
+
     var treeSitterHighlightQuery: String?
         get() = treeSitterRegistrations.firstOrNull()?.query
         set(value) {
             if (value != null) {
-                treeSitterRegistrations.add(TreeSitterRegistration(value, emptyList()))
+                treeSitterRegistrations.add(
+                    TreeSitterRegistration(
+                        query = value,
+                        extensions = emptyList(),
+                        languagePointer = treeSitterLanguagePointer,
+                        languageId = treeSitterLanguageId
+                    )
+                )
             }
         }
-    var treeSitterLanguagePointer: Long = 0L
-    var treeSitterLanguageId: String? = null
 
     fun registerTreeSitter(
         query: String,
@@ -111,53 +119,55 @@ fun PluginContext.registerLspServer(
     require(builder.command.isNotBlank()) { "LSP command must not be blank" }
     require(builder.fileExtensions.isNotEmpty()) { "LSP server must register at least one file extension" }
 
-    val disposables = mutableListOf<Disposable>()
-
-    for (reg in builder.treeSitterRegistrations) {
-        val resolvedLangId = reg.languageId
-            ?: (reg.extensions.firstOrNull() ?: id.removeSuffix(".lsp").substringAfterLast('.'))
-        val targetExtensions = if (reg.extensions.isNotEmpty()) {
-            reg.extensions.toTypedArray()
-        } else {
-            builder.fileExtensions.toTypedArray()
-        }
-        disposables.add(
-            registerTreeSitterGrammar(
-                id = "$id.treesitter.$resolvedLangId",
-                displayName = "$displayName TreeSitter ($resolvedLangId)",
-                languageId = resolvedLangId,
-                highlightQuery = reg.query,
-                languagePointer = reg.languagePointer,
-                priority = builder.priority,
-                fileExtensions = targetExtensions
+    val composite = org.cosmicide.plugin.api.CompositeDisposable()
+    try {
+        for (reg in builder.treeSitterRegistrations) {
+            val resolvedLangId = reg.languageId
+                ?: builder.treeSitterLanguageId
+                ?: (reg.extensions.firstOrNull() ?: id.removeSuffix(".lsp").substringAfterLast('.'))
+            val targetExtensions = if (reg.extensions.isNotEmpty()) {
+                reg.extensions.toTypedArray()
+            } else {
+                builder.fileExtensions.toTypedArray()
+            }
+            val pointer = if (reg.languagePointer != 0L) reg.languagePointer else builder.treeSitterLanguagePointer
+            composite.add(
+                registerTreeSitterGrammar(
+                    id = "$id.treesitter.$resolvedLangId",
+                    displayName = "$displayName TreeSitter ($resolvedLangId)",
+                    languageId = resolvedLangId,
+                    highlightQuery = reg.query,
+                    languagePointer = pointer,
+                    priority = builder.priority,
+                    fileExtensions = targetExtensions
+                )
             )
-        )
-    }
-
-    val lspDisposable = registerLspServer(
-        id = id,
-        displayName = displayName,
-        fileExtensions = builder.fileExtensions,
-        command = builder.command,
-        args = builder.args,
-        environmentBuilder = { req ->
-            mapOf("COSMIC_PROJECT_ROOT" to req.project.root.absolutePath) + builder.environment
-        },
-        grammarLinkProvider = { ext -> builder.getGrammarLink(ext) },
-        grammarScopeName = builder.grammarScopeName,
-        treeSitterHighlightQueries = builder.treeSitterHighlightQueries,
-        enableInlayHints = builder.enableInlayHints,
-        enableSignatureHelp = builder.enableSignatureHelp,
-        initializationTimeoutMillis = builder.initializationTimeoutMillis,
-        priority = builder.priority
-    )
-    disposables.add(lspDisposable)
-
-    return Disposable {
-        for (d in disposables) {
-            d.dispose()
         }
+
+        val lspDisposable = registerLspServer(
+            id = id,
+            displayName = displayName,
+            fileExtensions = builder.fileExtensions,
+            command = builder.command,
+            args = builder.args,
+            environmentBuilder = { req ->
+                mapOf("COSMIC_PROJECT_ROOT" to req.project.root.absolutePath) + builder.environment
+            },
+            grammarLinkProvider = { ext -> builder.getGrammarLink(ext) },
+            grammarScopeName = builder.grammarScopeName,
+            treeSitterHighlightQueries = builder.treeSitterHighlightQueries,
+            enableInlayHints = builder.enableInlayHints,
+            enableSignatureHelp = builder.enableSignatureHelp,
+            initializationTimeoutMillis = builder.initializationTimeoutMillis,
+            priority = builder.priority
+        )
+        composite.add(lspDisposable)
+    } catch (error: Throwable) {
+        composite.dispose()
+        throw error
     }
+
+    return registerDisposable(composite)
 }
 
 /**

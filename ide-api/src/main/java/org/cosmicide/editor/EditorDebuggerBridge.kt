@@ -9,7 +9,6 @@ package org.cosmicide.editor
 
 import android.os.Handler
 import android.os.Looper
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,7 +19,6 @@ import org.cosmicide.core.editor.gutter.GutterBreakpointListener
 import org.cosmicide.core.editor.gutter.GutterBreakpointsShiftedListener
 import org.cosmicide.core.editor.model.TextPosition
 import org.cosmicide.core.editor.state.EditorState
-import org.cosmicide.plugin.api.ConfigurableExtension
 import org.cosmicide.plugin.api.Disposable
 import org.cosmicide.project.Project
 import java.io.File
@@ -29,26 +27,43 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Contributes a custom Compose tab to the bottom Editor Tool Window.
+ * Typealias preserving binary/source compatibility after moving [EditorToolWindowProvider] to `org.cosmicide.ui`.
  */
-interface EditorToolWindowProvider : ConfigurableExtension {
-    val tabId: String
-    val title: String
-
-    fun supports(project: Project): Boolean = true
-
-    @Composable
-    fun Content(project: Project, activeFile: File?)
-}
+typealias EditorToolWindowProvider = org.cosmicide.ui.EditorToolWindowProvider
 
 /**
- * Contributes a floating Compose overlay inside the Editor screen (e.g., Debug stepping bar).
+ * Typealias preserving binary/source compatibility after moving [EditorOverlayProvider] to `org.cosmicide.ui`.
  */
-interface EditorOverlayProvider : ConfigurableExtension {
-    fun supports(project: Project, file: File?): Boolean = true
+typealias EditorOverlayProvider = org.cosmicide.ui.EditorOverlayProvider
 
-    @Composable
-    fun Content(project: Project, file: File?)
+/**
+ * Service contract abstracting debugger-editor coordination so plugins can consume debugger
+ * integration via `IdeServices.DEBUGGER` instead of mutating a global singleton directly.
+ */
+interface EditorDebuggerService {
+    val breakpointsFlow: StateFlow<Map<String, List<EditorBreakpointInfo>>>
+    val executionPosition: StateFlow<EditorExecutionPosition?>
+    val isDebugSessionActive: Boolean
+    val isDebugSessionPaused: Boolean
+
+    fun getBreakpoints(file: File): List<EditorBreakpointInfo>
+    fun getAllBreakpoints(project: Project? = null): List<EditorBreakpointInfo>
+    fun toggleBreakpoint(file: File, line: Int): Boolean
+    fun setBreakpoint(
+        file: File,
+        line: Int,
+        enabled: Boolean,
+        condition: String? = null,
+        hitCondition: String? = null,
+        logMessage: String? = null,
+        verified: Boolean = true
+    )
+    fun clearAllBreakpoints(project: Project? = null)
+    fun addBreakpointListener(listener: EditorBreakpointListener): Disposable
+    fun setExecutionPosition(position: EditorExecutionPosition?, navigateToLine: Boolean = true)
+    fun clearExecutionPosition()
+    fun navigateTo(file: File, line: Int, column: Int = 0)
+    fun openToolWindowTab(tabId: String)
 }
 
 /**
@@ -95,7 +110,7 @@ fun interface EditorBreakpointListener {
  * Synchronizes gutter breakpoints, stopped execution line highlighting, inline debug variable values,
  * code navigation, and bottom tool window debugger tabs.
  */
-object EditorDebuggerBridge {
+object EditorDebuggerBridge : EditorDebuggerService {
 
     private val editorStates = ConcurrentHashMap<String, WeakReference<EditorState>>()
     private val breakpointsByPath =
@@ -104,20 +119,20 @@ object EditorDebuggerBridge {
 
     private val _breakpointsFlow =
         MutableStateFlow<Map<String, List<EditorBreakpointInfo>>>(emptyMap())
-    val breakpointsFlow: StateFlow<Map<String, List<EditorBreakpointInfo>>> =
+    override val breakpointsFlow: StateFlow<Map<String, List<EditorBreakpointInfo>>> =
         _breakpointsFlow.asStateFlow()
 
     private val _breakpointsVersion = MutableStateFlow(0)
     val breakpointsVersion: StateFlow<Int> = _breakpointsVersion.asStateFlow()
 
     private val _executionPosition = MutableStateFlow<EditorExecutionPosition?>(null)
-    val executionPosition: StateFlow<EditorExecutionPosition?> = _executionPosition.asStateFlow()
+    override val executionPosition: StateFlow<EditorExecutionPosition?> = _executionPosition.asStateFlow()
 
     var activeProject by mutableStateOf<Project?>(null)
     var activeFile by mutableStateOf<File?>(null)
 
-    var isDebugSessionActive by mutableStateOf(false)
-    var isDebugSessionPaused by mutableStateOf(false)
+    override var isDebugSessionActive by mutableStateOf(false)
+    override var isDebugSessionPaused by mutableStateOf(false)
     var debugStatusText by mutableStateOf<String?>(null)
 
     var onOpenToolWindowTab: ((String) -> Unit)? = null
@@ -188,12 +203,12 @@ object EditorDebuggerBridge {
         }
     }
 
-    fun getBreakpoints(file: File): List<EditorBreakpointInfo> {
+    override fun getBreakpoints(file: File): List<EditorBreakpointInfo> {
         val key = canonicalKey(file)
         return breakpointsByPath[key]?.values?.sortedBy { it.line } ?: emptyList()
     }
 
-    fun getAllBreakpoints(project: Project? = null): List<EditorBreakpointInfo> {
+    override fun getAllBreakpoints(project: Project?): List<EditorBreakpointInfo> {
         val rootPath = project?.root?.let { canonicalKey(it) }
         return breakpointsByPath.values
             .flatMap { it.values }
@@ -203,7 +218,7 @@ object EditorDebuggerBridge {
             .sortedWith(compareBy({ it.file.absolutePath }, { it.line }))
     }
 
-    fun toggleBreakpoint(file: File, line: Int): Boolean {
+    override fun toggleBreakpoint(file: File, line: Int): Boolean {
         val key = canonicalKey(file)
         val fileMap = breakpointsByPath.getOrPut(key) { ConcurrentHashMap() }
         val added = if (fileMap.containsKey(line)) {
@@ -219,14 +234,14 @@ object EditorDebuggerBridge {
         return added
     }
 
-    fun setBreakpoint(
+    override fun setBreakpoint(
         file: File,
         line: Int,
         enabled: Boolean,
-        condition: String? = null,
-        hitCondition: String? = null,
-        logMessage: String? = null,
-        verified: Boolean = true
+        condition: String?,
+        hitCondition: String?,
+        logMessage: String?,
+        verified: Boolean
     ) {
         val key = canonicalKey(file)
         val fileMap = breakpointsByPath.getOrPut(key) { ConcurrentHashMap() }
@@ -257,7 +272,7 @@ object EditorDebuggerBridge {
         updateFlowsOnly()
     }
 
-    fun clearAllBreakpoints(project: Project? = null) {
+    override fun clearAllBreakpoints(project: Project?) {
         val rootPath = project?.root?.let { canonicalKey(it) }
         val affectedFiles = mutableListOf<File>()
         for ((key, map) in ArrayList(breakpointsByPath.entries)) {
@@ -276,7 +291,7 @@ object EditorDebuggerBridge {
         updateFlowsOnly()
     }
 
-    fun addBreakpointListener(listener: EditorBreakpointListener): Disposable {
+    override fun addBreakpointListener(listener: EditorBreakpointListener): Disposable {
         if (!breakpointListeners.contains(listener)) {
             breakpointListeners.add(listener)
         }
@@ -285,7 +300,7 @@ object EditorDebuggerBridge {
         }
     }
 
-    fun setExecutionPosition(position: EditorExecutionPosition?, navigateToLine: Boolean = true) {
+    override fun setExecutionPosition(position: EditorExecutionPosition?, navigateToLine: Boolean) {
         val previous = _executionPosition.value
         _executionPosition.value = position
         isDebugSessionPaused = position != null
@@ -319,17 +334,17 @@ object EditorDebuggerBridge {
         }
     }
 
-    fun clearExecutionPosition() {
+    override fun clearExecutionPosition() {
         setExecutionPosition(null, navigateToLine = false)
     }
 
-    fun navigateTo(file: File, line: Int, column: Int = 0) {
+    override fun navigateTo(file: File, line: Int, column: Int) {
         runOnMainThread {
             onNavigateToLocation?.invoke(file, line.coerceAtLeast(0), column.coerceAtLeast(0))
         }
     }
 
-    fun openToolWindowTab(tabId: String) {
+    override fun openToolWindowTab(tabId: String) {
         runOnMainThread {
             onOpenToolWindowTab?.invoke(tabId)
         }

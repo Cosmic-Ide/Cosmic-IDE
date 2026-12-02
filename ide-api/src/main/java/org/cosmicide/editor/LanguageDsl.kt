@@ -7,18 +7,21 @@ package org.cosmicide.editor
 
 import org.cosmicide.core.editor.syntax.textmate.TextMateGrammar
 import org.cosmicide.core.editor.syntax.textmate.TextMateGrammarRegistry
+import org.cosmicide.plugin.api.CompositeDisposable
 import org.cosmicide.plugin.api.Disposable
 import org.cosmicide.plugin.api.PluginContext
 import org.cosmicide.plugin.api.register
 
 /**
  * Contributes a compiled [TextMateGrammar] for syntax highlighting.
+ * Restores any previously registered grammar for the same scope on disposal.
  */
 fun PluginContext.registerTextMateGrammar(
     grammar: TextMateGrammar,
     displayName: String = grammar.scopeName,
     priority: Int = 350
 ): Disposable {
+    val previous = TextMateGrammarRegistry.getGrammarForScope(grammar.scopeName)?.rawGrammar
     TextMateGrammarRegistry.registerGrammar(grammar)
 
     val provider = object : TextMateGrammarProvider {
@@ -28,7 +31,14 @@ fun PluginContext.registerTextMateGrammar(
         override fun getGrammar(): TextMateGrammar = grammar
     }
 
-    return register(EditorExtensionPoints.TEXTMATE_GRAMMAR_PROVIDER, provider, priority)
+    val composite = CompositeDisposable()
+    composite.add(register(EditorExtensionPoints.TEXTMATE_GRAMMAR_PROVIDER, provider, priority))
+    if (previous != null) {
+        composite.onDispose {
+            runCatching { TextMateGrammarRegistry.registerGrammar(previous) }
+        }
+    }
+    return registerDisposable(composite)
 }
 
 /**
@@ -49,17 +59,16 @@ fun PluginContext.registerTextMateGrammar(
         fileExtensions.map { it.lowercase().removePrefix(".") }
     } else emptyList()
 
-    // Dynamically register in TextMateGrammarRegistry
+    var previousGrammar: TextMateGrammar? = null
     runCatching {
-        val grammar = TextMateGrammarRegistry.registerGrammarJson(grammarJson)
-        // If fileExtensions were provided explicitly, register them in registry as well
-        if (extensionsList.isNotEmpty()) {
-            for (ext in extensionsList) {
-                TextMateGrammarRegistry.registerGrammar(
-                    grammar.rawGrammar.copy(fileTypes = grammar.rawGrammar.fileTypes + ext)
-                )
-            }
+        val parsed = org.cosmicide.core.editor.syntax.textmate.TextMateGrammarParser.parse(grammarJson)
+        previousGrammar = TextMateGrammarRegistry.getGrammarForScope(parsed.scopeName)?.rawGrammar
+        val effective = if (extensionsList.isNotEmpty()) {
+            parsed.copy(fileTypes = (parsed.fileTypes + extensionsList).distinct())
+        } else {
+            parsed
         }
+        TextMateGrammarRegistry.registerGrammar(effective)
     }
 
     val provider = object : TextMateGrammarProvider {
@@ -69,7 +78,15 @@ fun PluginContext.registerTextMateGrammar(
         override fun getGrammarJson(): String = grammarJson
     }
 
-    return register(EditorExtensionPoints.TEXTMATE_GRAMMAR_PROVIDER, provider, priority)
+    val composite = CompositeDisposable()
+    composite.add(register(EditorExtensionPoints.TEXTMATE_GRAMMAR_PROVIDER, provider, priority))
+    val prev = previousGrammar
+    if (prev != null) {
+        composite.onDispose {
+            runCatching { TextMateGrammarRegistry.registerGrammar(prev) }
+        }
+    }
+    return registerDisposable(composite)
 }
 
 

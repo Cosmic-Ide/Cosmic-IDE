@@ -263,6 +263,45 @@ fun interface ToolProcessService {
     fun start(request: CommandRequest, redirectErrorStream: Boolean): Process
 }
 
+/**
+ * Interactive terminal launch service allowing plugins to open named PTY sessions
+ * in the editor bottom tool window or full-screen terminal.
+ */
+interface TerminalHostService {
+    fun openTerminal(
+        title: String,
+        workingDirectory: File,
+        command: String? = null,
+        arguments: List<String> = emptyList()
+    ): Boolean
+}
+
+/**
+ * Named launch/run configuration contributed by plugins (e.g., Gradle app, Cargo bin, pytest target).
+ */
+data class RunConfiguration(
+    val id: String,
+    val name: String,
+    val command: String,
+    val workingDirectory: File? = null,
+    val environment: Map<String, String> = emptyMap(),
+    val description: String = "",
+    val supportsDebug: Boolean = false
+) {
+    init {
+        require(id.isNotBlank()) { "Run configuration id must not be blank" }
+        require(name.isNotBlank()) { "Run configuration name must not be blank" }
+        require(command.isNotBlank()) { "Run configuration command must not be blank" }
+    }
+}
+
+/** Contributes discoverable run/launch configurations for matching projects. */
+interface RunConfigurationProvider : ConfigurableExtension {
+    fun supports(project: Project): Boolean
+
+    suspend fun configurations(project: Project): List<RunConfiguration>
+}
+
 object ProjectExtensionPoints {
     @JvmField
     val TYPE_PROVIDER = ExtensionPoint(
@@ -293,6 +332,12 @@ object ProjectExtensionPoints {
         "org.cosmicide.project.taskProvider",
         ProjectTaskProvider::class.java
     )
+
+    @JvmField
+    val RUN_CONFIGURATION_PROVIDER = ExtensionPoint(
+        "org.cosmicide.project.runConfigurationProvider",
+        RunConfigurationProvider::class.java
+    )
 }
 
 object IdeServices {
@@ -306,5 +351,35 @@ object IdeServices {
     val TOOL_PROCESS = ServiceKey(
         "org.cosmicide.ide.toolProcess",
         ToolProcessService::class.java
+    )
+
+    @JvmField
+    val COMMANDS = ServiceKey(
+        "org.cosmicide.ide.commands",
+        org.cosmicide.command.CommandRegistryService::class.java
+    )
+
+    @JvmField
+    val WORKSPACE = ServiceKey(
+        "org.cosmicide.ide.workspace",
+        org.cosmicide.workspace.WorkspaceService::class.java
+    )
+
+    @JvmField
+    val USER_INTERACTION = ServiceKey(
+        "org.cosmicide.ide.userInteraction",
+        org.cosmicide.ui.UserInteractionService::class.java
+    )
+
+    @JvmField
+    val TERMINAL = ServiceKey(
+        "org.cosmicide.ide.terminal",
+        TerminalHostService::class.java
+    )
+
+    @JvmField
+    val DEBUGGER = ServiceKey(
+        "org.cosmicide.ide.debugger",
+        org.cosmicide.editor.EditorDebuggerService::class.java
     )
 }

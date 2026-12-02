@@ -10,6 +10,33 @@ package org.cosmicide.ui
 import org.cosmicide.plugin.api.ExtensionPoint
 
 object UiExtensionPoints {
+    @JvmField
     val SETTINGS_UI = ExtensionPoint("org.cosmicide.ui.settings", SettingsUiProvider::class.java)
+
+    @JvmField
+    val SETTINGS_SCHEMA = ExtensionPoint(
+        "org.cosmicide.ui.settingsSchema",
+        SettingsSchemaProvider::class.java
+    )
+
+    @JvmField
     val PLUGIN_SCREEN = ExtensionPoint("org.cosmicide.ui.screen", PluginScreenProvider::class.java)
+
+    @JvmField
+    val STATUS_BAR_ITEM = ExtensionPoint(
+        "org.cosmicide.ui.statusBarItem",
+        StatusBarItemProvider::class.java
+    )
+
+    @JvmField
+    val TOOL_WINDOW_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.toolWindowProvider",
+        EditorToolWindowProvider::class.java
+    )
+
+    @JvmField
+    val OVERLAY_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.overlayProvider",
+        EditorOverlayProvider::class.java
+    )
 }

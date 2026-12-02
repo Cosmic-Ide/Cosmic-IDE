@@ -87,4 +87,58 @@ object EditorExtensionPoints {
         "org.cosmicide.editor.overlayProvider",
         EditorOverlayProvider::class.java
     )
+
+    @JvmField
+    val SESSION_SUBSCRIBER = ExtensionPoint(
+        "org.cosmicide.editor.sessionSubscriber",
+        EditorSessionSubscriber::class.java
+    )
+
+    @JvmField
+    val CODE_ACTION_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.codeActionProvider",
+        CodeActionProvider::class.java
+    )
+
+    @JvmField
+    val DIAGNOSTIC_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.diagnosticProvider",
+        DiagnosticProvider::class.java
+    )
+
+    @JvmField
+    val GUTTER_DECORATION_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.gutterDecorationProvider",
+        GutterDecorationProvider::class.java
+    )
+
+    @JvmField
+    val INLAY_HINT_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.inlayHintProvider",
+        InlayHintProvider::class.java
+    )
+
+    @JvmField
+    val HOVER_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.hoverProvider",
+        HoverProvider::class.java
+    )
+
+    @JvmField
+    val COMPLETION_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.completionProvider",
+        CompletionProvider::class.java
+    )
+
+    @JvmField
+    val FOLDING_RANGE_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.foldingRangeProvider",
+        FoldingRangeProvider::class.java
+    )
+
+    @JvmField
+    val CUSTOM_EDITOR_TAB_PROVIDER = ExtensionPoint(
+        "org.cosmicide.editor.customEditorTabProvider",
+        CustomEditorTabProvider::class.java
+    )
 }

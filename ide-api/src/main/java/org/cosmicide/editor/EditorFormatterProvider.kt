@@ -31,4 +31,10 @@ interface EditorFormatterProvider : ConfigurableExtension {
     fun supports(request: EditorFormatterRequest): Boolean
 
     fun format(request: EditorFormatterRequest): EditorFormatterResult
+
+    /**
+     * Suspendable formatting hook that allows LSP or external CLI formatters to run without blocking
+     * the UI thread. Defaults to [format] for backward compatibility.
+     */
+    suspend fun formatAsync(request: EditorFormatterRequest): EditorFormatterResult = format(request)
 }

@@ -4,10 +4,10 @@
  */
 package org.cosmicide.plugin.api
 
-/** Initial host contract baselines, independent of app and Maven artifact release versions. */
+/** Host contract baselines, independent of app and Maven artifact release versions. */
 object PluginCompatibility {
-    const val PLUGIN_API_VERSION = "1.0.0"
-    const val IDE_API_VERSION = "1.0.0"
+    const val PLUGIN_API_VERSION = "1.1.0"
+    const val IDE_API_VERSION = "1.1.0"
 
     /** Strict numeric major.minor.patch; no prerelease, build suffix, operators or wildcards. */
     fun parseApiVersion(value: String): ApiVersion {

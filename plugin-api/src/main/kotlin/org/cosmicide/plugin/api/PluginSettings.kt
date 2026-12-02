@@ -19,6 +19,33 @@ interface PluginSettings {
     fun getInt(key: String, default: Int = 0): Int
     fun putInt(key: String, value: Int)
 
+    fun getLong(key: String, default: Long = 0L): Long =
+        getString(key, default.toString()).toLongOrNull() ?: default
+
+    fun putLong(key: String, value: Long) = putString(key, value.toString())
+
+    fun getFloat(key: String, default: Float = 0f): Float =
+        getString(key, default.toString()).toFloatOrNull() ?: default
+
+    fun putFloat(key: String, value: Float) = putString(key, value.toString())
+
+    fun getStringSet(key: String, default: Set<String> = emptySet()): Set<String> {
+        val raw = getString(key, "")
+        return if (raw.isEmpty()) default else raw.split('\u001F').toSet()
+    }
+
+    fun putStringSet(key: String, value: Set<String>) {
+        putString(key, value.joinToString("\u001F"))
+    }
+
+    fun contains(key: String): Boolean = false
+
+    fun remove(key: String) = Unit
+
+    fun clear() = Unit
+
+    fun keys(): Set<String> = emptySet()
+
     fun observeString(key: String, default: String = ""): Flow<String>
     fun observeBoolean(key: String, default: Boolean = false): Flow<Boolean>
     fun observeInt(key: String, default: Int = 0): Flow<Int>

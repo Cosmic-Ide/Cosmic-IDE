@@ -7,11 +7,78 @@
 
 package org.cosmicide.plugin.api
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 fun interface Disposable {
     fun dispose()
 
     companion object {
         @JvmField
         val NONE = Disposable {}
+    }
+}
+
+/**
+ * Scope that tracks child [Disposable] resources and disposes them in reverse registration order.
+ */
+interface DisposableScope {
+    fun add(disposable: Disposable): Disposable
+
+    fun onDispose(cleanup: () -> Unit): Disposable = add(Disposable(cleanup))
+}
+
+/**
+ * Thread-safe composite container for managing multiple [Disposable] registrations as one unit.
+ * Resources added after [dispose] are disposed immediately.
+ */
+class CompositeDisposable : Disposable, DisposableScope {
+    private val lock = Any()
+    private val children = mutableListOf<Disposable>()
+    private val disposed = AtomicBoolean(false)
+
+    val isDisposed: Boolean
+        get() = disposed.get()
+
+    override fun add(disposable: Disposable): Disposable {
+        if (disposable === Disposable.NONE) return disposable
+        val childDisposed = AtomicBoolean(false)
+        val tracked = object : Disposable {
+            override fun dispose() {
+                if (childDisposed.compareAndSet(false, true)) {
+                    synchronized(lock) { children.remove(this) }
+                    disposable.dispose()
+                }
+            }
+        }
+        val disposeImmediately = synchronized(lock) {
+            if (disposed.get()) {
+                true
+            } else {
+                children += tracked
+                false
+            }
+        }
+        if (disposeImmediately) {
+            tracked.dispose()
+        }
+        return tracked
+    }
+
+    override fun dispose() {
+        if (!disposed.compareAndSet(false, true)) return
+        val pending = synchronized(lock) {
+            children.reversed().also { children.clear() }
+        }
+        var firstFailure: Throwable? = null
+        for (child in pending) {
+            runCatching { child.dispose() }.onFailure { error ->
+                if (firstFailure == null) {
+                    firstFailure = error
+                } else {
+                    firstFailure.addSuppressed(error)
+                }
+            }
+        }
+        firstFailure?.let { throw it }
     }
 }

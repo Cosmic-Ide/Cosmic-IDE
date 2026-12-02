@@ -44,6 +44,26 @@ interface PluginManager {
 
     fun unload(pluginId: String)
 
+    /** Enables a discovered/disabled plugin and loads it if possible. */
+    fun enable(pluginId: String): PluginLoadResult {
+        val handle = plugins.firstOrNull { it.descriptor.id == pluginId }
+            ?: throw IllegalArgumentException("Unknown plugin: $pluginId")
+        return load(handle.descriptor)
+    }
+
+    /** Disables a plugin and unloads it if currently active. */
+    fun disable(pluginId: String) {
+        unload(pluginId)
+    }
+
+    /** Cleanly unloads and re-activates a plugin in place. */
+    fun reload(pluginId: String): PluginLoadResult {
+        val handle = plugins.firstOrNull { it.descriptor.id == pluginId }
+            ?: throw IllegalArgumentException("Unknown plugin: $pluginId")
+        unload(pluginId)
+        return load(handle.descriptor)
+    }
+
     companion object {
         @JvmField
         val KEY = ServiceKey("org.cosmicide.plugin.manager", PluginManager::class.java)

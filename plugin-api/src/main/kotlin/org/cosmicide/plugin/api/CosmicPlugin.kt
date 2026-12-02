@@ -36,11 +36,19 @@ data class PluginSetupAction(
 fun plugin(
     id: String,
     setupActions: List<PluginSetupAction> = emptyList(),
+    onDeactivate: () -> Unit = {},
     configure: PluginContext.() -> Unit = {}
-): CosmicPlugin = object : CosmicPlugin {
-    override val setupActions: List<PluginSetupAction> = setupActions
+): CosmicPlugin {
+    require(id.isNotBlank()) { "Plugin id must not be blank" }
+    return object : CosmicPlugin {
+        override val setupActions: List<PluginSetupAction> = setupActions
 
-    override fun activate(context: PluginContext) {
-        context.configure()
+        override fun activate(context: PluginContext) {
+            context.configure()
+        }
+
+        override fun deactivate() {
+            onDeactivate()
+        }
     }
 }

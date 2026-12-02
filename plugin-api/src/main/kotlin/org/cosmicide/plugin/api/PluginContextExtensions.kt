@@ -93,3 +93,22 @@ fun PluginContext.getPlugin(pluginId: String): PluginHandle? {
     val manager = services.get(PluginManager.KEY) ?: return null
     return manager.plugins.firstOrNull { it.descriptor.id == pluginId }
 }
+
+/**
+ * Returns true if this plugin's manifest declares [capability].
+ */
+fun PluginContext.hasCapability(capability: String): Boolean =
+    capability in descriptor.capabilities
+
+/**
+ * Verifies this plugin declared [capability], throwing [MissingPluginCapabilityException] otherwise.
+ */
+fun PluginContext.requireCapability(capability: String) {
+    if (!hasCapability(capability)) {
+        throw MissingPluginCapabilityException(descriptor.id, capability)
+    }
+}
+
+/** Optional host diagnostics service for structured plugin logs and fault records. */
+val PluginContext.diagnostics: PluginDiagnosticsService?
+    get() = services.get(PluginDiagnosticsService.KEY)

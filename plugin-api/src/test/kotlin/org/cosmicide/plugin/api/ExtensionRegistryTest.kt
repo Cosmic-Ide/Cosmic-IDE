@@ -1,5 +1,7 @@
 package org.cosmicide.plugin.api
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,6 +137,28 @@ class ExtensionRegistryTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `observe stays live across empty and repopulated transitions`() = runBlocking {
+        val registry = DefaultExtensionRegistry()
+        val observed = registry.observe(point)
+        assertEquals(emptyList<Handler>(), observed.first())
+
+        val first = registry.register(point, Handler("one"), "owner.a")
+        assertEquals(listOf(Handler("one")), observed.first())
+
+        first.dispose()
+        assertEquals(emptyList<Handler>(), observed.first())
+
+        registry.register(point, Handler("two"), "owner.b")
+        assertEquals(listOf(Handler("two")), observed.first())
+
+        registry.unregisterOwner("owner.b")
+        assertEquals(emptyList<Handler>(), observed.first())
+
+        registry.register(point, Handler("three"), "owner.c")
+        assertEquals(listOf(Handler("three")), observed.first())
     }
 
     private data class Handler(val name: String)

@@ -115,7 +115,6 @@ class DefaultExtensionRegistry : MutableExtensionRegistry, ExtensionRegistryRevi
                     if (bucket.entries.remove(token)) {
                         bucket.invalidate()
                         bucket.updateFlow()
-                        if (bucket.entries.isEmpty()) points.remove(point.id)
                         revision++
                     }
                 }
@@ -125,14 +124,11 @@ class DefaultExtensionRegistry : MutableExtensionRegistry, ExtensionRegistryRevi
 
     override fun unregisterOwner(ownerPluginId: String) = synchronized(lock) {
         var changed = false
-        val iterator = points.values.iterator()
-        while (iterator.hasNext()) {
-            val bucket = iterator.next()
+        for (bucket in points.values) {
             if (bucket.entries.removeAll { it.registration.ownerPluginId == ownerPluginId }) {
                 changed = true
                 bucket.invalidate()
                 bucket.updateFlow()
-                if (bucket.entries.isEmpty()) iterator.remove()
             }
         }
         if (changed) revision++

@@ -73,7 +73,7 @@ Cosmic IDE turns your Android device into a complete development environment. It
 
 - **Autocomplete & Diagnostics**: Real-time error checking, type inspection, signature help, and semantic tokens via Language Server Protocol (LSP).
 - **Modern Jetpack Compose Editor**: Multi-tab editing, sticky scroll, Tree-sitter AST syntax highlighting, code minimap, inline Find & Replace, bracket auto-completion, and custom font support.
-- **Themes & Styling**: Built-in syntax themes (One Dark, Nord, Dracula, Monokai, Solarized) with support for custom TextMate and Tree-sitter grammars.
+- **Themes & Styling**: Built-in syntax themes, user-imported TextMate JSON, `.tmTheme`, and VS Code Color Theme JSON files, plus support for custom TextMate and Tree-sitter grammars.
 - **Side-by-Side Previews**: Live visual previews for Markdown (powered by `:core:markdown`), HTML, and images alongside your source code.
 
 ### Build & Run

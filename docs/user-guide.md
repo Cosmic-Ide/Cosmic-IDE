@@ -53,6 +53,10 @@ The editor workspace consists of four main areas:
 - **Options Menu**: Access Git, Find & Replace, document statistics, line jumping, and code formatting.
 - **Run Button**: Triggers the active project's run command (or Gradle `run` task) in the bottom tool window.
 
+### Editor themes
+
+Open **Settings > Code editor** to choose Auto, a built-in theme, or an imported theme. **Custom color theme** imports a `.tmTheme` XML plist, TextMate JSON, or VS Code Color Theme JSON file; it validates the file, copies it into app-private storage, adds it to **Syntax theme**, and selects it. Use **Remove** on that row to delete the selected imported theme and return to Auto. Imported scope colors also apply to Tree-sitter and LSP semantic highlighting.
+
 ---
 
 ## 4. Building and Running

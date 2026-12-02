@@ -86,7 +86,9 @@ It also:
 - delegates bionic ELF binaries with a `/system/bin/linker` interpreter to the Android linker;
 - fakes UIDs/GIDs in `chown`/`fchown` requests to the app's UID/GID, avoiding failure in the
   sandbox;
-- provides virtual stubs for `chroot`, `eaccess`, `euidaccess`, and `pathconf`;
+- switches the virtual root (`APP_FILES_DIR`, `LD_LIBRARY_PATH`, `PATH`, `SHELL`, and `TMPDIR`)
+  on `chroot`/`SYS_chroot` so `pacman --root` hooks and scriptlets execute inside the target root,
+  and provides wrappers for `eaccess`, `euidaccess`, and `pathconf`;
 - removes glibc preload/library variables before delegating a genuine Android executable.
 
 The last rule is safety-critical: a bionic executable must never receive the glibc preload or be
@@ -122,8 +124,9 @@ the runtime builder, although the current application setup script does not invo
 Android's app seccomp policy traps some newer Linux syscalls. The syscall shim converts those traps
 to `ENOSYS`, allowing callers to use their existing fallback instead of terminating. For example,
 Go retries `faccessat2` with legacy `faccessat`, which avoids Android's blocked `faccessat2` call.
-It emulates `statx` with legacy `fstatat` metadata because systemd uses `statx` to compare
-`/proc/1/root` with `/` when detecting a chroot.
+It emulates `statx` with legacy `fstatat` metadata—including synthesizing `STATX_MNT_ID` per device
+when requested—because systemd v260+ requires `STATX_MNT_ID` during `chase()` path resolution and
+otherwise fails with `-EUNATCH` (`Protocol driver not attached`).
 
 ### `net_shim.c`: mock loopback interface on permission failure
 

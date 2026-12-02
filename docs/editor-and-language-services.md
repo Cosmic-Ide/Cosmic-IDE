@@ -57,6 +57,20 @@ Priority 40  : Base Syntax Highlighting (Tree-sitter AST queries or TextMate gra
 Higher priority spans override overlapping lower priority styles, ensuring diagnostics and compiler
 feedback remain legible over syntax tokens.
 
+### User-provided color themes
+
+**Settings > Code editor > Custom color theme** imports a standard `.tmTheme` XML plist, a TextMate
+JSON theme, or a VS Code Color Theme JSON file (`*.color-theme.json`). VS Code themes are read from
+their `colors`, `tokenColors`, and `semanticTokenColors` sections; JSON comments and trailing commas
+are accepted, and VS Code's `#RRGGBBAA` alpha notation is converted correctly. Relative `tokenColors`
+file references and included themes are not resolved, so import a self-contained JSON file.
+
+Imported files are validated, copied into app-private storage, and selected through **Syntax theme**.
+The parsed colors set the editor background, foreground, gutter, selection, caret, line highlight,
+indent guides, and bracket matching; scope rules drive syntax styles through longest-prefix TextMate
+scope matching. Tree-sitter captures and LSP semantic token types are translated to equivalent
+TextMate scopes before lookup, so imported themes color both AST-based and semantic highlighting.
+
 ### Composable Usage
 
 ```kotlin

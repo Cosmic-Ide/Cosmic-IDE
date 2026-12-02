@@ -12,10 +12,11 @@ Access via **Settings > Code editor**. Controls appearance, typography, and edit
 
 | Option | Key | Description |
 |--------|-----|-------------|
-| **Theme** | `editor_theme` | Selects the syntax color theme (Auto, One Dark, Nord, Dracula, Monokai, Solarized). |
+| **Syntax theme** | `editor_theme` | Selects the editor color theme (Auto, bundled themes, or imported TextMate themes). |
+| **Custom color theme** | `editor_theme` | Imports a `.tmTheme` plist, TextMate JSON, or VS Code Color Theme JSON (`*.color-theme.json`) file into app storage, adds it to the theme list, and selects it. "Remove" clears the currently selected imported theme. |
 | **Font size** | `font_size` | Slider adjusting text size from 4sp to 32sp (default: 8sp). |
 | **Tab size** | `tab_size` | Tab stop width in spaces from 1 to 16 (default: 4). |
-| **Editor font** | `editor_font` | Custom font file loaded via the system file picker. "Use bundled font" resets to default. |
+| **Editor font** | `editor_font` | Custom font file loaded via the system file picker. "Reset" restores the bundled font. |
 
 ### Code Editing Toggles
 

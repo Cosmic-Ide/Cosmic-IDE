@@ -1,5 +1,8 @@
 package org.cosmicide.core.editor.folding
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import org.cosmicide.core.editor.model.TextBuffer
 import org.cosmicide.core.editor.model.TextBufferListener
 import org.cosmicide.core.editor.model.TextChangeEvent
@@ -16,6 +19,10 @@ class FoldingModel(
 
     private val allRegions = ArrayList<FoldRegion>()
     private val listeners = mutableListOf<FoldingModelListener>()
+
+    /** Compose-observable version counter incremented whenever regions or fold states change. */
+    var version by mutableIntStateOf(0)
+        private set
 
     // Top-level active collapsed intervals [startLine, endLine], sorted by startLine
     private val activeCollapsedIntervals = ArrayList<CollapsedInterval>()
@@ -253,6 +260,7 @@ class FoldingModel(
     }
 
     private fun notifyChanged() {
+        version++
         for (listener in listeners) {
             listener.onFoldingChanged()
         }

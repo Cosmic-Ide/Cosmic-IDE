@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,10 +43,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -83,22 +89,34 @@ fun CompletionPopup(
     val viewportWidthDp = with(density) { state.viewportWidth.toDp() }
     val popupWidthDp = if (viewportWidthDp > 420.dp) 380.dp else (viewportWidthDp - 20.dp).coerceAtLeast(240.dp)
     val popupMaxWPx = with(density) { popupWidthDp.toPx() }
-    val popupMaxHPx = with(density) { 300.dp.toPx() }
 
     val textStartX = gutterWidth + with(density) { 8.dp.toPx() }
     val visualLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
-    val cursorY = visualLine * metrics.lineHeight - state.scrollY + metrics.lineHeight + 6f
+    val cursorTopY = visualLine * metrics.lineHeight - state.scrollY
+    val cursorBottomY = cursorTopY + metrics.lineHeight
     val cursorX = textStartX + (state.cursorPosition.column * metrics.charWidth) - state.scrollX
 
     // Mobile layout: clamp horizontally to avoid screen edges
     val clampedX = cursorX.coerceIn(10f, (state.viewportWidth - popupMaxWPx - 10f).coerceAtLeast(10f))
 
-    // Position above or below cursor depending on available vertical space
-    val fitsBelow = cursorY + popupMaxHPx <= state.viewportHeight - 16f
-    val clampedY = if (fitsBelow) {
-        cursorY.coerceAtLeast(8f)
+    val marginPx = with(density) { 8.dp.toPx() }
+    val gapPx = with(density) { 4.dp.toPx() }
+    val spaceBelow = (state.viewportHeight - cursorBottomY - marginPx - gapPx).coerceAtLeast(0f)
+    val spaceAbove = (cursorTopY - marginPx - gapPx).coerceAtLeast(0f)
+    val minComfortBelowPx = with(density) { 140.dp.toPx() }
+    val placeBelow = spaceBelow >= minComfortBelowPx || spaceBelow >= spaceAbove
+
+    val maxAllowedHeightPx = (if (placeBelow) spaceBelow else spaceAbove)
+        .coerceAtMost(with(density) { 240.dp.toPx() })
+        .coerceAtLeast(with(density) { 72.dp.toPx() })
+    val maxAllowedHeightDp = with(density) { maxAllowedHeightPx.toDp() }
+
+    var measuredHeightPx by remember { mutableIntStateOf(0) }
+    val clampedY = if (placeBelow) {
+        (cursorBottomY + gapPx).coerceAtLeast(marginPx)
     } else {
-        (cursorY - metrics.lineHeight - popupMaxHPx - 10f).coerceAtLeast(8f)
+        val effectiveHeightPx = if (measuredHeightPx > 0) measuredHeightPx.toFloat() else maxAllowedHeightPx
+        (cursorTopY - gapPx - effectiveHeightPx).coerceAtLeast(marginPx)
     }
 
     val listState = rememberLazyListState()
@@ -123,7 +141,8 @@ fun CompletionPopup(
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
             modifier = Modifier
                 .width(popupWidthDp)
-                .heightIn(max = 300.dp)
+                .heightIn(max = maxAllowedHeightDp)
+                .onSizeChanged { measuredHeightPx = it.height }
         ) {
             Column {
                 // Mobile-friendly header bar with touchscreen stepping controls
@@ -224,8 +243,15 @@ fun CompletionPopup(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(bottom = 2.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF38BA8),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "⚠️ Deprecated symbol",
+                                    text = "Deprecated symbol",
                                     color = Color(0xFFF38BA8),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold

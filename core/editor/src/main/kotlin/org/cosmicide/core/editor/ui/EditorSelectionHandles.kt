@@ -190,7 +190,7 @@ fun EditorSelectionHandles(
                                     } else if (currentPos.y > state.viewportHeight - edgeThreshold) {
                                         val totalVLines = state.foldingModel.visualLineCount
                                         val totalHeight = totalVLines * metrics.lineHeight
-                                        val overscroll = with(density) { 150.dp.toPx() }
+                                        val overscroll = if (state.isReadOnly) 0f else with(density) { 150.dp.toPx() }
                                         val maxScrollY = max(0f, totalHeight - state.viewportHeight + overscroll)
                                         val scrollSpeed = ((currentPos.y - (state.viewportHeight - edgeThreshold)) * 0.35f).coerceIn(2f, 30f)
                                         state.scrollY = (state.scrollY + scrollSpeed).coerceAtMost(maxScrollY)

@@ -1,7 +1,7 @@
 package org.cosmicide.core.editor.key
 
+import android.content.ClipData
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.text.AnnotatedString
 import org.cosmicide.core.editor.model.TextPosition
 
 object DefaultEditorKeyActions {
@@ -55,7 +55,9 @@ object DefaultEditorKeyActions {
         defaultShortcut = KeyShortcut.ctrl(Key.C),
         execute = { ctx ->
             if (ctx.state.hasSelection && ctx.clipboardManager != null) {
-                ctx.clipboardManager.setText(AnnotatedString(ctx.state.selectedText))
+                ctx.clipboardManager.let {
+                    it.setPrimaryClip(ClipData.newPlainText("Cosmic IDE", ctx.state.selectedText))
+                }
                 true
             } else false
         }
@@ -68,7 +70,9 @@ object DefaultEditorKeyActions {
         isEnabled = { !it.options.readOnly },
         execute = { ctx ->
             if (ctx.state.hasSelection && ctx.clipboardManager != null) {
-                ctx.clipboardManager.setText(AnnotatedString(ctx.state.selectedText))
+                ctx.clipboardManager.let {
+                    it.setPrimaryClip(ClipData.newPlainText("Cosmic IDE", ctx.state.selectedText))
+                }
                 ctx.state.deleteBack()
                 true
             } else false
@@ -82,7 +86,7 @@ object DefaultEditorKeyActions {
         isEnabled = { !it.options.readOnly },
         execute = { ctx ->
             if (ctx.clipboardManager != null) {
-                val text = ctx.clipboardManager.getText()?.text
+                val text = ctx.clipboardManager.primaryClip?.getItemAt(0)?.text?.toString()
                 if (!text.isNullOrEmpty()) {
                     ctx.state.insertText(text)
                     true
@@ -180,6 +184,28 @@ object DefaultEditorKeyActions {
         }
     )
 
+    val ToggleLineComment = EditorKeyAction(
+        id = "editor.toggle_line_comment",
+        name = "Toggle Line Comment",
+        defaultShortcut = KeyShortcut.ctrl(Key.Slash),
+        isEnabled = { !it.options.readOnly },
+        execute = { ctx ->
+            ctx.state.toggleLineComment()
+            true
+        }
+    )
+
+    val Unindent = EditorKeyAction(
+        id = "editor.unindent",
+        name = "Unindent",
+        defaultShortcut = KeyShortcut.shift(Key.Tab),
+        isEnabled = { !it.options.readOnly },
+        execute = { ctx ->
+            ctx.state.unindent(ctx.options.tabSize)
+            true
+        }
+    )
+
     fun allDefaultActions(): List<EditorKeyAction> = listOf(
         SelectAll,
         Undo,
@@ -191,6 +217,8 @@ object DefaultEditorKeyActions {
         DuplicateLine,
         DeleteLine,
         MoveLineUp,
-        MoveLineDown
+        MoveLineDown,
+        ToggleLineComment,
+        Unindent
     )
 }

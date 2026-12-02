@@ -107,11 +107,209 @@ class EditorState(
     }
 
     /**
+     * Inserts [text], applying bracket/quote auto-closing, closing-delimiter overtyping,
+     * and surrounding-selection wrapping when [autoCloseBrackets] is enabled.
+     */
+    fun insertTextWithAutoClose(text: String, autoCloseBrackets: Boolean) {
+        if (!autoCloseBrackets || text.length != 1) {
+            insertText(text)
+            return
+        }
+        val ch = text[0]
+        if (hasSelection) {
+            val closing = org.cosmicide.core.editor.model.BracketMatcher.closingCharFor(ch)
+            if (closing != null) {
+                val norm = selection.normalized
+                val selected = buffer.getText(norm)
+                val wrapped = "$ch$selected$closing"
+                buffer.replace(norm, wrapped)
+                val startOffset = buffer.positionToOffset(norm.start) + 1
+                val endOffset = startOffset + selected.length
+                selection = TextRange(
+                    buffer.offsetToPosition(startOffset),
+                    buffer.offsetToPosition(endOffset)
+                )
+                cursorPosition = selection.end
+                return
+            }
+            insertText(text)
+            return
+        }
+
+        val line = cursorPosition.line.coerceIn(0, (buffer.lineCount - 1).coerceAtLeast(0))
+        val lineText = if (buffer.lineCount > 0) buffer.getLine(line) else ""
+        val col = cursorPosition.column.coerceIn(0, lineText.length)
+        val nextChar = lineText.getOrNull(col)
+        val prevChar = lineText.getOrNull(col - 1)
+
+        // Overtype closing bracket/quote if cursor is immediately before the same character
+        if (org.cosmicide.core.editor.model.BracketMatcher.isOvertypeClosingChar(ch) && nextChar == ch) {
+            setCursor(TextPosition(line, col + 1))
+            return
+        }
+
+        val closing = org.cosmicide.core.editor.model.BracketMatcher.closingCharFor(ch)
+        if (closing != null) {
+            val isQuote = ch == '"' || ch == '\'' || ch == '`'
+            val shouldClose = if (isQuote) {
+                val prevIsWord = prevChar != null && (prevChar.isLetterOrDigit() || prevChar == '_')
+                val nextAllows = nextChar == null || nextChar.isWhitespace() || nextChar in ")]},;:"
+                !prevIsWord && nextAllows
+            } else {
+                nextChar == null || nextChar.isWhitespace() || nextChar in ")]},;:"
+            }
+            if (shouldClose) {
+                buffer.insert(cursorPosition, "$ch$closing")
+                setCursor(TextPosition(line, col + 1))
+                return
+            }
+        }
+
+        insertText(text)
+    }
+
+    /**
+     * Inserts a tab or spaces according to [tabSize] and [useSpaces].
+     * When multiple lines are selected, indents all covered lines.
+     */
+    fun insertTab(tabSize: Int = 4, useSpaces: Boolean = true) {
+        val unit = if (useSpaces) " ".repeat(tabSize.coerceAtLeast(1)) else "\t"
+        if (hasSelection) {
+            val norm = selection.normalized
+            if (norm.start.line != norm.end.line) {
+                for (line in norm.start.line..norm.end.line) {
+                    buffer.insert(TextPosition(line, 0), unit)
+                }
+                selection = TextRange(
+                    TextPosition(norm.start.line, norm.start.column + unit.length),
+                    TextPosition(norm.end.line, norm.end.column + unit.length)
+                )
+                cursorPosition = selection.end
+                return
+            }
+        }
+        insertText(unit)
+    }
+
+    /**
+     * Unindents the current line or all selected lines by one tab or up to [tabSize] leading spaces.
+     */
+    fun unindent(tabSize: Int = 4) {
+        val norm = selection.normalized
+        val startLine = norm.start.line.coerceIn(0, (buffer.lineCount - 1).coerceAtLeast(0))
+        val endLine = norm.end.line.coerceIn(startLine, (buffer.lineCount - 1).coerceAtLeast(0))
+        var firstLineRemoved = 0
+        var lastLineRemoved = 0
+        for (line in startLine..endLine) {
+            val text = buffer.getLine(line)
+            val removeCount = when {
+                text.startsWith("\t") -> 1
+                else -> text.take(tabSize.coerceAtLeast(1)).takeWhile { it == ' ' }.length
+            }
+            if (removeCount > 0) {
+                buffer.delete(TextRange(TextPosition(line, 0), TextPosition(line, removeCount)))
+                if (line == startLine) firstLineRemoved = removeCount
+                if (line == endLine) lastLineRemoved = removeCount
+            }
+        }
+        if (hasSelection) {
+            selection = TextRange(
+                TextPosition(startLine, (norm.start.column - firstLineRemoved).coerceAtLeast(0)),
+                TextPosition(endLine, (norm.end.column - lastLineRemoved).coerceAtLeast(0))
+            )
+            cursorPosition = selection.end
+        } else {
+            setCursor(TextPosition(startLine, (cursorPosition.column - firstLineRemoved).coerceAtLeast(0)))
+        }
+    }
+
+    /**
+     * Toggles a line comment prefix (default `//`) on the cursor line or all selected lines.
+     */
+    fun toggleLineComment(commentPrefix: String = "//") {
+        if (buffer.lineCount == 0) return
+        val hadSelection = hasSelection
+        val norm = selection.normalized
+        val startLine = norm.start.line.coerceIn(0, buffer.lineCount - 1)
+        val endLine = norm.end.line.coerceIn(startLine, buffer.lineCount - 1)
+        val nonBlankLines = (startLine..endLine).filter { buffer.getLine(it).isNotBlank() }
+        if (nonBlankLines.isEmpty()) return
+
+        val allCommented = nonBlankLines.all { buffer.getLine(it).trimStart().startsWith(commentPrefix) }
+        var firstLineDelta = 0
+        var lastLineDelta = 0
+        for (line in nonBlankLines) {
+            val text = buffer.getLine(line)
+            val indentLen = text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            val delta = if (allCommented) {
+                val afterPrefix = indentLen + commentPrefix.length
+                val removeSpace = if (text.getOrNull(afterPrefix) == ' ') 1 else 0
+                val removed = commentPrefix.length + removeSpace
+                buffer.delete(
+                    TextRange(
+                        TextPosition(line, indentLen),
+                        TextPosition(line, afterPrefix + removeSpace)
+                    )
+                )
+                -removed
+            } else {
+                val inserted = "$commentPrefix "
+                buffer.insert(TextPosition(line, indentLen), inserted)
+                inserted.length
+            }
+            if (line == startLine) firstLineDelta = delta
+            if (line == endLine) lastLineDelta = delta
+        }
+        if (hadSelection) {
+            val newStart = buffer.clampPosition(
+                TextPosition(startLine, (norm.start.column + firstLineDelta).coerceAtLeast(0))
+            )
+            val newEnd = buffer.clampPosition(
+                TextPosition(endLine, (norm.end.column + lastLineDelta).coerceAtLeast(0))
+            )
+            selection = TextRange(newStart, newEnd)
+            cursorPosition = newEnd
+        } else {
+            setCursor(
+                buffer.clampPosition(
+                    TextPosition(startLine, (cursorPosition.column + firstLineDelta).coerceAtLeast(0))
+                )
+            )
+        }
+    }
+
+    /**
+     * Highlights in-file search matches via [spanManager] (priority 60/62).
+     */
+    fun setSearchHighlights(matches: List<TextRange>, activeMatch: TextRange? = null) {
+        spanManager.clearSpansWithPriority(SEARCH_MATCH_PRIORITY)
+        spanManager.clearSpansWithPriority(SEARCH_ACTIVE_PRIORITY)
+        val matchStyle = org.cosmicide.core.editor.span.SpanStyle(
+            backgroundColor = androidx.compose.ui.graphics.Color(0x44FFC107)
+        )
+        val activeStyle = org.cosmicide.core.editor.span.SpanStyle(
+            backgroundColor = androidx.compose.ui.graphics.Color(0x99FF9800)
+        )
+        for (range in matches) {
+            if (range == activeMatch) {
+                spanManager.addRangeSpan(range, activeStyle, priority = SEARCH_ACTIVE_PRIORITY)
+            } else {
+                spanManager.addRangeSpan(range, matchStyle, priority = SEARCH_MATCH_PRIORITY)
+            }
+        }
+    }
+
+    fun clearSearchHighlights() {
+        spanManager.clearSpansWithPriority(SEARCH_MATCH_PRIORITY)
+        spanManager.clearSpansWithPriority(SEARCH_ACTIVE_PRIORITY)
+    }
+
+    /**
      * Inserts a newline inheriting the preceding line's indentation level,
      * adding an extra indent level if the line opens a block (e.g. ends with '{', ':', '(', '['),
      * and expanding between opening and closing delimiters (e.g. '{|}' -> '{\n    |\n}').
      */
-    fun insertNewline(tabSize: Int = 4) {
+    fun insertNewline(tabSize: Int = 4, useSpaces: Boolean = true) {
         val curPos = cursorPosition
         val line = curPos.line
         val currentLineText = if (line in 0 until buffer.lineCount) buffer.getLine(line) else ""
@@ -136,7 +334,11 @@ class EditorState(
             found
         }
 
-        val indentUnit = if (baseIndent.contains('\t')) "\t" else " ".repeat(tabSize)
+        val indentUnit = when {
+            baseIndent.contains('\t') -> "\t"
+            !useSpaces -> "\t"
+            else -> " ".repeat(tabSize.coerceAtLeast(1))
+        }
 
         val trimmedPrefix = prefixBeforeCursor.trimEnd()
         val opensBlock = trimmedPrefix.endsWith('{') ||
@@ -170,7 +372,7 @@ class EditorState(
         }
     }
 
-    fun deleteBack() {
+    fun deleteBack(autoCloseBrackets: Boolean = false) {
         if (hasSelection) {
             val target = selection.normalized.start
             buffer.delete(selection)
@@ -180,6 +382,16 @@ class EditorState(
             val col = cursorPosition.column
             val line = cursorPosition.line
             if (col > 0) {
+                if (autoCloseBrackets) {
+                    val lineText = buffer.getLine(line)
+                    if (col < lineText.length &&
+                        org.cosmicide.core.editor.model.BracketMatcher.isEmptyPair(lineText[col - 1], lineText[col])
+                    ) {
+                        buffer.delete(TextRange(TextPosition(line, col - 1), TextPosition(line, col + 1)))
+                        setCursor(TextPosition(line, col - 1))
+                        return
+                    }
+                }
                 val delRange = TextRange(TextPosition(line, col - 1), cursorPosition)
                 buffer.delete(delRange)
                 setCursor(TextPosition(line, col - 1))
@@ -335,9 +547,15 @@ class EditorState(
     fun foldAll() = foldingModel.collapseAll()
     fun unfoldAll() = foldingModel.expandAll()
 
-    fun jumpToLine(line: Int) {
+    fun jumpToLine(line: Int, column: Int = 0) {
         val target = line.coerceIn(0, (buffer.lineCount - 1).coerceAtLeast(0))
-        setCursor(TextPosition(target, 0))
+        val targetCol = column.coerceIn(0, buffer.getLineLength(target))
+        scrollToPosition(TextPosition(target, targetCol), center = true)
+    }
+
+    companion object {
+        const val SEARCH_MATCH_PRIORITY = 60
+        const val SEARCH_ACTIVE_PRIORITY = 62
     }
 
     fun undo() {

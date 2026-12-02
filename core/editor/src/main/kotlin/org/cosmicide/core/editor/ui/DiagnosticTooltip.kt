@@ -9,10 +9,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +48,12 @@ fun DiagnosticTooltip(
 ) {
     val activeDiagnostic = state.diagnosticManager.activeDiagnostic
     var dismissedItem by remember { mutableStateOf<DiagnosticItem?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(activeDiagnostic) {
+        if (activeDiagnostic == null || activeDiagnostic != dismissedItem) {
+            dismissedItem = null
+        }
+    }
 
     val isVisible = activeDiagnostic != null &&
         activeDiagnostic != dismissedItem &&
@@ -120,13 +130,14 @@ fun DiagnosticTooltip(
                         }
                     }
 
-                    Text(
-                        text = "✕",
-                        color = theme.gutterText,
-                        fontSize = 11.sp,
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss",
+                        tint = theme.gutterText,
                         modifier = Modifier
+                            .size(20.dp)
                             .clickable { dismissedItem = activeDiagnostic }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .padding(2.dp)
                     )
                 }
             }

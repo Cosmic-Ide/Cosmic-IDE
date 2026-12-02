@@ -250,8 +250,8 @@ private fun ExtraKeyButton(
     TextButton(
         onClick = onClick,
         modifier = Modifier
-            .height(38.dp)
-            .widthIn(min = 44.dp),
+            .height(48.dp)
+            .widthIn(min = 48.dp),
         colors = if (selected) {
             ButtonDefaults.textButtonColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -292,8 +292,8 @@ private fun RepeatableExtraKeyButton(
         },
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier
-            .height(38.dp)
-            .widthIn(min = 44.dp)
+            .height(48.dp)
+            .widthIn(min = 48.dp)
             .semantics {
                 role = Role.Button
                 onClick {

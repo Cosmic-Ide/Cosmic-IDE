@@ -88,4 +88,22 @@ class LineInlayMapTest {
         assertTrue(manager.hints.isEmpty())
         assertEquals(v0 + 2, manager.version)
     }
+
+    @Test
+    fun testInlayHintSpansPreservedInMap() {
+        val bufToAnn = intArrayOf(0, 1, 2, 3, 11)
+        val annToBuf = intArrayOf(0, 1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4)
+        val spans = listOf(
+            InlayHintSpan(start = 4, end = 10, kind = InlayHintKind.Type)
+        )
+        val map = LineInlayMap(bufToAnn, annToBuf, spans)
+
+        assertEquals(1, map.hintSpans.size)
+        assertEquals(4, map.hintSpans[0].start)
+        assertEquals(10, map.hintSpans[0].end)
+        assertEquals(InlayHintKind.Type, map.hintSpans[0].kind)
+        assertEquals(3, map.toBuffer(4))
+        assertEquals(3, map.toBuffer(9))
+        assertEquals(11, map.toAnnotated(4))
+    }
 }

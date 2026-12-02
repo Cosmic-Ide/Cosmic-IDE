@@ -1,5 +1,7 @@
 package org.cosmicide.core.editor.ui
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.Canvas
@@ -12,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,7 +31,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange as ComposeTextRange
@@ -49,6 +52,7 @@ import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.core.editor.theme.EditorTheme
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /**
@@ -74,11 +78,12 @@ fun CodeEditor(
     val textFieldFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
+    val clipboardManager = LocalContext.current.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val coroutineScope = rememberCoroutineScope()
     var flingJob by remember { mutableStateOf<Job?>(null) }
     var isDraggingSelection by remember { mutableStateOf(false) }
+    var pinchScale by remember(state) { mutableFloatStateOf(1f) }
+    var isPinching by remember(state) { mutableStateOf(false) }
 
     val effectiveSelectionActions =
         remember(selectionActions, options.customSelectionActions, clipboardManager) {
@@ -103,13 +108,30 @@ fun CodeEditor(
     }
 
     renderer.spaceWidthMultiplier = effectiveSpaceWidthMultiplier
+    renderer.useLigatures = options.useLigatures
+
+    val effectiveFontFamily = remember(state.fontFamily, theme.textStyle.fontFamily) {
+        val themeFont = theme.textStyle.fontFamily
+        if (state.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace &&
+            themeFont != null &&
+            themeFont != androidx.compose.ui.text.font.FontFamily.Monospace
+        ) {
+            themeFont
+        } else {
+            state.fontFamily
+        }
+    }
+    if (state.fontFamily != effectiveFontFamily) {
+        state.fontFamily = effectiveFontFamily
+    }
 
     // Dynamically calculate metrics based on state.fontSize, state.fontFamily, theme.text color, line spacing, and space width
-    val activeTextStyle = remember(theme.textStyle, state.fontSize, state.fontFamily, theme.text) {
+    val activeTextStyle = remember(theme.textStyle, state.fontSize, effectiveFontFamily, theme.text, options.useLigatures) {
         theme.textStyle.copy(
             color = theme.text,
             fontSize = state.fontSize,
-            fontFamily = state.fontFamily,
+            fontFamily = effectiveFontFamily,
+            fontFeatureSettings = if (options.useLigatures) null else "liga 0, calt 0",
         )
     }
 
@@ -131,7 +153,11 @@ fun CodeEditor(
     state.lineMetrics = metrics
 
     // Cursor blinking loop
-    LaunchedEffect(state.cursorPosition, state.contentVersion) {
+    LaunchedEffect(state.cursorPosition, state.contentVersion, options.readOnly) {
+        if (options.readOnly) {
+            state.isCursorBlinkingOn = false
+            return@LaunchedEffect
+        }
         state.isCursorBlinkingOn = true
         while (true) {
             delay(500.milliseconds)
@@ -149,6 +175,10 @@ fun CodeEditor(
     val currentRenderer by rememberUpdatedState(renderer)
     val currentDensity by rememberUpdatedState(density)
     val currentOptions by rememberUpdatedState(options)
+    val currentTheme by rememberUpdatedState(theme)
+    val currentLineSpacingMultiplier by rememberUpdatedState(effectiveLineSpacingMultiplier)
+    val currentLineSpacingExtra by rememberUpdatedState(effectiveLineSpacingExtra)
+    val currentSpaceWidthMultiplier by rememberUpdatedState(effectiveSpaceWidthMultiplier)
 
     val gutterWidth = renderer.calculateGutterWidth(
         lineCount = state.buffer.lineCount,
@@ -189,7 +219,10 @@ fun CodeEditor(
         val endOffset = state.buffer.positionToOffset(sel.end)
         val targetRange = ComposeTextRange(startOffset, endOffset)
         if (textFieldValue.selection != targetRange) {
-            textFieldValue = textFieldValue.copy(selection = targetRange)
+            textFieldValue = textFieldValue.copy(
+                selection = targetRange,
+                composition = null
+            )
         }
     }
 
@@ -220,87 +253,73 @@ fun CodeEditor(
             onValueChange = { newValue ->
                 if (options.readOnly) return@BasicTextField
 
-                val oldText = textFieldValue.text
-                val newText = newValue.text
+                val diff = computeTextFieldEditDiff(textFieldValue, newValue)
+                if (diff != null) {
+                    val startPos = state.buffer.offsetToPosition(diff.replaceStart)
+                    val endPos = state.buffer.offsetToPosition(diff.replaceEnd)
 
-                if (oldText != newText) {
-                    val cursorOffset = textFieldValue.selection.start.coerceIn(0, oldText.length)
-                    val delta = newText.length - oldText.length
-
-                    if (delta > 0) {
-                        // Characters inserted
-                        val hasSel = !textFieldValue.selection.collapsed
-                        val replaceStart = if (hasSel) textFieldValue.selection.min.coerceIn(
-                            0,
-                            oldText.length
-                        ) else cursorOffset
-                        val replaceEnd = if (hasSel) textFieldValue.selection.max.coerceIn(
-                            0,
-                            oldText.length
-                        ) else cursorOffset
-                        val insertLen = (replaceEnd - replaceStart) + delta
-                        val insertedEnd =
-                            (replaceStart + insertLen).coerceIn(replaceStart, newText.length)
-                        val insertedText = newText.substring(replaceStart, insertedEnd)
-
-                        val startPos = state.buffer.offsetToPosition(replaceStart)
-                        val endPos = state.buffer.offsetToPosition(replaceEnd)
-
-                        if (insertedText == "\n" || insertedText == "\r\n") {
-                            state.selection = TextRange(startPos, endPos)
-                            state.insertNewline(options.tabSize)
-                            val fullText = state.buffer.getText()
-                            val newCursorOffset =
-                                state.buffer.positionToOffset(state.cursorPosition)
-                            textFieldValue =
-                                TextFieldValue(fullText, ComposeTextRange(newCursorOffset))
-                            state.scrollToCursor(gutterWidth, renderer)
-                        } else {
-                            state.buffer.replace(TextRange(startPos, endPos), insertedText)
-                            val newCursorPos =
-                                state.buffer.offsetToPosition(newValue.selection.start)
-                            state.setCursor(newCursorPos)
-                            state.scrollToCursor(gutterWidth, renderer)
-                            textFieldValue = newValue
-                        }
-                    } else if (delta < 0) {
-                        // Characters deleted
-                        val deleteCount = -delta
-                        val hasSel = !textFieldValue.selection.collapsed
-                        val delStart: Int
-                        val delEnd: Int
-                        if (hasSel) {
-                            delStart = textFieldValue.selection.min.coerceIn(0, oldText.length)
-                            delEnd = textFieldValue.selection.max.coerceIn(0, oldText.length)
-                        } else if (newValue.selection.start < cursorOffset) {
-                            // Backspace
-                            delStart = (cursorOffset - deleteCount).coerceAtLeast(0)
-                            delEnd = cursorOffset
-                        } else {
-                            // Forward Delete
-                            delStart = cursorOffset
-                            delEnd = (cursorOffset + deleteCount).coerceAtMost(oldText.length)
-                        }
-
-                        val startPos = state.buffer.offsetToPosition(delStart)
-                        val endPos = state.buffer.offsetToPosition(delEnd)
-                        state.buffer.delete(TextRange(startPos, endPos))
+                    if (diff.insertedText == "\n" || diff.insertedText == "\r\n") {
+                        state.selection = TextRange(startPos, endPos)
+                        state.cursorPosition = endPos
+                        state.insertNewline(options.tabSize, options.useSpaces)
+                        val fullText = state.buffer.getText()
+                        val newCursorOffset =
+                            state.buffer.positionToOffset(state.cursorPosition)
+                        textFieldValue = TextFieldValue(
+                            text = fullText,
+                            selection = ComposeTextRange(newCursorOffset),
+                            composition = null
+                        )
+                        state.scrollToCursor(gutterWidth, renderer)
+                    } else if (options.autoCloseBrackets && diff.insertedText.length == 1) {
+                        state.selection = TextRange(startPos, endPos)
+                        state.cursorPosition = endPos
+                        state.insertTextWithAutoClose(diff.insertedText, autoCloseBrackets = true)
+                        val fullText = state.buffer.getText()
+                        val selNorm = state.selection.normalized
+                        val sOff = state.buffer.positionToOffset(selNorm.start)
+                        val eOff = state.buffer.positionToOffset(selNorm.end)
+                        textFieldValue = TextFieldValue(
+                            text = fullText,
+                            selection = ComposeTextRange(sOff, eOff),
+                            composition = null
+                        )
+                        state.scrollToCursor(gutterWidth, renderer)
+                    } else if (diff.insertedText.isEmpty() &&
+                        textFieldValue.selection.collapsed &&
+                        diff.replaceEnd - diff.replaceStart == 1 &&
+                        newValue.selection.start < textFieldValue.selection.start &&
+                        options.autoCloseBrackets &&
+                        diff.replaceStart >= 0 &&
+                        diff.replaceEnd < textFieldValue.text.length &&
+                        org.cosmicide.core.editor.model.BracketMatcher.isEmptyPair(
+                            textFieldValue.text[diff.replaceStart],
+                            textFieldValue.text[diff.replaceEnd]
+                        )
+                    ) {
+                        val closeEndPos = state.buffer.offsetToPosition(diff.replaceEnd + 1)
+                        state.buffer.delete(TextRange(startPos, closeEndPos))
+                        state.setCursor(startPos)
+                        val fullText = state.buffer.getText()
+                        val newCursorOffset = state.buffer.positionToOffset(state.cursorPosition)
+                        textFieldValue = TextFieldValue(
+                            text = fullText,
+                            selection = ComposeTextRange(newCursorOffset),
+                            composition = null
+                        )
+                        state.scrollToCursor(gutterWidth, renderer)
                     } else {
-                        // Replacement of equal length
-                        val start = cursorOffset.coerceIn(0, oldText.length)
-                        val end = (start + 1).coerceAtMost(oldText.length)
-                        val replacement =
-                            if (start < newText.length) newText.substring(start, end) else ""
-                        val startPos = state.buffer.offsetToPosition(start)
-                        val endPos = state.buffer.offsetToPosition(end)
-                        state.buffer.replace(TextRange(startPos, endPos), replacement)
+                        if (diff.insertedText.isEmpty()) {
+                            state.buffer.delete(TextRange(startPos, endPos))
+                        } else {
+                            state.buffer.replace(TextRange(startPos, endPos), diff.insertedText)
+                        }
+                        val clampedCursor = newValue.selection.start.coerceIn(0, state.buffer.charCount)
+                        val newCursorPos = state.buffer.offsetToPosition(clampedCursor)
+                        state.setCursor(newCursorPos)
+                        state.scrollToCursor(gutterWidth, renderer)
+                        textFieldValue = newValue
                     }
-
-                    val newCursorPos = state.buffer.offsetToPosition(newValue.selection.start)
-                    state.setCursor(newCursorPos)
-                    state.scrollToCursor(gutterWidth, renderer)
-
-                    textFieldValue = newValue
                 } else if (textFieldValue.selection != newValue.selection) {
                     val newCursorPos = state.buffer.offsetToPosition(newValue.selection.start)
                     val newSelEnd = state.buffer.offsetToPosition(newValue.selection.end)
@@ -316,7 +335,7 @@ fun CodeEditor(
             textStyle = activeTextStyle.copy(color = Color.Transparent),
             cursorBrush = SolidColor(Color.Transparent),
             keyboardOptions = KeyboardOptions(
-                autoCorrectEnabled = true,
+                autoCorrectEnabled = false,
                 keyboardType = KeyboardType.Ascii
             ),
             decorationBox = { }
@@ -369,7 +388,7 @@ fun CodeEditor(
                                 lastValueY = value
                                 val totalVLines = st.foldingModel.visualLineCount
                                 val totalHeight = totalVLines * curMetrics.lineHeight
-                                val overscroll = with(currentDensity) { 200.dp.toPx() }
+                                val overscroll = EditorGestureHandler.bottomOverscrollPx(st, currentDensity)
                                 val maxScrollY =
                                     max(0f, totalHeight - st.viewportHeight + overscroll)
                                 st.scrollY = (st.scrollY + deltaY).coerceIn(0f, maxScrollY)
@@ -391,7 +410,7 @@ fun CodeEditor(
                             ) {
                                 val deltaX = value - lastValueX
                                 lastValueX = value
-                                val overscroll = with(currentDensity) { 200.dp.toPx() }
+                                val overscroll = EditorGestureHandler.horizontalOverscrollPx(st, currentDensity)
                                 val maxScrollX =
                                     max(0f, st.maxContentWidth - st.viewportWidth + overscroll)
                                 st.scrollX = (st.scrollX + deltaX).coerceIn(0f, maxScrollX)
@@ -414,6 +433,10 @@ fun CodeEditor(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(state) {
+                    var pinchBaseFontSize = currentState.fontSize.value
+                    var pinchBaseMetrics = currentState.lineMetrics ?: currentMetrics
+                    var lastPinchCentroid = Offset.Zero
+
                     detectEditorGestures(
                         onDown = {
                             flingJob?.cancel()
@@ -421,10 +444,6 @@ fun CodeEditor(
                         },
                         onTap = { offset ->
                             flingJob?.cancel()
-                            if (!currentOptions.readOnly) {
-                                textFieldFocusRequester.requestFocus()
-                                keyboardController?.show()
-                            }
                             val st = currentState
                             val curMetrics = st.lineMetrics ?: currentMetrics
                             val curGutter = currentRenderer.calculateGutterWidth(
@@ -436,17 +455,23 @@ fun CodeEditor(
                                 hasGutterItems = st.gutterManager.items.isNotEmpty()
                             )
                             val handled = EditorGestureHandler.handleTap(
-                                offset,
-                                st,
-                                curMetrics,
-                                curGutter,
-                                currentRenderer,
-                                currentDensity
+                                offset = offset,
+                                state = st,
+                                metrics = curMetrics,
+                                gutterWidth = curGutter,
+                                renderer = currentRenderer,
+                                density = currentDensity,
+                                enableBreakpoints = currentOptions.enableBreakpoints
                             )
                             if (!handled) {
+                                if (!currentOptions.readOnly) {
+                                    textFieldFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
                                 val charOffset = st.buffer.positionToOffset(st.cursorPosition)
                                 textFieldValue = textFieldValue.copy(
-                                    selection = ComposeTextRange(charOffset, charOffset)
+                                    selection = ComposeTextRange(charOffset, charOffset),
+                                    composition = null
                                 )
                                 st.scrollToCursor(curGutter, currentRenderer)
                             }
@@ -480,11 +505,15 @@ fun CodeEditor(
                             val startOffset = st.buffer.positionToOffset(sel.start)
                             val endOffset = st.buffer.positionToOffset(sel.end)
                             textFieldValue = textFieldValue.copy(
-                                selection = ComposeTextRange(startOffset, endOffset)
+                                selection = ComposeTextRange(startOffset, endOffset),
+                                composition = null
                             )
                         },
                         onLongPress = { offset ->
                             flingJob?.cancel()
+                            if (!currentOptions.readOnly) {
+                                textFieldFocusRequester.requestFocus()
+                            }
                             val st = currentState
                             val curMetrics = st.lineMetrics ?: currentMetrics
                             val curGutter = currentRenderer.calculateGutterWidth(
@@ -510,7 +539,8 @@ fun CodeEditor(
                                 val startOffset = st.buffer.positionToOffset(sel.start)
                                 val endOffset = st.buffer.positionToOffset(sel.end)
                                 textFieldValue = textFieldValue.copy(
-                                    selection = ComposeTextRange(startOffset, endOffset)
+                                    selection = ComposeTextRange(startOffset, endOffset),
+                                    composition = null
                                 )
                                 onLongPress?.invoke(pos)
                             }
@@ -527,32 +557,89 @@ fun CodeEditor(
                             )
                         },
                         onFling = performFling,
-                        onPinchZoom = { zoomFactor, centroid ->
+                        onPinchStart = {
                             flingJob?.cancel()
+                            flingJob = null
                             val st = currentState
-                            val oldSize = st.fontSize.value
-                            val newSize = (oldSize * zoomFactor).coerceIn(8f, 40f)
-                            if (newSize != oldSize) {
-                                st.fontSize = newSize.sp
-                                val scale = newSize / oldSize
-                                val curMetrics = st.lineMetrics ?: currentMetrics
-                                val totalVLines = st.foldingModel.visualLineCount
-                                val totalHeight = totalVLines * curMetrics.lineHeight * scale
-                                val overscroll = with(currentDensity) { 200.dp.toPx() }
-                                val maxScrollY =
-                                    max(0f, totalHeight - st.viewportHeight + overscroll)
-                                st.scrollY =
-                                    ((st.scrollY + centroid.y) * scale - centroid.y).coerceIn(
-                                        0f,
-                                        maxScrollY
-                                    )
+                            pinchBaseFontSize = st.fontSize.value
+                            pinchBaseMetrics = st.lineMetrics ?: currentMetrics
+                            lastPinchCentroid = Offset(st.viewportWidth / 2f, st.viewportHeight / 2f)
+                            pinchScale = 1f
+                            isPinching = true
+                        },
+                        onPinchZoom = { zoomFactor, panDelta, centroid ->
+                            flingJob?.cancel()
+                            lastPinchCentroid = centroid
+                            pinchScale = EditorGestureHandler.handlePinchTransform(
+                                state = currentState,
+                                baseFontSize = pinchBaseFontSize,
+                                currentScale = pinchScale,
+                                zoomFactor = zoomFactor,
+                                panDelta = panDelta,
+                                centroid = centroid,
+                                metrics = pinchBaseMetrics,
+                                density = currentDensity
+                            )
+                        },
+                        onPinchEnd = {
+                            val finalScale = pinchScale
+                            val st = currentState
+                            if (abs(finalScale - 1f) > 0.001f) {
+                                val committedFontSize =
+                                    ((pinchBaseFontSize * finalScale).coerceIn(8f, 40f) * 10f).roundToInt() / 10f
+                                val committedStyle = currentTheme.textStyle.copy(
+                                    color = currentTheme.text,
+                                    fontSize = committedFontSize.sp,
+                                    fontFamily = st.fontFamily,
+                                    fontFeatureSettings = if (currentOptions.useLigatures) null else "liga 0, calt 0",
+                                )
+                                val newMetrics = LineMetrics.measure(
+                                    textMeasurer = textMeasurer,
+                                    textStyle = committedStyle,
+                                    lineSpacingMultiplier = currentLineSpacingMultiplier,
+                                    lineSpacingExtra = currentLineSpacingExtra,
+                                    spaceWidthMultiplier = currentSpaceWidthMultiplier
+                                )
+                                val oldGutter = currentRenderer.calculateGutterWidth(
+                                    lineCount = st.buffer.lineCount,
+                                    metrics = pinchBaseMetrics,
+                                    density = currentDensity,
+                                    showLineNumbers = currentOptions.lineNumbers,
+                                    showFoldingGutter = currentOptions.codeFolding,
+                                    hasGutterItems = st.gutterManager.items.isNotEmpty()
+                                )
+                                val newGutter = currentRenderer.calculateGutterWidth(
+                                    lineCount = st.buffer.lineCount,
+                                    metrics = newMetrics,
+                                    density = currentDensity,
+                                    showLineNumbers = currentOptions.lineNumbers,
+                                    showFoldingGutter = currentOptions.codeFolding,
+                                    hasGutterItems = st.gutterManager.items.isNotEmpty()
+                                )
+                                EditorGestureHandler.commitPinchZoom(
+                                    state = st,
+                                    pinchScale = finalScale,
+                                    anchorCentroid = lastPinchCentroid,
+                                    oldMetrics = pinchBaseMetrics,
+                                    newMetrics = newMetrics,
+                                    oldGutterWidth = oldGutter,
+                                    newGutterWidth = newGutter,
+                                    density = currentDensity
+                                )
+                                st.fontSize = committedFontSize.sp
+                                st.lineMetrics = newMetrics
                             }
+                            pinchScale = 1f
+                            isPinching = false
                         }
                     )
                 }
         ) {
             // Subscribe Canvas draw pass to reactive state changes
+            val activeZoomScale = pinchScale
             state.contentVersion
+            state.spanManager.version
+            state.foldingModel.version
             state.scrollX
             state.scrollY
             state.isCursorBlinkingOn
@@ -568,15 +655,40 @@ fun CodeEditor(
             state.activeExecutionLine
             state.debugInlineValues
 
-            // Calculate max line width for horizontal scrolling
+            // Calculate max line width for horizontal scrolling across initial, visible, and cursor lines
             var maxLen = 0
             val totalLines = state.buffer.lineCount
-            for (i in 0 until minOf(totalLines, 500)) {
+            val initialEnd = minOf(totalLines, 500)
+            for (i in 0 until initialEnd) {
                 val len = state.buffer.getLineLength(i)
                 if (len > maxLen) maxLen = len
             }
+            if (totalLines > 500) {
+                val firstVis = (state.scrollY / metrics.lineHeight).toInt().coerceIn(0, totalLines - 1)
+                val lastVis = ((state.scrollY + (state.viewportHeight / activeZoomScale)) / metrics.lineHeight).toInt()
+                    .coerceIn(firstVis, totalLines - 1)
+                for (v in firstVis..lastVis) {
+                    val p = state.foldingModel.visualToPhysical(v)
+                    if (p in 0 until totalLines) {
+                        val len = state.buffer.getLineLength(p)
+                        if (len > maxLen) maxLen = len
+                    }
+                }
+                val curLine = state.cursorPosition.line
+                if (curLine in 0 until totalLines) {
+                    val len = state.buffer.getLineLength(curLine)
+                    if (len > maxLen) maxLen = len
+                }
+            }
             val maxCharSpan = max(metrics.charWidth, metrics.spaceWidth)
-            state.maxContentWidth = maxLen * maxCharSpan + 100.dp.toPx()
+            val textStartOffset = gutterWidth + 8.dp.toPx()
+            val rightPadding = if (options.readOnly) 24.dp.toPx() else 100.dp.toPx()
+            val computedWidth = textStartOffset + maxLen * maxCharSpan + rightPadding
+            state.maxContentWidth = if (options.readOnly) {
+                computedWidth
+            } else {
+                max(state.maxContentWidth, computedWidth)
+            }
 
             renderer.draw(
                 drawScope = this,
@@ -586,12 +698,18 @@ fun CodeEditor(
                 showLineNumbers = options.lineNumbers,
                 showFoldingGutter = options.codeFolding,
                 showIndentGuides = options.indentGuides,
-                tabSize = options.tabSize
+                tabSize = options.tabSize,
+                showBracketMatching = options.bracketMatching,
+                showScrollbar = options.showScrollbar,
+                showNonPrintable = options.showNonPrintableCharacters,
+                showCursor = !options.readOnly,
+                highlightCurrentLine = !options.readOnly,
+                zoomScale = activeZoomScale
             )
         }
 
         // Draggable Selection Handles (Expand / Collapse Selection Range like EditText)
-        if (state.hasSelection) {
+        if (state.hasSelection && !isPinching) {
             val curMetrics = state.lineMetrics ?: metrics
             EditorSelectionHandles(
                 state = state,
@@ -604,7 +722,8 @@ fun CodeEditor(
                     val sOffset = state.buffer.positionToOffset(updatedRange.normalized.start)
                     val eOffset = state.buffer.positionToOffset(updatedRange.normalized.end)
                     textFieldValue = textFieldValue.copy(
-                        selection = ComposeTextRange(sOffset, eOffset)
+                        selection = ComposeTextRange(sOffset, eOffset),
+                        composition = null
                     )
                 },
                 onDragStateChanged = { isDragging ->
@@ -618,7 +737,8 @@ fun CodeEditor(
                     }
                     val charOffset = state.buffer.positionToOffset(clickPos)
                     textFieldValue = textFieldValue.copy(
-                        selection = ComposeTextRange(charOffset, charOffset)
+                        selection = ComposeTextRange(charOffset, charOffset),
+                        composition = null
                     )
                     val curGutter = currentRenderer.calculateGutterWidth(
                         lineCount = state.buffer.lineCount,
@@ -634,8 +754,8 @@ fun CodeEditor(
             )
         }
 
-        // Contextual Floating Selection Actions Menu (hidden while dragging selection)
-        if (options.showSelectionMenu && state.hasSelection && !isDraggingSelection) {
+        // Contextual Floating Selection Actions Menu (hidden while dragging selection or pinching)
+        if (options.showSelectionMenu && state.hasSelection && !isDraggingSelection && !isPinching) {
             val sel = state.selection.normalized
             val curMetrics = state.lineMetrics ?: metrics
             val selVLine = state.foldingModel.physicalToVisual(sel.start.line)
@@ -671,13 +791,21 @@ fun CodeEditor(
             gutterWidth = gutterWidth
         )
 
-        // Native Diagnostic Tooltip / Banner
+        // Native Diagnostic Tooltip / Banner placed away from the active cursor line
+        val curMetricsForDiag = state.lineMetrics ?: metrics
+        val diagCursorVLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
+        val diagCursorCenterY = diagCursorVLine * curMetricsForDiag.lineHeight - state.scrollY + (curMetricsForDiag.lineHeight / 2f)
+        val diagCursorInUpperHalf = state.viewportHeight <= 0f || diagCursorCenterY < state.viewportHeight / 2f
         DiagnosticTooltip(
             state = state,
             theme = theme,
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = 8.dp, end = 8.dp)
+                .align(if (diagCursorInUpperHalf) Alignment.BottomEnd else Alignment.TopEnd)
+                .padding(
+                    top = if (diagCursorInUpperHalf) 0.dp else 8.dp,
+                    bottom = if (diagCursorInUpperHalf) 8.dp else 0.dp,
+                    end = 8.dp
+                )
         )
     }
 }

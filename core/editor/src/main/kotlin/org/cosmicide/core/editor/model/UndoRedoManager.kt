@@ -1,5 +1,8 @@
 package org.cosmicide.core.editor.model
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.util.ArrayDeque
 
 /**
@@ -16,15 +19,20 @@ class UndoRedoManager(
     private var currentBatch: EditBatch? = null
     private var isApplyingUndoRedo = false
 
+    var canUndo by mutableStateOf(false)
+        private set
+
+    var canRedo by mutableStateOf(false)
+        private set
+
     init {
         buffer.addListener(this)
     }
 
-    val canUndo: Boolean
-        get() = currentBatch != null || undoStack.isNotEmpty()
-
-    val canRedo: Boolean
-        get() = redoStack.isNotEmpty()
+    private fun updateFlags() {
+        canUndo = currentBatch != null || undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
 
     override fun onContentChanged(event: TextChangeEvent) {
         if (isApplyingUndoRedo) return
@@ -43,6 +51,7 @@ class UndoRedoManager(
         }
 
         redoStack.clear()
+        updateFlags()
     }
 
     fun flushBatch() {
@@ -54,6 +63,7 @@ class UndoRedoManager(
             }
         }
         currentBatch = null
+        updateFlags()
     }
 
     /**
@@ -76,6 +86,7 @@ class UndoRedoManager(
             redoStack.addLast(batch)
         } finally {
             isApplyingUndoRedo = false
+            updateFlags()
         }
 
         return batch.cursorBefore
@@ -98,6 +109,7 @@ class UndoRedoManager(
             undoStack.addLast(batch)
         } finally {
             isApplyingUndoRedo = false
+            updateFlags()
         }
 
         return targetPos
@@ -107,6 +119,7 @@ class UndoRedoManager(
         currentBatch = null
         undoStack.clear()
         redoStack.clear()
+        updateFlags()
     }
 
     private class EditBatch(

@@ -1,7 +1,7 @@
 package org.cosmicide.core.editor.ui
 
+import android.content.ClipboardManager
 import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.platform.ClipboardManager
 import org.cosmicide.core.editor.key.EditorKeyContext
 import org.cosmicide.core.editor.state.EditorState
 

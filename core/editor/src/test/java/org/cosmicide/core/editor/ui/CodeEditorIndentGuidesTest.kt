@@ -81,4 +81,19 @@ class CodeEditorIndentGuidesTest {
         // Line 2 is between '}' and 'fun b()' -> 0 spaces (no indent guides at root level)
         assertEquals(0, CodeEditorRenderer.getLineIndentSpaces(buffer, 2, 4))
     }
+
+    @Test
+    fun testIndentSpacesOnEmptyLineAfterIndentedClosingBraceDropsToOuterIndent() {
+        val code = """
+            fun outer() {
+                if (true) {
+                    work()
+                }
+
+            val topLevel = 1
+        """.trimIndent()
+        val buffer = TextBuffer(code)
+        // Line 4 is blank after indented '}' (4 spaces) and before topLevel (0 spaces) -> 0 spaces
+        assertEquals(0, CodeEditorRenderer.getLineIndentSpaces(buffer, 4, 4))
+    }
 }

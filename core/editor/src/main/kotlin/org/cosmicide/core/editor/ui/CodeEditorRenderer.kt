@@ -1,5 +1,6 @@
 package org.cosmicide.core.editor.ui
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle as ComposeSpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -20,6 +22,8 @@ import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.cosmicide.core.editor.inlay.InlayHintKind
+import org.cosmicide.core.editor.inlay.InlayHintSpan
 import org.cosmicide.core.editor.inlay.LineInlayMap
 import org.cosmicide.core.editor.layout.LineMetrics
 import org.cosmicide.core.editor.span.SquiggleStyle
@@ -38,12 +42,16 @@ class CodeEditorRenderer(
     val theme: EditorTheme,
 ) {
     var spaceWidthMultiplier: Float = 1.0f
+    var useLigatures: Boolean = true
     val lineLayoutCache = HashMap<Int, androidx.compose.ui.text.TextLayoutResult>()
     val lineInlayMaps = HashMap<Int, LineInlayMap>()
 
     private var lastContentVersion = -1
+    private var lastSpanVersion = -1
+    private var lastFoldingVersion = -1
     private var lastFontSize: androidx.compose.ui.unit.TextUnit = 0.sp
     private var lastFontFamily: androidx.compose.ui.text.font.FontFamily? = null
+    private var lastUseLigatures = true
     private var lastInlayHintsVersion = -1
     private var lastTheme = theme
 
@@ -64,6 +72,7 @@ class CodeEditorRenderer(
             color = theme.text,
             fontSize = state.fontSize,
             fontFamily = state.fontFamily,
+            fontFeatureSettings = if (useLigatures) null else "liga 0, calt 0",
         )
     }
 
@@ -142,6 +151,9 @@ class CodeEditorRenderer(
             } else {
                 val bufToAnn = IntArray(lineText.length + 1)
                 val annToBuf = ArrayList<Int>(lineText.length + 16)
+                val hintSpans = ArrayList<InlayHintSpan>(hints.size)
+                val innerPadStyle = ComposeSpanStyle(fontSize = (activeTextStyle.fontSize.value * 0.55f).sp)
+                val outerGapStyle = ComposeSpanStyle(fontSize = (activeTextStyle.fontSize.value * 0.35f).sp)
 
                 var lastCol = 0
                 for (hint in hints) {
@@ -156,23 +168,58 @@ class CodeEditorRenderer(
                     }
                     bufToAnn[targetCol] = annToBuf.size
 
-                    val hintLabel = if (hint.paddingLeft && !hint.label.startsWith(" ")) " " + hint.label else hint.label
-                    val finalHintText = if (hint.paddingRight && !hintLabel.endsWith(" ")) hintLabel + " " else hintLabel
-                    val hintStart = length
-                    append(finalHintText)
-                    val hintEnd = length
-                    for (i in hintStart until hintEnd) {
+                    val trimmedLabel = hint.label.trim()
+                    if (trimmedLabel.isEmpty()) continue
+
+                    val needsOuterLeft = hint.paddingLeft || hint.label.startsWith(" ") ||
+                        (targetCol > 0 && !lineText[targetCol - 1].isWhitespace() && lineText[targetCol - 1] !in "([{")
+                    val needsOuterRight = hint.paddingRight || hint.label.endsWith(" ") ||
+                        (targetCol < lineText.length && !lineText[targetCol].isWhitespace() && lineText[targetCol] !in ")]},;:")
+
+                    if (needsOuterLeft) {
+                        val gapStart = length
+                        append(" ")
+                        addStyle(outerGapStyle, gapStart, length)
+                        annToBuf.add(targetCol)
+                    }
+
+                    val pillStart = length
+                    val padLStart = length
+                    append(" ")
+                    addStyle(innerPadStyle, padLStart, length)
+                    annToBuf.add(targetCol)
+
+                    val textStart = length
+                    append(trimmedLabel)
+                    val textEnd = length
+                    for (i in textStart until textEnd) {
                         annToBuf.add(targetCol)
                     }
                     addStyle(
                         style = ComposeSpanStyle(
-                            color = Color(0xFFA6ADC8),
-                            background = theme.currentLineBackground.copy(alpha = 0.9f),
-                            fontSize = (activeTextStyle.fontSize.value * 0.82f).sp
+                            color = theme.text.copy(alpha = 0.88f),
+                            fontSize = (activeTextStyle.fontSize.value * 0.86f).sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            baselineShift = androidx.compose.ui.text.style.BaselineShift(0.04f)
                         ),
-                        start = hintStart,
-                        end = hintEnd
+                        start = textStart,
+                        end = textEnd
                     )
+
+                    val padRStart = length
+                    append(" ")
+                    addStyle(innerPadStyle, padRStart, length)
+                    annToBuf.add(targetCol)
+                    val pillEnd = length
+
+                    hintSpans.add(InlayHintSpan(start = pillStart, end = pillEnd, kind = hint.kind))
+
+                    if (needsOuterRight) {
+                        val gapStart = length
+                        append(" ")
+                        addStyle(outerGapStyle, gapStart, length)
+                        annToBuf.add(targetCol)
+                    }
                 }
 
                 if (lastCol < lineText.length) {
@@ -185,7 +232,7 @@ class CodeEditorRenderer(
                 bufToAnn[lineText.length] = annToBuf.size
                 annToBuf.add(lineText.length)
 
-                lineInlayMaps[pLine] = LineInlayMap(bufToAnn, annToBuf.toIntArray())
+                lineInlayMaps[pLine] = LineInlayMap(bufToAnn, annToBuf.toIntArray(), hintSpans)
 
                 for (span in spans) {
                     val sCol = span.startColumn.coerceIn(0, lineText.length)
@@ -240,7 +287,7 @@ class CodeEditorRenderer(
         val digits = max(1, lineCount.toString().length)
         val textWidth = if (showLineNumbers) digits * metrics.charWidth else 0f
         return with(density) {
-            val itemAreaWidth = if (hasGutterItems) 12.dp.toPx() else 6.dp.toPx()
+            val itemAreaWidth = if (showLineNumbers || hasGutterItems) 12.dp.toPx() else 0f
             val foldIconWidth = if (showFoldingGutter) 12.dp.toPx() else 0f
             val padding = 6.dp.toPx()
             itemAreaWidth + textWidth + foldIconWidth + padding
@@ -255,28 +302,97 @@ class CodeEditorRenderer(
         showLineNumbers: Boolean = true,
         showFoldingGutter: Boolean = true,
         showIndentGuides: Boolean = true,
-        tabSize: Int = 4
+        tabSize: Int = 4,
+        showBracketMatching: Boolean = true,
+        showScrollbar: Boolean = true,
+        showNonPrintable: Boolean = false,
+        showCursor: Boolean = true,
+        highlightCurrentLine: Boolean = true,
+        zoomScale: Float = 1f,
     ) {
-        val width = drawScope.size.width
-        val height = drawScope.size.height
+        val safeScale = zoomScale.coerceAtLeast(0.01f)
+        if (safeScale != 1f) {
+            drawScope.scale(scale = safeScale, pivot = Offset.Zero) {
+                drawContent(
+                    drawScope = this,
+                    width = drawScope.size.width / safeScale,
+                    height = drawScope.size.height / safeScale,
+                    state = state,
+                    metrics = metrics,
+                    gutterWidth = gutterWidth,
+                    showLineNumbers = showLineNumbers,
+                    showFoldingGutter = showFoldingGutter,
+                    showIndentGuides = showIndentGuides,
+                    tabSize = tabSize,
+                    showBracketMatching = showBracketMatching,
+                    showScrollbar = showScrollbar,
+                    showNonPrintable = showNonPrintable,
+                    showCursor = showCursor,
+                    highlightCurrentLine = highlightCurrentLine
+                )
+            }
+        } else {
+            drawContent(
+                drawScope = drawScope,
+                width = drawScope.size.width,
+                height = drawScope.size.height,
+                state = state,
+                metrics = metrics,
+                gutterWidth = gutterWidth,
+                showLineNumbers = showLineNumbers,
+                showFoldingGutter = showFoldingGutter,
+                showIndentGuides = showIndentGuides,
+                tabSize = tabSize,
+                showBracketMatching = showBracketMatching,
+                showScrollbar = showScrollbar,
+                showNonPrintable = showNonPrintable,
+                showCursor = showCursor,
+                highlightCurrentLine = highlightCurrentLine
+            )
+        }
+    }
+
+    private fun drawContent(
+        drawScope: DrawScope,
+        width: Float,
+        height: Float,
+        state: EditorState,
+        metrics: LineMetrics,
+        gutterWidth: Float,
+        showLineNumbers: Boolean,
+        showFoldingGutter: Boolean,
+        showIndentGuides: Boolean,
+        tabSize: Int,
+        showBracketMatching: Boolean,
+        showScrollbar: Boolean,
+        showNonPrintable: Boolean,
+        showCursor: Boolean,
+        highlightCurrentLine: Boolean,
+    ) {
 
         val lineHeight = metrics.lineHeight
         val charWidth = metrics.charWidth
         val scrollY = state.scrollY
         val scrollX = state.scrollX
 
-        // Invalidate layout cache only when document content, font, theme, or hints change
+        // Invalidate layout cache whenever document content, spans, folding, font, theme, or hints change
         if (lastContentVersion != state.contentVersion ||
+            lastSpanVersion != state.spanManager.version ||
+            lastFoldingVersion != state.foldingModel.version ||
             lastFontSize != state.fontSize ||
             lastFontFamily != state.fontFamily ||
+            lastUseLigatures != useLigatures ||
             lastInlayHintsVersion != state.inlayHintManager.version ||
             lastTheme != theme
         ) {
             lineLayoutCache.clear()
             lineInlayMaps.clear()
             lastContentVersion = state.contentVersion
+            lastSpanVersion = state.spanManager.version
+            lastFoldingVersion = state.foldingModel.version
             lastFontSize = state.fontSize
             lastFontFamily = state.fontFamily
+            lastUseLigatures = useLigatures
             lastInlayHintsVersion = state.inlayHintManager.version
             lastTheme = theme
         }
@@ -285,7 +401,7 @@ class CodeEditorRenderer(
         drawScope.drawRect(
             color = theme.background,
             topLeft = Offset.Zero,
-            size = drawScope.size
+            size = Size(width, height)
         )
 
         val totalVisualLines = state.foldingModel.visualLineCount
@@ -300,14 +416,16 @@ class CodeEditorRenderer(
         // 2. Code Area (clipped to right of gutter)
         drawScope.clipRect(left = gutterWidth, top = 0f, right = width, bottom = height) {
             // 2a. Current Line Highlight & Active Debugger Execution Line Highlight
-            val cursorVLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
-            val cursorY = (cursorVLine * lineHeight) - scrollY
-            if (cursorY + lineHeight >= 0 && cursorY <= height) {
-                drawRect(
-                    color = theme.currentLineBackground,
-                    topLeft = Offset(gutterWidth, cursorY),
-                    size = Size(width - gutterWidth, lineHeight)
-                )
+            if (highlightCurrentLine) {
+                val cursorVLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
+                val cursorY = (cursorVLine * lineHeight) - scrollY
+                if (cursorY + lineHeight >= 0 && cursorY <= height) {
+                    drawRect(
+                        color = theme.currentLineBackground,
+                        topLeft = Offset(gutterWidth, cursorY),
+                        size = Size(width - gutterWidth, lineHeight)
+                    )
+                }
             }
 
             val execLine = state.activeExecutionLine
@@ -328,9 +446,12 @@ class CodeEditorRenderer(
                 }
             }
 
-            // 2b. Draw visible lines (selection, text, spans, squiggles)
+            // 2b. Draw visible lines (selection, bracket matches, text, spans, squiggles)
             val sel = state.selection.normalized
             val hasSelection = !sel.isCollapsed
+            val matchedBrackets = if (showBracketMatching && !hasSelection) {
+                org.cosmicide.core.editor.model.BracketMatcher.findMatchingPair(state.buffer, state.cursorPosition)
+            } else null
 
             for (vLine in firstVisibleVLine..lastVisibleVLine) {
                 val pLine = state.foldingModel.visualToPhysical(vLine)
@@ -340,26 +461,52 @@ class CodeEditorRenderer(
                 // 1. Measure and cache line layout
                 val textLayout = getOrCreateLineLayout(pLine, state, activeTextStyle)
 
-                // 2. Indent guides (indicate parent scope levels: 0 until indentLevel)
+                // 1b. Bracket matching highlights
                 val textLayoutLen = textLayout?.layoutInput?.text?.length ?: -1
-                if (showIndentGuides) {
+                if (matchedBrackets != null) {
+                    val (b1, b2) = matchedBrackets
+                    for (bPos in arrayOf(b1, b2)) {
+                        if (bPos.line == pLine && bPos.column in lineText.indices) {
+                            val bAnn = bufferToAnnotatedCol(pLine, bPos.column)
+                            val bEndAnn = bufferToAnnotatedCol(pLine, bPos.column + 1)
+                            val bx1 = if (textLayout != null && bAnn in 0..textLayoutLen) {
+                                textLayout.getHorizontalPosition(bAnn, usePrimaryDirection = true)
+                            } else bPos.column * charWidth
+                            val bx2 = if (textLayout != null && bEndAnn in 0..textLayoutLen) {
+                                textLayout.getHorizontalPosition(bEndAnn, usePrimaryDirection = true)
+                            } else (bPos.column + 1) * charWidth
+                            val rectLeft = textStartX + bx1 - scrollX
+                            val rectWidth = max(charWidth, bx2 - bx1)
+                            drawRect(
+                                color = theme.bracketMatchColor.copy(alpha = 0.45f),
+                                topLeft = Offset(rectLeft, lineY),
+                                size = Size(rectWidth, lineHeight)
+                            )
+                            drawRect(
+                                color = theme.foldChevronColor.copy(alpha = 0.7f),
+                                topLeft = Offset(rectLeft, lineY),
+                                size = Size(rectWidth, lineHeight),
+                                style = Stroke(width = with(drawScope) { 1.dp.toPx() })
+                            )
+                        }
+                    }
+                }
+
+                // 2. Indent guides (consistent across tabs, spaces, and blank lines)
+                if (showIndentGuides && tabSize > 0) {
                     val spaces = getLineIndentSpaces(state.buffer, pLine, tabSize)
                     val indentLevel = spaces / tabSize
-                    for (level in 0 until indentLevel) {
-                        val guideCol = level * tabSize
-                        val guideAnn = bufferToAnnotatedCol(pLine, guideCol)
-                        val colX = if (textLayout != null && guideAnn in 0..textLayoutLen) {
-                            textLayout.getHorizontalPosition(guideAnn, usePrimaryDirection = true)
-                        } else {
-                            guideCol * charWidth
+                    val indentStepPx = tabSize * metrics.spaceWidth
+                    for (level in 1 until indentLevel) {
+                        val guideX = textStartX + (level * indentStepPx) - scrollX
+                        if (guideX > gutterWidth && guideX < width) {
+                            drawLine(
+                                color = theme.indentGuideColor,
+                                start = Offset(guideX, lineY),
+                                end = Offset(guideX, lineY + lineHeight),
+                                strokeWidth = with(drawScope) { 1.dp.toPx() }
+                            )
                         }
-                        val guideX = textStartX + colX - scrollX
-                        drawLine(
-                            color = theme.indentGuideColor,
-                            start = Offset(guideX, lineY),
-                            end = Offset(guideX, lineY + lineHeight),
-                            strokeWidth = with(drawScope) { 1.dp.toPx() }
-                        )
                     }
                 }
 
@@ -401,6 +548,49 @@ class CodeEditorRenderer(
                     }
                 }
 
+                // 2b. Inlay hint rounded container badges
+                val inlayMap = lineInlayMaps[pLine]
+                if (textLayout != null && inlayMap != null && inlayMap.hintSpans.isNotEmpty()) {
+                    val vInset = max(
+                        1f,
+                        ((lineHeight - textLayout.size.height.toFloat()) / 2f) + with(drawScope) { 0.5.dp.toPx() }
+                    ).coerceAtMost(lineHeight * 0.16f)
+                    val pillTop = lineY + vInset
+                    val pillHeight = max(1f, lineHeight - (vInset * 2f))
+                    val cornerRadiusPx = with(drawScope) { 4.dp.toPx() }.coerceAtMost(pillHeight * 0.45f)
+                    val borderWidth = with(drawScope) { 0.75.dp.toPx() }
+
+                    for (hintSpan in inlayMap.hintSpans) {
+                        if (hintSpan.start in 0..textLayoutLen && hintSpan.end in (hintSpan.start + 1)..textLayoutLen) {
+                            val hx1 = textLayout.getHorizontalPosition(hintSpan.start, usePrimaryDirection = true)
+                            val hx2 = textLayout.getHorizontalPosition(hintSpan.end, usePrimaryDirection = true)
+                            val pillLeft = textStartX + hx1 - scrollX
+                            val pillWidth = max(0f, hx2 - hx1)
+                            if (pillWidth > 0f && pillLeft + pillWidth >= gutterWidth && pillLeft <= width) {
+                                val (fillColor, borderColor) = when (hintSpan.kind) {
+                                    InlayHintKind.Type -> theme.foldChevronColor.copy(alpha = 0.16f) to
+                                        theme.foldChevronColor.copy(alpha = 0.40f)
+                                    InlayHintKind.Parameter, InlayHintKind.Other -> theme.gutterText.copy(alpha = 0.24f) to
+                                        theme.gutterText.copy(alpha = 0.45f)
+                                }
+                                drawRoundRect(
+                                    color = fillColor,
+                                    topLeft = Offset(pillLeft, pillTop),
+                                    size = Size(pillWidth, pillHeight),
+                                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+                                )
+                                drawRoundRect(
+                                    color = borderColor,
+                                    topLeft = Offset(pillLeft, pillTop),
+                                    size = Size(pillWidth, pillHeight),
+                                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                    style = Stroke(width = borderWidth)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 3. Draw styled text (vertically centered in line slot)
                 if (textLayout != null) {
                     val textY = lineY + (lineHeight - textLayout.size.height.toFloat()) / 2f
@@ -408,6 +598,40 @@ class CodeEditorRenderer(
                         textLayoutResult = textLayout,
                         topLeft = Offset(textStartX - scrollX, textY)
                     )
+                }
+
+                // 3a. Non-printable whitespace markers (space dots & tab arrows)
+                if (showNonPrintable && lineText.isNotEmpty()) {
+                    val markerColor = theme.gutterText.copy(alpha = 0.45f)
+                    val dotRadius = with(drawScope) { 1.1.dp.toPx() }
+                    val midY = lineY + lineHeight / 2f
+                    for (col in lineText.indices) {
+                        val ch = lineText[col]
+                        if (ch == ' ' || ch == '\t') {
+                            val ann = bufferToAnnotatedCol(pLine, col)
+                            val cx = textStartX + (if (textLayout != null && ann in 0..textLayoutLen) {
+                                textLayout.getHorizontalPosition(ann, usePrimaryDirection = true)
+                            } else {
+                                col * charWidth
+                            }) - scrollX
+                            if (cx + charWidth < gutterWidth || cx > width) continue
+                            if (ch == ' ') {
+                                drawCircle(
+                                    color = markerColor,
+                                    radius = dotRadius,
+                                    center = Offset(cx + charWidth * 0.5f, midY)
+                                )
+                            } else {
+                                val arrowEnd = cx + charWidth * 0.8f
+                                drawLine(
+                                    color = markerColor,
+                                    start = Offset(cx + 2f, midY),
+                                    end = Offset(arrowEnd, midY),
+                                    strokeWidth = with(drawScope) { 1.dp.toPx() }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 3b. Draw inline debugger variable values at the end of the line
@@ -521,7 +745,7 @@ class CodeEditorRenderer(
             }
 
             // 2c. Caret / Cursor
-            if (state.isCursorBlinkingOn) {
+            if (showCursor && state.isCursorBlinkingOn) {
                 val curPLine = state.cursorPosition.line
                 val curVLine = state.foldingModel.physicalToVisual(curPLine)
                 val curY = curVLine * lineHeight - scrollY
@@ -568,13 +792,13 @@ class CodeEditorRenderer(
                 )
 
                 val hasItems = state.gutterManager.items.isNotEmpty()
-                val itemAreaWidth = with(drawScope) { if (hasItems) 12.dp.toPx() else 6.dp.toPx() }
+                val itemAreaWidth = with(drawScope) { if (showLineNumbers || hasItems) 12.dp.toPx() else 0f }
                 val foldIconAreaWidth = with(drawScope) { if (showFoldingGutter) 12.dp.toPx() else 0f }
 
                 for (vLine in firstVisibleVLine..lastVisibleVLine) {
                     val pLine = state.foldingModel.visualToPhysical(vLine)
                     val lineY = vLine * lineHeight - scrollY
-                    val isCurrent = (pLine == state.cursorPosition.line)
+                    val isCurrent = highlightCurrentLine && (pLine == state.cursorPosition.line)
 
                     // 3a. Gutter Items (breakpoints, bookmarks, custom indicators)
                     val items = state.gutterManager.getItemsForLine(pLine)
@@ -652,6 +876,27 @@ class CodeEditorRenderer(
                 }
             }
         }
+
+        // 4. Vertical Scrollbar Thumb
+        if (showScrollbar) {
+            val totalHeight = totalVisualLines * lineHeight
+            if (totalHeight > height && height > 0f) {
+                val trackPadding = with(drawScope) { 3.dp.toPx() }
+                val thumbWidth = with(drawScope) { 4.dp.toPx() }
+                val minThumbHeight = with(drawScope) { 28.dp.toPx() }
+                val visibleRatio = (height / totalHeight).coerceIn(0.05f, 1f)
+                val thumbHeight = max(minThumbHeight, height * visibleRatio)
+                val maxScroll = max(1f, totalHeight - height)
+                val scrollFraction = (scrollY / maxScroll).coerceIn(0f, 1f)
+                val thumbTop = scrollFraction * (height - thumbHeight)
+                drawScope.drawRoundRect(
+                    color = theme.gutterText.copy(alpha = 0.45f),
+                    topLeft = Offset(width - thumbWidth - trackPadding, thumbTop),
+                    size = Size(thumbWidth, thumbHeight),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f, thumbWidth / 2f)
+                )
+            }
+        }
     }
 
     companion object {
@@ -682,6 +927,7 @@ class CodeEditorRenderer(
         // Empty or purely whitespace line: infer indent from surrounding non-blank lines
         var prevSpaces = -1
         var prevOpensBlock = false
+        var prevClosesBlock = false
         for (p in (line - 1) downTo 0) {
             val prevText = buffer.getLine(p)
             val trimmed = prevText.trim()
@@ -695,14 +941,17 @@ class CodeEditorRenderer(
                 prevSpaces = s
                 prevOpensBlock = trimmed.endsWith('{') || trimmed.endsWith(':') ||
                         trimmed.endsWith('(') || trimmed.endsWith('[')
+                prevClosesBlock = trimmed.endsWith('}')
                 break
             }
         }
 
         var nextSpaces = -1
+        var nextClosesBlock = false
         for (n in (line + 1) until buffer.lineCount) {
             val nextText = buffer.getLine(n)
-            if (nextText.isNotBlank()) {
+            val trimmed = nextText.trim()
+            if (trimmed.isNotEmpty()) {
                 var s = 0
                 for (ch in nextText) {
                     if (ch == ' ') s++
@@ -710,20 +959,25 @@ class CodeEditorRenderer(
                     else break
                 }
                 nextSpaces = s
+                nextClosesBlock = trimmed.startsWith('}')
                 break
             }
         }
 
         return when {
             prevSpaces >= 0 && nextSpaces >= 0 -> {
-                val base = max(prevSpaces, nextSpaces)
+                val base = if (prevClosesBlock && !nextClosesBlock) {
+                    minOf(prevSpaces, nextSpaces)
+                } else {
+                    max(prevSpaces, nextSpaces)
+                }
                 if (prevOpensBlock && prevSpaces == nextSpaces) {
                     prevSpaces + tabSize
                 } else {
                     base
                 }
             }
-            prevSpaces >= 0 -> if (prevOpensBlock) prevSpaces + tabSize else prevSpaces
+            prevSpaces >= 0 -> if (prevOpensBlock) prevSpaces + tabSize else if (prevClosesBlock) (prevSpaces - tabSize).coerceAtLeast(0) else prevSpaces
             nextSpaces >= 0 -> nextSpaces
             else -> 0
         }

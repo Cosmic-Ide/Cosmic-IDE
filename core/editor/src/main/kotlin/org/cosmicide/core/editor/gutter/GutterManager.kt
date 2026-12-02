@@ -187,7 +187,7 @@ class GutterManager(private val buffer: TextBuffer) {
             line = line,
             iconColor = color,
             customDraw = { bounds ->
-                val radius = bounds.width * 0.32f
+                val radius = minOf(bounds.width, bounds.height) * 0.34f
                 if (verified) {
                     drawCircle(
                         color = color,

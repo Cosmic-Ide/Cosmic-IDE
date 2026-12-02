@@ -37,7 +37,8 @@ class TreeSitterHighlighter(
     val language: TreeSitterLanguage,
     var theme: EditorTheme,
     val priority: Int = 45,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
 ) : TextBufferListener, AutoCloseable {
 
     private val scope = CoroutineScope(dispatcher + SupervisorJob())
@@ -65,24 +66,24 @@ class TreeSitterHighlighter(
     override fun onContentChanged(event: TextChangeEvent) {
         val oldTree = currentTree
         if (oldTree != null) {
-            val startOffset = state.buffer.positionToOffset(event.oldRange.start)
-            val oldEndOffset = state.buffer.positionToOffset(event.oldRange.end)
-            val newEndOffset = state.buffer.positionToOffset(event.newRange.end)
+            val startPos = event.oldRange.start
+            val startByte = computeUtf8ByteOffset(state.buffer, startPos.line, startPos.column)
+            val oldTextBytes = event.oldText.toByteArray(Charsets.UTF_8).size
+            val newTextBytes = event.newText.toByteArray(Charsets.UTF_8).size
+            val oldEndByte = startByte + oldTextBytes
+            val newEndByte = startByte + newTextBytes
 
-            val startPoint =
-                Point(event.oldRange.start.line.toUInt(), event.oldRange.start.column.toUInt())
-            val oldEndPoint =
-                Point(event.oldRange.end.line.toUInt(), event.oldRange.end.column.toUInt())
-            val newEndPoint =
-                Point(event.newRange.end.line.toUInt(), event.newRange.end.column.toUInt())
+            val startColBytes = utf8ByteColumn(state.buffer, startPos.line, startPos.column)
+            val oldEndColBytes = utf8EndColumnBytes(startColBytes, event.oldText)
+            val newEndColBytes = utf8EndColumnBytes(startColBytes, event.newText)
 
             val edit = InputEdit(
-                startByte = startOffset.toUInt(),
-                oldEndByte = oldEndOffset.toUInt(),
-                newEndByte = newEndOffset.toUInt(),
-                startPoint = startPoint,
-                oldEndPoint = oldEndPoint,
-                newEndPoint = newEndPoint
+                startByte = startByte.toUInt(),
+                oldEndByte = oldEndByte.toUInt(),
+                newEndByte = newEndByte.toUInt(),
+                startPoint = Point(startPos.line.toUInt(), startColBytes.toUInt()),
+                oldEndPoint = Point(event.oldRange.end.line.toUInt(), oldEndColBytes.toUInt()),
+                newEndPoint = Point(event.newRange.end.line.toUInt(), newEndColBytes.toUInt())
             )
 
             runCatching {
@@ -117,6 +118,7 @@ class TreeSitterHighlighter(
     private suspend fun highlightTree(tree: Tree) = withContext(dispatcher) {
         val query = language.query
         val spansByLine = HashMap<Int, MutableList<Span>>()
+        val lineCount = state.buffer.lineCount
 
         runCatching {
             val cursor = query(tree.rootNode)
@@ -131,10 +133,12 @@ class TreeSitterHighlighter(
 
                         val startLine = startP.row.toInt()
                         val endLine = endP.row.toInt()
+                        if (startLine !in 0 until lineCount || endLine !in 0 until lineCount) continue
 
                         if (startLine == endLine) {
-                            val startCol = startP.column.toInt()
-                            val endCol = endP.column.toInt()
+                            val lineText = state.buffer.getLine(startLine)
+                            val startCol = utf8ByteColToCharCol(lineText, startP.column.toInt())
+                            val endCol = utf8ByteColToCharCol(lineText, endP.column.toInt())
                             if (endCol > startCol) {
                                 spansByLine.getOrPut(startLine) { mutableListOf() }
                                     .add(Span(startCol, endCol, style, priority))
@@ -142,11 +146,14 @@ class TreeSitterHighlighter(
                         } else {
                             // Multi-line syntax elements (multi-line strings, block comments, docstrings)
                             for (line in startLine..endLine) {
-                                val lineLen = state.buffer.getLineLength(line)
-                                val sCol = if (line == startLine) startP.column.toInt()
-                                    .coerceIn(0, lineLen) else 0
-                                val eCol = if (line == endLine) endP.column.toInt()
-                                    .coerceIn(0, lineLen) else lineLen
+                                val lineText = state.buffer.getLine(line)
+                                val lineLen = lineText.length
+                                val sCol = if (line == startLine) {
+                                    utf8ByteColToCharCol(lineText, startP.column.toInt())
+                                } else 0
+                                val eCol = if (line == endLine) {
+                                    utf8ByteColToCharCol(lineText, endP.column.toInt())
+                                } else lineLen
                                 if (eCol > sCol) {
                                     spansByLine.getOrPut(line) { mutableListOf() }
                                         .add(Span(sCol, eCol, style, priority))
@@ -158,8 +165,70 @@ class TreeSitterHighlighter(
             }
         }
 
-        // Apply spans to line-bucketed SpanManager
-        state.spanManager.setPrioritySpans(priority, spansByLine)
+        // Apply spans to line-bucketed SpanManager on the main thread to avoid UI draw races
+        withContext(mainDispatcher) {
+            state.spanManager.setPrioritySpans(priority, spansByLine)
+        }
+    }
+
+    companion object {
+        internal fun computeUtf8ByteOffset(
+            buffer: org.cosmicide.core.editor.model.TextBuffer,
+            targetLine: Int,
+            targetCol: Int
+        ): Int {
+            val clampedLine = targetLine.coerceIn(0, (buffer.lineCount - 1).coerceAtLeast(0))
+            var bytes = 0
+            for (line in 0 until clampedLine) {
+                bytes += buffer.getLine(line).toByteArray(Charsets.UTF_8).size + 1 // +1 for '\n'
+            }
+            if (buffer.lineCount > 0) {
+                val lineText = buffer.getLine(clampedLine)
+                val col = targetCol.coerceIn(0, lineText.length)
+                bytes += lineText.substring(0, col).toByteArray(Charsets.UTF_8).size
+            }
+            return bytes
+        }
+
+        internal fun utf8ByteColumn(
+            buffer: org.cosmicide.core.editor.model.TextBuffer,
+            line: Int,
+            charCol: Int
+        ): Int {
+            if (line !in 0 until buffer.lineCount) return 0
+            val lineText = buffer.getLine(line)
+            val clamped = charCol.coerceIn(0, lineText.length)
+            return lineText.substring(0, clamped).toByteArray(Charsets.UTF_8).size
+        }
+
+        internal fun utf8EndColumnBytes(startColBytes: Int, text: String): Int {
+            val lastNewline = text.lastIndexOf('\n')
+            return if (lastNewline < 0) {
+                startColBytes + text.toByteArray(Charsets.UTF_8).size
+            } else {
+                text.substring(lastNewline + 1).toByteArray(Charsets.UTF_8).size
+            }
+        }
+
+        internal fun utf8ByteColToCharCol(lineText: String, byteCol: Int): Int {
+            if (byteCol <= 0 || lineText.isEmpty()) return 0
+            var bytesSoFar = 0
+            var i = 0
+            val len = lineText.length
+            while (i < len && bytesSoFar < byteCol) {
+                val cp = Character.codePointAt(lineText, i)
+                val charCount = Character.charCount(cp)
+                val utf8Len = when {
+                    cp <= 0x7F -> 1
+                    cp <= 0x7FF -> 2
+                    cp <= 0xFFFF -> 3
+                    else -> 4
+                }
+                bytesSoFar += utf8Len
+                i += charCount
+            }
+            return i.coerceIn(0, len)
+        }
     }
 
     /**

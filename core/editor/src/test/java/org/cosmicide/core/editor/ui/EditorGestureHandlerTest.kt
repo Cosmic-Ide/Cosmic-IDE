@@ -6,6 +6,8 @@ import org.cosmicide.core.editor.model.TextBuffer
 import org.cosmicide.core.editor.model.TextPosition
 import org.cosmicide.core.editor.state.EditorState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorGestureHandlerTest {
@@ -122,5 +124,231 @@ class EditorGestureHandlerTest {
         assertEquals(1.0f, options.lineSpacingMultiplier, 0.001f)
         assertEquals(0f, options.lineSpacingExtra, 0.001f)
         assertEquals(1.0f, options.spaceWidthMultiplier, 0.001f)
+        assertTrue(options.enableBreakpoints)
+    }
+
+    @Test
+    fun testGutterTapRespectsEnableBreakpointsFlag() {
+        val buffer = TextBuffer("line 0\nline 1\nline 2")
+        val state = EditorState(buffer)
+
+        // When enableBreakpoints = false, tapping gutter is handled without adding a breakpoint
+        val handledDisabled = EditorGestureHandler.handleTap(
+            offset = Offset(10f, 25f),
+            state = state,
+            metrics = metrics,
+            gutterWidth = 40f,
+            enableBreakpoints = false
+        )
+        assertTrue(handledDisabled)
+        assertFalse(state.gutterManager.hasBreakpointAt(1))
+
+        // When enableBreakpoints = true, tapping gutter toggles breakpoint at line 1
+        val handledEnabled = EditorGestureHandler.handleTap(
+            offset = Offset(10f, 25f),
+            state = state,
+            metrics = metrics,
+            gutterWidth = 40f,
+            enableBreakpoints = true
+        )
+        assertTrue(handledEnabled)
+        assertTrue(state.gutterManager.hasBreakpointAt(1))
+    }
+
+    @Test
+    fun testPinchTransformPreservesDocumentPointUnderCentroid() {
+        val buffer = TextBuffer((0..500).joinToString("\n") { "val line_$it = $it // sample code line" })
+        val state = EditorState(buffer)
+        state.viewportWidth = 800f
+        state.viewportHeight = 1200f
+        state.maxContentWidth = 2000f
+        state.scrollX = 180f
+        state.scrollY = 1400f
+
+        val centroid = Offset(200f, 300f)
+        val baseFontSize = 14f
+        val docXBefore = state.scrollX + centroid.x
+        val docYBefore = state.scrollY + centroid.y
+
+        val scale1 = EditorGestureHandler.handlePinchTransform(
+            state = state,
+            baseFontSize = baseFontSize,
+            currentScale = 1f,
+            zoomFactor = 1.5f,
+            panDelta = Offset.Zero,
+            centroid = centroid,
+            metrics = metrics
+        )
+        assertEquals(1.5f, scale1, 0.0001f)
+        assertEquals(docXBefore, state.scrollX + centroid.x / scale1, 0.01f)
+        assertEquals(docYBefore, state.scrollY + centroid.y / scale1, 0.01f)
+
+        val scale2 = EditorGestureHandler.handlePinchTransform(
+            state = state,
+            baseFontSize = baseFontSize,
+            currentScale = scale1,
+            zoomFactor = 0.8f,
+            panDelta = Offset.Zero,
+            centroid = centroid,
+            metrics = metrics
+        )
+        assertEquals(1.2f, scale2, 0.0001f)
+        assertEquals(docXBefore, state.scrollX + centroid.x / scale2, 0.01f)
+        assertEquals(docYBefore, state.scrollY + centroid.y / scale2, 0.01f)
+    }
+
+    @Test
+    fun testPinchTransformSimultaneousZoomAndPan() {
+        val buffer = TextBuffer((0..500).joinToString("\n") { "val line_$it = $it // sample code line" })
+        val state = EditorState(buffer)
+        state.viewportWidth = 800f
+        state.viewportHeight = 1200f
+        state.maxContentWidth = 2000f
+        state.scrollX = 240f
+        state.scrollY = 1000f
+
+        val prevCentroid = Offset(250f, 350f)
+        val panDelta = Offset(30f, -40f)
+        val newCentroid = prevCentroid + panDelta
+        val docXAnchor = state.scrollX + prevCentroid.x
+        val docYAnchor = state.scrollY + prevCentroid.y
+
+        val newScale = EditorGestureHandler.handlePinchTransform(
+            state = state,
+            baseFontSize = 14f,
+            currentScale = 1f,
+            zoomFactor = 1.25f,
+            panDelta = panDelta,
+            centroid = newCentroid,
+            metrics = metrics
+        )
+        assertEquals(1.25f, newScale, 0.0001f)
+        assertEquals(docXAnchor, state.scrollX + newCentroid.x / newScale, 0.01f)
+        assertEquals(docYAnchor, state.scrollY + newCentroid.y / newScale, 0.01f)
+    }
+
+    @Test
+    fun testPinchTransformClampsScaleToFontSizeBounds() {
+        val buffer = TextBuffer((0..500).joinToString("\n") { "line $it" })
+        val state = EditorState(buffer)
+        state.viewportWidth = 800f
+        state.viewportHeight = 1200f
+        state.maxContentWidth = 2000f
+
+        val baseFontSize = 14f
+        val maxScale = EditorGestureHandler.handlePinchTransform(
+            state = state,
+            baseFontSize = baseFontSize,
+            currentScale = 1f,
+            zoomFactor = 10f,
+            panDelta = Offset.Zero,
+            centroid = Offset(100f, 100f),
+            metrics = metrics
+        )
+        assertEquals(40f / baseFontSize, maxScale, 0.0001f)
+
+        val minScale = EditorGestureHandler.handlePinchTransform(
+            state = state,
+            baseFontSize = baseFontSize,
+            currentScale = maxScale,
+            zoomFactor = 0.01f,
+            panDelta = Offset.Zero,
+            centroid = Offset(100f, 100f),
+            metrics = metrics
+        )
+        assertEquals(8f / baseFontSize, minScale, 0.0001f)
+    }
+
+    @Test
+    fun testCommitPinchZoomPreservesVisualLineAcrossQuantizedLineHeight() {
+        val buffer = TextBuffer((0..500).joinToString("\n") { "val item_$it = \"value\"" })
+        val state = EditorState(buffer)
+        state.viewportWidth = 800f
+        state.viewportHeight = 1200f
+        state.maxContentWidth = 2000f
+        state.scrollX = 200f
+        state.scrollY = 1200f
+
+        val pinchScale = 1.37f
+        val centroid = Offset(260f, 340f)
+        val oldMetrics = LineMetrics(charWidth = 10f, lineHeight = 20f, baseline = 15f)
+        // Simulate integer FontMetricsInt rounding + lineSpacingExtra so newMetrics != oldMetrics * pinchScale
+        val newMetrics = LineMetrics(charWidth = 13.5f, lineHeight = 29f, baseline = 22f)
+        val oldGutter = 40f
+        val newGutter = 52f
+        val textGap = 8f // Density(1f): 8.dp == 8f
+
+        val anchorVisualLineBefore = (state.scrollY + centroid.y / pinchScale) / oldMetrics.lineHeight
+        val anchorCharBefore = (state.scrollX + centroid.x / pinchScale - (oldGutter + textGap)) / oldMetrics.charWidth
+
+        EditorGestureHandler.commitPinchZoom(
+            state = state,
+            pinchScale = pinchScale,
+            anchorCentroid = centroid,
+            oldMetrics = oldMetrics,
+            newMetrics = newMetrics,
+            oldGutterWidth = oldGutter,
+            newGutterWidth = newGutter
+        )
+
+        val anchorVisualLineAfter = (state.scrollY + centroid.y) / newMetrics.lineHeight
+        val anchorCharAfter = (state.scrollX + centroid.x - (newGutter + textGap)) / newMetrics.charWidth
+
+        assertEquals(anchorVisualLineBefore, anchorVisualLineAfter, 0.001f)
+        assertEquals(anchorCharBefore, anchorCharAfter, 0.001f)
+    }
+
+    @Test
+    fun testReadOnlyEditorHasNoBottomOverscroll() {
+        // Short content that fits inside viewport
+        val shortBuffer = TextBuffer("line 0\nline 1\nline 2")
+        val shortState = EditorState(shortBuffer).apply {
+            isReadOnly = true
+            viewportWidth = 500f
+            viewportHeight = 200f
+        }
+        EditorGestureHandler.handleScroll(Offset(0f, -500f), shortState, metrics)
+        assertEquals(0f, shortState.scrollY, 0.001f)
+
+        // Taller content: 20 lines * 20f = 400f totalHeight, viewportHeight = 200f
+        val longBuffer = TextBuffer((0 until 20).joinToString("\n") { "line $it" })
+        val readOnlyState = EditorState(longBuffer).apply {
+            isReadOnly = true
+            viewportWidth = 500f
+            viewportHeight = 200f
+        }
+        EditorGestureHandler.handleScroll(Offset(0f, -1000f), readOnlyState, metrics)
+        assertEquals(200f, readOnlyState.scrollY, 0.001f)
+
+        // Editable editor keeps 200f bottom overscroll at Density(1f)
+        val editableState = EditorState(longBuffer).apply {
+            isReadOnly = false
+            viewportWidth = 500f
+            viewportHeight = 200f
+        }
+        EditorGestureHandler.handleScroll(Offset(0f, -1000f), editableState, metrics)
+        assertEquals(400f, editableState.scrollY, 0.001f)
+    }
+
+    @Test
+    fun testReadOnlyEditorHasNoHorizontalOverscroll() {
+        val buffer = TextBuffer("val x = 1")
+        val readOnlyState = EditorState(buffer).apply {
+            isReadOnly = true
+            viewportWidth = 500f
+            viewportHeight = 200f
+            maxContentWidth = 700f
+        }
+        EditorGestureHandler.handleScroll(Offset(-1000f, 0f), readOnlyState, metrics)
+        assertEquals(200f, readOnlyState.scrollX, 0.001f)
+
+        val shortReadOnlyState = EditorState(buffer).apply {
+            isReadOnly = true
+            viewportWidth = 500f
+            viewportHeight = 200f
+            maxContentWidth = 200f
+        }
+        EditorGestureHandler.handleScroll(Offset(-500f, 0f), shortReadOnlyState, metrics)
+        assertEquals(0f, shortReadOnlyState.scrollX, 0.001f)
     }
 }

@@ -187,6 +187,20 @@ class KeyBindingManager {
                 }
                 return true
             }
+            Key.MoveHome -> {
+                val cur = context.state.cursorPosition
+                val lineText = context.state.buffer.getLine(cur.line)
+                val firstNonWs = lineText.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+                val targetCol = if (cur.column == firstNonWs) 0 else firstNonWs
+                context.state.setCursor(TextPosition(cur.line, targetCol), extendSelection = isShift)
+                return true
+            }
+            Key.MoveEnd -> {
+                val cur = context.state.cursorPosition
+                val lineLen = context.state.buffer.getLineLength(cur.line)
+                context.state.setCursor(TextPosition(cur.line, lineLen), extendSelection = isShift)
+                return true
+            }
         }
 
         if (context.options.readOnly) return false
@@ -194,15 +208,19 @@ class KeyBindingManager {
         // 5. Standard Text Editing (Enter auto-indent, Tab, Backspace, Delete)
         when (key) {
             Key.Enter, Key.NumPadEnter -> {
-                context.state.insertNewline(context.options.tabSize)
+                context.state.insertNewline(context.options.tabSize, context.options.useSpaces)
                 return true
             }
             Key.Tab -> {
-                context.state.insertText(" ".repeat(context.options.tabSize))
+                if (isShift) {
+                    context.state.unindent(context.options.tabSize)
+                } else {
+                    context.state.insertTab(context.options.tabSize, context.options.useSpaces)
+                }
                 return true
             }
             Key.Backspace -> {
-                context.state.deleteBack()
+                context.state.deleteBack(context.options.autoCloseBrackets)
                 return true
             }
             Key.Delete -> {

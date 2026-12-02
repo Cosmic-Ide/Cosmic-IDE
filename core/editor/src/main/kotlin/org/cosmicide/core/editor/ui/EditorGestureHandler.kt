@@ -73,7 +73,8 @@ object EditorGestureHandler {
         metrics: LineMetrics,
         gutterWidth: Float,
         renderer: CodeEditorRenderer? = null,
-        density: Density = Density(1f)
+        density: Density = Density(1f),
+        enableBreakpoints: Boolean = true,
     ): Boolean {
         // Tap in gutter: check gutter item click / breakpoint toggle / fold toggle / line select
         if (offset.x < gutterWidth) {
@@ -96,7 +97,7 @@ object EditorGestureHandler {
                 val clickable = items.firstOrNull { it.onClick != null }
                 if (clickable != null) {
                     clickable.onClick?.invoke()
-                } else {
+                } else if (enableBreakpoints) {
                     state.gutterManager.toggleBreakpoint(pLine)
                 }
             }
@@ -149,6 +150,12 @@ object EditorGestureHandler {
         state.cursorPosition = currentPos
     }
 
+    internal fun bottomOverscrollPx(state: EditorState, density: Density): Float =
+        if (state.isReadOnly) 0f else with(density) { 200.dp.toPx() }
+
+    internal fun horizontalOverscrollPx(state: EditorState, density: Density): Float =
+        if (state.isReadOnly) 0f else with(density) { 200.dp.toPx() }
+
     fun handleScroll(
         dragAmount: Offset,
         state: EditorState,
@@ -157,11 +164,88 @@ object EditorGestureHandler {
     ) {
         val totalVLines = state.foldingModel.visualLineCount
         val totalHeight = totalVLines * metrics.lineHeight
-        val overscroll = with(density) { 200.dp.toPx() }
-        val maxScrollY = max(0f, totalHeight - state.viewportHeight + overscroll)
-        val maxScrollX = max(0f, state.maxContentWidth - state.viewportWidth + overscroll)
+        val verticalOverscroll = bottomOverscrollPx(state, density)
+        val horizontalOverscroll = horizontalOverscrollPx(state, density)
+        val maxScrollY = max(0f, totalHeight - state.viewportHeight + verticalOverscroll)
+        val maxScrollX = max(0f, state.maxContentWidth - state.viewportWidth + horizontalOverscroll)
 
         state.scrollY = (state.scrollY - dragAmount.y).coerceIn(0f, maxScrollY)
         state.scrollX = (state.scrollX - dragAmount.x).coerceIn(0f, maxScrollX)
+    }
+
+    /**
+     * Applies an incremental pinch zoom + 2-finger pan step in unscaled document coordinates,
+     * keeping the document point under the previous centroid pinned under [centroid] at the new scale.
+     *
+     * @return Updated pinch scale factor relative to [baseFontSize].
+     */
+    fun handlePinchTransform(
+        state: EditorState,
+        baseFontSize: Float,
+        currentScale: Float,
+        zoomFactor: Float,
+        panDelta: Offset,
+        centroid: Offset,
+        metrics: LineMetrics,
+        density: Density = Density(1f),
+        minFontSize: Float = 8f,
+        maxFontSize: Float = 40f,
+    ): Float {
+        val safeBase = baseFontSize.coerceAtLeast(1f)
+        val safeCurrentScale = currentScale.coerceAtLeast(0.01f)
+        val newScale = (safeCurrentScale * zoomFactor).coerceIn(
+            minFontSize / safeBase,
+            maxFontSize / safeBase
+        )
+        val prevCentroid = centroid - panDelta
+        val verticalOverscroll = bottomOverscrollPx(state, density)
+        val horizontalOverscroll = horizontalOverscrollPx(state, density)
+        val totalHeight = state.foldingModel.visualLineCount * metrics.lineHeight
+        val maxScrollY = max(0f, totalHeight - (state.viewportHeight / newScale) + verticalOverscroll)
+        val maxScrollX = max(0f, state.maxContentWidth - (state.viewportWidth / newScale) + horizontalOverscroll)
+
+        state.scrollY = (
+            state.scrollY + (prevCentroid.y / safeCurrentScale) - (centroid.y / newScale)
+        ).coerceIn(0f, maxScrollY)
+        state.scrollX = (
+            state.scrollX + (prevCentroid.x / safeCurrentScale) - (centroid.x / newScale)
+        ).coerceIn(0f, maxScrollX)
+
+        return newScale
+    }
+
+    /**
+     * Re-anchors scroll offsets after committing the final font size and measuring [newMetrics],
+     * compensating for quantized line height / glyph width changes and gutter width delta.
+     */
+    fun commitPinchZoom(
+        state: EditorState,
+        pinchScale: Float,
+        anchorCentroid: Offset,
+        oldMetrics: LineMetrics,
+        newMetrics: LineMetrics,
+        oldGutterWidth: Float,
+        newGutterWidth: Float,
+        density: Density = Density(1f),
+    ) {
+        val safeScale = pinchScale.coerceAtLeast(0.01f)
+        val verticalOverscroll = bottomOverscrollPx(state, density)
+        val horizontalOverscroll = horizontalOverscrollPx(state, density)
+        val textGap = with(density) { 8.dp.toPx() }
+
+        val anchorVisualLine = (state.scrollY + (anchorCentroid.y / safeScale)) / oldMetrics.lineHeight
+        val newTotalHeight = state.foldingModel.visualLineCount * newMetrics.lineHeight
+        val newMaxScrollY = max(0f, newTotalHeight - state.viewportHeight + verticalOverscroll)
+        state.scrollY = (anchorVisualLine * newMetrics.lineHeight - anchorCentroid.y)
+            .coerceIn(0f, newMaxScrollY)
+
+        val oldTextStartX = oldGutterWidth + textGap
+        val newTextStartX = newGutterWidth + textGap
+        val anchorChar = (state.scrollX + (anchorCentroid.x / safeScale) - oldTextStartX) / oldMetrics.charWidth
+        val charRatio = newMetrics.charWidth / oldMetrics.charWidth
+        state.maxContentWidth = max(0f, state.maxContentWidth * charRatio)
+        val newMaxScrollX = max(0f, state.maxContentWidth - state.viewportWidth + horizontalOverscroll)
+        state.scrollX = (anchorChar * newMetrics.charWidth + newTextStartX - anchorCentroid.x)
+            .coerceIn(0f, newMaxScrollX)
     }
 }

@@ -8,12 +8,22 @@
 package org.cosmicide.core.editor.inlay
 
 /**
+ * Annotated-string range `[start, end)` for a rendered inlay hint pill on a line.
+ */
+data class InlayHintSpan(
+    val start: Int,
+    val end: Int,
+    val kind: InlayHintKind = InlayHintKind.Other,
+)
+
+/**
  * Maps between buffer column offsets and layout annotated string offsets
  * on lines that contain inline inlay hints.
  */
 class LineInlayMap(
     val bufferToAnnotated: IntArray,
-    val annotatedToBuffer: IntArray
+    val annotatedToBuffer: IntArray,
+    val hintSpans: List<InlayHintSpan> = emptyList(),
 ) {
     fun toAnnotated(bufferCol: Int): Int {
         if (bufferCol < 0) return 0

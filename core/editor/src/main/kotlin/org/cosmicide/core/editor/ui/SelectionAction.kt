@@ -1,5 +1,7 @@
 package org.cosmicide.core.editor.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,8 +33,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.ClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +65,7 @@ data class SelectionAction(
                     onClick = { state ->
                         if (state.hasSelection) {
                             val text = state.selectedText
-                            clipboardManager?.setText(AnnotatedString(text))
+                            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Cosmic IDE", text))
                             state.deleteSelection()
                         }
                     }
@@ -77,7 +78,7 @@ data class SelectionAction(
                     onClick = { state ->
                         if (state.hasSelection) {
                             val text = state.selectedText
-                            clipboardManager?.setText(AnnotatedString(text))
+                            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Cosmic IDE", text))
                         }
                     }
                 ),
@@ -85,9 +86,9 @@ data class SelectionAction(
                     id = "paste",
                     label = "Paste",
                     icon = Icons.Rounded.ContentPaste,
-                    isEnabled = { !it.isReadOnly && (clipboardManager?.hasText() == true) },
+                    isEnabled = { !it.isReadOnly && (clipboardManager?.hasPrimaryClip() == true) },
                     onClick = { state ->
-                        val clip = clipboardManager?.getText()?.text
+                        val clip = clipboardManager?.primaryClip?.getItemAt(0)?.text?.toString()
                         if (!clip.isNullOrEmpty()) {
                             state.insertText(clip)
                         }
@@ -135,16 +136,22 @@ fun SelectionActionBar(
     viewportHeight: Float,
     modifier: Modifier = Modifier
 ) {
-    val menuWidthPx = (actions.size * 68f).coerceAtMost(viewportWidth - 32f)
+    val density = LocalDensity.current
+    val menuWidthPx = (actions.size * with(density) { 72.dp.toPx() })
+        .coerceAtMost((viewportWidth - with(density) { 24.dp.toPx() }).coerceAtLeast(0f))
+    val barHeightPx = with(density) { 40.dp.toPx() }
+    val gapPx = with(density) { 8.dp.toPx() }
 
-    // Position menu ~48dp above anchor if space permits, else below the line
-    val targetY = if (anchorY - 48f * 2.5f > 0f) {
-        anchorY - 48f * 2.5f
+    // Position menu cleanly above anchor if space permits, else below the line
+    val targetY = if (anchorY - barHeightPx - gapPx > 0f) {
+        anchorY - barHeightPx - gapPx
     } else {
-        (anchorY + lineHeight + 12f).coerceAtMost(viewportHeight - 56f * 2.5f)
+        (anchorY + lineHeight + gapPx).coerceAtMost((viewportHeight - barHeightPx - gapPx).coerceAtLeast(0f))
     }
 
-    val targetX = (anchorX - (menuWidthPx / 4f)).coerceIn(16f, maxOf(16f, viewportWidth - menuWidthPx - 16f))
+    val minMarginPx = with(density) { 8.dp.toPx() }
+    val targetX = (anchorX - (menuWidthPx / 4f))
+        .coerceIn(minMarginPx, maxOf(minMarginPx, viewportWidth - menuWidthPx - minMarginPx))
 
     AnimatedVisibility(
         visible = state.hasSelection,

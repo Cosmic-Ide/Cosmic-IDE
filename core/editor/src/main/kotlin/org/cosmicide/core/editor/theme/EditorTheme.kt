@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
+import org.cosmicide.core.editor.span.SpanStyle
 
 @Immutable
 data class EditorTheme(
@@ -23,7 +24,9 @@ data class EditorTheme(
     val textStyle: TextStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontSize = 14.sp
-    )
+    ),
+    /** TextMate scope selectors mapped to the styles supplied by the active theme. */
+    val syntaxStyles: Map<String, SpanStyle> = emptyMap()
 ) {
     companion object {
         val CosmicDark = EditorTheme(

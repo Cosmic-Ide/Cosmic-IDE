@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import org.cosmicide.core.editor.span.SpanStyle
+import org.cosmicide.core.editor.syntax.textmate.styleForTreeSitterCapture
 import org.cosmicide.core.editor.theme.EditorTheme
 
 /**
@@ -34,7 +35,10 @@ object TreeSitterThemeScopeMapper {
         // 1. Check custom plugin override
         customStyleProvider?.invoke(cleanName, isDark)?.let { return it }
 
-        // 2. Hierarchical scope matching (e.g., "keyword.control.conditional" -> "keyword.control" -> "keyword")
+        // 2. Honor scope colors supplied by a user-provided TextMate theme
+        theme.styleForTreeSitterCapture(cleanName)?.let { return it }
+
+        // 3. Hierarchical scope matching (e.g., "keyword.control.conditional" -> "keyword.control" -> "keyword")
         var scope = cleanName
         while (scope.isNotEmpty()) {
             val style = matchDirectScope(scope, theme, isDark)

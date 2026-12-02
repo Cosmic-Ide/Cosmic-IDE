@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontFamily
 import java.io.File
 import org.cosmicide.common.Prefs
 import org.cosmicide.core.editor.theme.EditorTheme
+import org.cosmicide.core.editor.syntax.textmate.toEditorTheme
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.plugin.CosmicPluginHost
 import org.cosmicide.ui.editor.resolveEditorTheme
@@ -39,6 +40,15 @@ object EditorThemeResolver {
         if (themeSetting == PreferenceKeys.EDITOR_THEME_AUTO || themeSetting.isEmpty()) {
             if (context != null && colorScheme != null) {
                 return resolveEditorTheme(context, colorScheme, isDark)
+            }
+            return if (isDark) EditorTheme.CosmicDark else EditorTheme.CosmicLight
+        }
+
+        val customId = CustomEditorThemeStore.idFromPreference(themeSetting)
+        if (customId != null) {
+            if (context != null) {
+                val custom = CustomEditorThemeStore(context.filesDir).load(customId)
+                if (custom != null) return custom.toEditorTheme(isDark)
             }
             return if (isDark) EditorTheme.CosmicDark else EditorTheme.CosmicLight
         }

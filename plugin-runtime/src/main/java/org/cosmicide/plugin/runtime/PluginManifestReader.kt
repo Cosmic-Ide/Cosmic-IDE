@@ -35,7 +35,7 @@ object PluginManifestReader {
 
     fun read(pluginDir: File): PluginDescriptor? = readMetadata(pluginDir)?.descriptor
 
-    fun readMetadata(pluginDir: File): PluginManifestMetadata? {
+    fun readMetadata(pluginDir: File, checkCompatibility: Boolean = true): PluginManifestMetadata? {
         val manifest = pluginDir.resolve(MANIFEST_FILE)
         if (!manifest.isFile) return null
         require(manifest.length() <= MAX_MANIFEST_BYTES) { "Manifest exceeds $MAX_MANIFEST_BYTES bytes" }
@@ -50,12 +50,12 @@ object PluginManifestReader {
             }
         }
         require(size <= MAX_MANIFEST_BYTES) { "Manifest exceeds $MAX_MANIFEST_BYTES bytes" }
-        return readMetadata(String(bytes, 0, size, Charsets.UTF_8))
+        return readMetadata(String(bytes, 0, size, Charsets.UTF_8), checkCompatibility)
     }
 
     fun readDescriptor(jsonText: String): PluginDescriptor = readMetadata(jsonText).descriptor
 
-    fun readMetadata(jsonText: String): PluginManifestMetadata {
+    fun readMetadata(jsonText: String, checkCompatibility: Boolean = true): PluginManifestMetadata {
         // Check character count first so even the UTF-8 conversion has bounded allocation.
         require(jsonText.length <= MAX_MANIFEST_BYTES &&
                 jsonText.toByteArray(Charsets.UTF_8).size <= MAX_MANIFEST_BYTES) {
@@ -78,9 +78,11 @@ object PluginManifestReader {
                 compatibility.optApiRange("ideApi")
             )
         } else PluginApiRequirements()
-        // Incompatible declared API ranges fail during parsing so every entry point, including
-        // marketplace staging reads, rejects the package before any code execution.
-        PluginCompatibility.requireCompatible(requirements)
+        // Incompatible declared API ranges fail during parsing by default so every entry point,
+        // including marketplace staging reads, rejects the package before any code execution.
+        if (checkCompatibility) {
+            PluginCompatibility.requireCompatible(requirements)
+        }
         // Count raw slots before filtering/deduplication, and combine legacy classpath aliases.
         val artifact = json.optString("artifact", "").takeIf { it.isNotBlank() }
         require(json.arraySize("classPath") + json.arraySize("classpath") +

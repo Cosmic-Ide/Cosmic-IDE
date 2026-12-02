@@ -197,7 +197,7 @@ class PluginManifestReaderTest {
     @Test
     fun `versioned compatibility ranges are parsed and validated against host baselines`() {
         val metadata = PluginManifestReader.readMetadata(
-            manifest("\"schemaVersion\":1,\"compatibility\":{\"pluginApi\":{\"minInclusive\":\"1.0.0\",\"maxExclusive\":\"2.0.0\"},\"ideApi\":{\"minInclusive\":\"0.1.0\",\"maxExclusive\":\"1.0.1\"}}")
+            manifest("\"schemaVersion\":1,\"compatibility\":{\"pluginApi\":{\"minInclusive\":\"1.0.0\",\"maxExclusive\":\"2.0.0\"},\"ideApi\":{\"minInclusive\":\"0.1.0\",\"maxExclusive\":\"1.2.0\"}}")
         )
         assertEquals(1, metadata.schemaVersion)
         assertFalse(metadata.requirements.hasUncheckedApi)
@@ -210,7 +210,7 @@ class PluginManifestReaderTest {
         val failure = assertFails<org.cosmicide.plugin.api.PluginCompatibilityException> {
             PluginManifestReader.readDescriptor(incompatible)
         }
-        assertTrue(failure.message!!.contains("plugin API: host 1.0.0"))
+        assertTrue(failure.message!!.contains("plugin API: host 1.1.0"))
 
         for (fields in listOf(
             "\"schemaVersion\":1,\"compatibility\":\"legacy\"",

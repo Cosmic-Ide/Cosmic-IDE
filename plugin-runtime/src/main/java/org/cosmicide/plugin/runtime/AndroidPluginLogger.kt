@@ -8,27 +8,49 @@
 package org.cosmicide.plugin.runtime
 
 import android.util.Log
+import org.cosmicide.plugin.api.PluginDiagnosticsService
+import org.cosmicide.plugin.api.PluginLogEntry
+import org.cosmicide.plugin.api.PluginLogLevel
 import org.cosmicide.plugin.api.PluginLogger
 
 class AndroidPluginLogger(
-    private val pluginId: String
+    private val pluginId: String,
+    private val diagnostics: PluginDiagnosticsService? = null
 ) : PluginLogger {
 
     private val tag = "CosmicPlugin:$pluginId"
 
     override fun debug(message: String) {
-        Log.d(tag, message)
+        record(PluginLogLevel.DEBUG, message, null)
+        runCatching { Log.d(tag, message) }
     }
 
     override fun info(message: String) {
-        Log.i(tag, message)
+        record(PluginLogLevel.INFO, message, null)
+        runCatching { Log.i(tag, message) }
     }
 
     override fun warn(message: String, throwable: Throwable?) {
-        Log.w(tag, message, throwable)
+        throwable?.printStackTrace()
+        record(PluginLogLevel.WARN, message, throwable)
+        runCatching { Log.w(tag, message, throwable) }
     }
 
     override fun error(message: String, throwable: Throwable?) {
-        Log.e(tag, message, throwable)
+        throwable?.printStackTrace()
+        record(PluginLogLevel.ERROR, message, throwable)
+        runCatching { Log.e(tag, message, throwable) }
+    }
+
+    private fun record(level: PluginLogLevel, message: String, throwable: Throwable?) {
+        diagnostics?.recordLog(
+            PluginLogEntry(
+                timestampMillis = System.currentTimeMillis(),
+                pluginId = pluginId,
+                level = level,
+                message = message,
+                throwableSummary = throwable?.let { "${it::class.java.simpleName}: ${it.message.orEmpty()}" }
+            )
+        )
     }
 }

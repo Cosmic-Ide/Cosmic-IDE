@@ -10,7 +10,12 @@ import java.io.File
 sealed interface PluginDiscoveryResult {
     val directory: File
     data class Valid(val metadata: PluginManifestMetadata, override val directory: File) : PluginDiscoveryResult
-    data class Invalid(override val directory: File, val reason: String, val cause: Exception) : PluginDiscoveryResult
+    data class Invalid(
+        override val directory: File,
+        val reason: String,
+        val cause: Exception,
+        val descriptor: PluginDescriptor? = null
+    ) : PluginDiscoveryResult
 }
 
 /** Canonically confined, visible direct child. Used before installed package reads/mutations. */
@@ -41,15 +46,25 @@ object PluginDiscovery {
     fun discover(pluginRoot: File): List<PluginDiscoveryResult> = pluginRoot
         .listFiles { it.isDirectory && !it.name.startsWith(".") }
         ?.sortedBy { it.name }.orEmpty().map { directory ->
+            var parsedDescriptor: PluginDescriptor? = null
             try {
                 val canonicalTarget = installedPluginDirectory(pluginRoot, directory.name)
-                val metadata = PluginManifestReader.readMetadata(canonicalTarget)
-                    ?: error("Missing ${PluginManifestReader.MANIFEST_FILE}")
+                val metadata = PluginManifestReader.readMetadata(
+                    canonicalTarget,
+                    checkCompatibility = false
+                ) ?: error("Missing ${PluginManifestReader.MANIFEST_FILE}")
                 require(metadata.descriptor.id == directory.name) { "Installed plugin id does not match its directory" }
-                // Keep incompatible, parseable metadata so the manager can return a Failed handle.
+                parsedDescriptor = metadata.descriptor
+                metadata.requireCompatible()
                 PluginDiscoveryResult.Valid(metadata, canonicalTarget)
             } catch (error: Exception) {
-                PluginDiscoveryResult.Invalid(directory, error.message ?: "Invalid plugin manifest", error)
+                error.printStackTrace()
+                PluginDiscoveryResult.Invalid(
+                    directory = directory,
+                    reason = error.message ?: "Invalid plugin manifest",
+                    cause = error,
+                    descriptor = parsedDescriptor
+                )
             }
         }
 }

@@ -55,6 +55,8 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
     private val duplicates = mutableSetOf<String>()
     private val active = linkedMapOf<String, Active>()
     private val handles = linkedMapOf<String, PluginHandle>()
+    private val disabledIds = mutableSetOf<String>()
+    private val enabledOverrides = mutableSetOf<String>()
     @Volatile
     private var snapshot: List<PluginHandle> = emptyList()
     val plugins: List<PluginHandle> get() = snapshot.toList()
@@ -129,12 +131,20 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
 
     fun recordFailure(descriptor: PluginDescriptor, error: Exception): PluginLoadResult.Failed =
         exclusive {
+            error.printStackTrace()
+            val failureKind = when (error) {
+                is PluginLifecycleException -> error.kind
+                is org.cosmicide.plugin.api.PluginCompatibilityException -> PluginFailureKind.INCOMPATIBLE
+                is org.cosmicide.plugin.api.MissingPluginCapabilityException -> PluginFailureKind.MISSING_CAPABILITY
+                else -> null
+            }
             if (descriptor.id !in active) publish(
                 PluginHandle(
                     descriptor,
                     PluginState.FAILED,
                     error.message
-                )
+                ),
+                failureKind
             )
             PluginLoadResult.Failed(descriptor, error.message ?: "Invalid plugin", error)
         }
@@ -153,8 +163,13 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
             )
         }
         val plan = try {
-            PluginDependencyResolver.plan(id, candidates.values.map { it.descriptor } +
-                    duplicates.mapNotNull { candidates[it]?.descriptor })
+            PluginDependencyResolver.plan(
+                root = id,
+                descriptors = candidates.values.map { it.descriptor } +
+                        duplicates.mapNotNull { candidates[it]?.descriptor },
+                disabledIds = disabledIds,
+                enabledOverrides = enabledOverrides
+            )
         } catch (error: PluginLifecycleException) {
             return@exclusive fail(descriptor, error)
         }
@@ -190,6 +205,7 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
                 extensions.unregisterOwner(item.id)
                 // Fatal VM failures cannot safely be represented as a recoverable plugin failure.
                 if (error is VirtualMachineError || error is ThreadDeath) throw error
+                error.printStackTrace()
                 val failure = PluginLifecycleException(
                     PluginFailureKind.ACTIVATION,
                     "${item.id} activation failed: ${error.message}", error
@@ -235,6 +251,7 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
             try {
                 entry.plugin.deactivate()
             } catch (error: Throwable) {
+                error.printStackTrace()
                 entry.context.logger.warn("Plugin deactivation failed", error)
             } finally {
                 closeContext(entry.context)
@@ -254,10 +271,42 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
         context.disposeAll()
     }
 
+    fun enable(id: String): PluginLoadResult = exclusive {
+        disabledIds -= id
+        enabledOverrides += id
+        load(id)
+    }
+
+    fun disable(id: String) = exclusive {
+        disabledIds += id
+        enabledOverrides -= id
+        unload(id)
+        if (id !in active) {
+            candidates[id]?.let { candidate ->
+                publish(
+                    PluginHandle(
+                        candidate.descriptor,
+                        PluginState.DISABLED,
+                        setupActions = handles[id]?.setupActions.orEmpty()
+                    )
+                )
+            }
+        }
+    }
+
+    fun reload(id: String): PluginLoadResult = exclusive {
+        unload(id)
+        disabledIds -= id
+        enabledOverrides += id
+        load(id)
+    }
+
     fun forget(id: String) = exclusive {
         check(id !in active) { "Plugin $id must be unloaded before removal" }
         candidates.remove(id)
         duplicates.remove(id)
+        disabledIds.remove(id)
+        enabledOverrides.remove(id)
         handles.remove(id)
         diagnostics.remove(id)
         snapshot = handles.values.toList()
@@ -265,13 +314,23 @@ internal class PluginRuntimeController(private val extensions: MutableExtensionR
     }
 
     private fun fail(descriptor: PluginDescriptor, error: Throwable): PluginLoadResult.Failed {
+        error.printStackTrace()
+        val failureKind = when (error) {
+            is PluginLifecycleException -> error.kind
+            is org.cosmicide.plugin.api.PluginCompatibilityException -> PluginFailureKind.INCOMPATIBLE
+            is org.cosmicide.plugin.api.MissingPluginCapabilityException -> PluginFailureKind.MISSING_CAPABILITY
+            else -> null
+        }
+        val isDisabled = failureKind == PluginFailureKind.DISABLED ||
+                descriptor.id in disabledIds ||
+                (!descriptor.enabledByDefault && descriptor.id !in enabledOverrides)
         if (descriptor.id !in active) publish(
             PluginHandle(
                 descriptor,
-                if (!descriptor.enabledByDefault) PluginState.DISABLED else PluginState.FAILED,
+                if (isDisabled) PluginState.DISABLED else PluginState.FAILED,
                 error.message
             ),
-            (error as? PluginLifecycleException)?.kind
+            failureKind
         )
         return PluginLoadResult.Failed(descriptor, error.message ?: "Plugin failed", error)
     }

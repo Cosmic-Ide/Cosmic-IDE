@@ -256,6 +256,7 @@ class DelegatingPluginClassLoader(
                 } catch (_: ClassNotFoundException) {
                 }
             }
+            e.printStackTrace()
             throw e
         }
     }

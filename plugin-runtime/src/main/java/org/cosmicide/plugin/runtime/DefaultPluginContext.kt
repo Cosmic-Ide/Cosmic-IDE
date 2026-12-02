@@ -27,7 +27,8 @@ import org.cosmicide.plugin.api.PluginEvents
 import org.cosmicide.plugin.api.PluginSettings
 import org.cosmicide.plugin.api.PluginStorage
 import org.cosmicide.plugin.api.OwnedServices
-import org.cosmicide.plugins.AndroidPluginServices
+import org.cosmicide.plugin.api.HostPlatformServices
+import kotlinx.coroutines.flow.Flow
 
 class DefaultPluginContext(
     override val descriptor: PluginDescriptor,
@@ -69,7 +70,7 @@ class DefaultPluginContext(
             } else if (key == PluginSettings.KEY) {
                 val existing = services.get(PluginSettings.KEY)
                 if (existing != null) return key.type.cast(existing)
-                val context = services.get(AndroidPluginServices.APPLICATION_CONTEXT)
+                val context = services.get(HostPlatformServices.APPLICATION_CONTEXT)
                 if (context != null) {
                     if (lazySettings == null) lazySettings =
                         DefaultPluginSettings(context, descriptor.id)
@@ -78,7 +79,7 @@ class DefaultPluginContext(
             } else if (key == PluginStorage.KEY) {
                 val existing = services.get(PluginStorage.KEY)
                 if (existing != null) return key.type.cast(existing)
-                val context = services.get(AndroidPluginServices.APPLICATION_CONTEXT)
+                val context = services.get(HostPlatformServices.APPLICATION_CONTEXT)
                 if (context != null) {
                     if (lazyStorage == null) lazyStorage =
                         DefaultPluginStorage(context, descriptor.id)
@@ -107,6 +108,12 @@ class DefaultPluginContext(
     override val extensions: MutableExtensionRegistry = object : MutableExtensionRegistry {
         override fun <T : Any> registrations(point: ExtensionPoint<T>): List<ExtensionRegistration<T>> =
             extensions.registrations(point)
+
+        override fun <T : Any> observeRegistrations(point: ExtensionPoint<T>): Flow<List<ExtensionRegistration<T>>> =
+            extensions.observeRegistrations(point)
+
+        override fun <T : Any> observe(point: ExtensionPoint<T>): Flow<List<T>> =
+            extensions.observe(point)
 
         override fun <T : Any> register(
             point: ExtensionPoint<T>,

@@ -39,11 +39,12 @@ class PluginDiscoveryTest {
                 results.filterIsInstance<PluginDiscoveryResult.Valid>().single().directory.name
             )
 
-            // The incompatible package receives a specific pre-load failure cause.
+            // The incompatible package receives a specific pre-load failure cause and preserves its parsed descriptor.
             val incompatible = invalid.first { it.directory.name == "org.example.incompatible" }
             assertTrue(incompatible.cause is PluginCompatibilityException)
+            assertEquals("org.example.incompatible", incompatible.descriptor?.id)
             assertEquals(
-                "Incompatible plugin API: host 1.0.0 is outside [99.0.0, 99.0.1)",
+                "Incompatible plugin API: host 1.1.0 is outside [99.0.0, 99.0.1)",
                 incompatible.reason
             )
         } finally {
@@ -107,7 +108,7 @@ class PluginDiscoveryTest {
                 validateInstalledPlugin(root, descriptor)
                 throw AssertionError("expected incompatible IDE API rejection")
             } catch (expected: PluginCompatibilityException) {
-                assertTrue(expected.message!!.contains("IDE API: host 1.0.0"))
+                assertTrue(expected.message!!.contains("IDE API: host 1.1.0"))
             }
         } finally {
             root.deleteRecursively()

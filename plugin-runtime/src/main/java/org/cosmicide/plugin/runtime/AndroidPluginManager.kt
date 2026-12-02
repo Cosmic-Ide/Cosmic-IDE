@@ -10,15 +10,16 @@ package org.cosmicide.plugin.runtime
 import android.content.Context
 import org.cosmicide.plugin.api.CosmicPlugin
 import org.cosmicide.plugin.api.DefaultServiceRegistry
+import org.cosmicide.plugin.api.HostPlatformServices
 import org.cosmicide.plugin.api.MutableExtensionRegistry
 import org.cosmicide.plugin.api.MutableServiceRegistry
 import org.cosmicide.plugin.api.PluginDescriptor
+import org.cosmicide.plugin.api.PluginDiagnosticsService
+import org.cosmicide.plugin.api.PluginEvents
 import org.cosmicide.plugin.api.PluginHandle
 import org.cosmicide.plugin.api.PluginLoadResult
-import org.cosmicide.plugin.api.PluginEvents
 import org.cosmicide.plugin.api.PluginManager
 import org.cosmicide.plugin.runtime.loading.PluginClassLoaderFactory
-import org.cosmicide.plugins.AndroidPluginServices
 import java.io.File
 
 class AndroidPluginManager(
@@ -31,6 +32,12 @@ class AndroidPluginManager(
     private val classLoaderFactory = PluginClassLoaderFactory(appContext)
     private val runtime = PluginRuntimeController(extensionRegistry)
     private val ownedServicesHub = OwnedServicesHub()
+
+    val diagnostics: PluginDiagnosticsService =
+        serviceRegistry.get(PluginDiagnosticsService.KEY)
+            ?: DefaultPluginDiagnosticsService().also {
+                serviceRegistry.register(PluginDiagnosticsService.KEY, it)
+            }
 
     override val plugins: List<PluginHandle> get() = runtime.plugins
 
@@ -52,9 +59,18 @@ class AndroidPluginManager(
         classLoaderFactory.unregisterClassLoader(pluginId)
     }
 
+    suspend fun enableAsync(pluginId: String): PluginLoadResult =
+        runtime.executeAsync { enable(pluginId) }
+
+    suspend fun disableAsync(pluginId: String) =
+        runtime.executeAsync { disable(pluginId) }
+
+    suspend fun reloadAsync(pluginId: String): PluginLoadResult =
+        runtime.executeAsync { reload(pluginId) }
+
     init {
         pluginRoot.mkdirs()
-        serviceRegistry.register(AndroidPluginServices.APPLICATION_CONTEXT, appContext)
+        serviceRegistry.register(HostPlatformServices.APPLICATION_CONTEXT, appContext)
         if (serviceRegistry.get(PluginEvents.KEY) == null) {
             serviceRegistry.register(PluginEvents.KEY, DefaultPluginEvents())
         }
@@ -73,9 +89,8 @@ class AndroidPluginManager(
             when (result) {
                 is PluginDiscoveryResult.Valid -> runtime.load(result.metadata.descriptor.id)
                 is PluginDiscoveryResult.Invalid -> runtime.recordFailure(
-                    invalidPluginDescriptor(
-                        result.directory
-                    ), result.cause
+                    result.descriptor ?: invalidPluginDescriptor(result.directory),
+                    result.cause
                 )
             }
         }
@@ -85,6 +100,7 @@ class AndroidPluginManager(
         val metadata = try {
             validateInstalledPlugin(pluginRoot, descriptor)
         } catch (error: Exception) {
+            error.printStackTrace()
             return@exclusive runtime.recordFailure(descriptor, error)
         }
         discover()
@@ -114,7 +130,7 @@ class AndroidPluginManager(
                                 descriptor,
                                 extensionRegistry,
                                 LayeredServiceRegistry(serviceRegistry),
-                                AndroidPluginLogger(descriptor.id),
+                                AndroidPluginLogger(descriptor.id, diagnostics),
                                 ownedServices = ownedServicesHub.forContext(descriptor)
                             )
                         })
@@ -126,6 +142,22 @@ class AndroidPluginManager(
     override fun unload(pluginId: String) {
         runtime.unload(pluginId)
         classLoaderFactory.unregisterClassLoader(pluginId)
+    }
+
+    override fun enable(pluginId: String): PluginLoadResult = runtime.exclusive {
+        discover()
+        runtime.enable(pluginId)
+    }
+
+    override fun disable(pluginId: String) {
+        runtime.disable(pluginId)
+        classLoaderFactory.unregisterClassLoader(pluginId)
+    }
+
+    override fun reload(pluginId: String): PluginLoadResult = runtime.exclusive {
+        classLoaderFactory.unregisterClassLoader(pluginId)
+        discover()
+        runtime.reload(pluginId)
     }
 
     /** Package deletion belongs to the marketplace, after a successful unload. */
@@ -146,6 +178,7 @@ class AndroidPluginManager(
         val compatibilityFailure = try {
             metadata.requireCompatible(); null
         } catch (error: Exception) {
+            error.printStackTrace()
             error
         }
         runtime.register(
@@ -160,13 +193,13 @@ class AndroidPluginManager(
                 },
                 context = {
                     val localServices = LayeredServiceRegistry(serviceRegistry).apply {
-                        register(AndroidPluginServices.PLUGIN_DIRECTORY, directory)
+                        register(HostPlatformServices.PLUGIN_DIRECTORY, directory)
                     }
                     DefaultPluginContext(
                         descriptor,
                         extensionRegistry,
                         localServices,
-                        AndroidPluginLogger(descriptor.id),
+                        AndroidPluginLogger(descriptor.id, diagnostics),
                         ownedServices = ownedServicesHub.forContext(descriptor)
                     )
                 },

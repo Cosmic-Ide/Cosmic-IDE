@@ -28,7 +28,7 @@ internal class OwnedServicesHub {
         @Volatile var publisherVersion: String,
         @Volatile var instance: T?,
         @Volatile var token: Any = Any(),
-        val stateFlow: MutableStateFlow<ServiceLease<T>?>
+        val versionFlow: MutableStateFlow<Long> = MutableStateFlow(0L)
     )
 
     private val publications = ConcurrentHashMap<ServiceKey<*>, PublishedEntry<*>>()
@@ -77,22 +77,20 @@ internal class OwnedServicesHub {
                     publisherId = consumer.id,
                     publisherVersion = consumer.version,
                     instance = instance,
-                    token = token,
-                    stateFlow = MutableStateFlow(null)
+                    token = token
                 ).also { publications[key] = it }
 
                 entry.publisherId = consumer.id
                 entry.publisherVersion = consumer.version
                 entry.instance = instance
                 entry.token = token
-                entry.stateFlow.value = LeaseImpl(entry, contextClosed)
+                entry.versionFlow.value = entry.versionFlow.value + 1
 
                 disposable = Disposable {
                     synchronized(lock) {
                         if (entry.token === token) {
                             entry.instance = null
-                            entry.stateFlow.value = null
-                            publications.remove(key)
+                            entry.versionFlow.value = entry.versionFlow.value + 1
                         }
                     }
                 }
@@ -106,9 +104,10 @@ internal class OwnedServicesHub {
             if (contextClosed.get()) return null
             @Suppress("UNCHECKED_CAST")
             val entry = publications[key] as? PublishedEntry<T> ?: return null
+            val currentToken = entry.token
             if (entry.instance == null) return null
             if (!isVisible(entry.publisherId, entry.publisherVersion)) return null
-            return LeaseImpl(entry, contextClosed)
+            return LeaseImpl(entry, currentToken, contextClosed)
         }
 
         override fun <T : Any> observe(key: ServiceKey<T>): Flow<ServiceLease<T>?> {
@@ -119,17 +118,17 @@ internal class OwnedServicesHub {
                         key = key,
                         publisherId = "",
                         publisherVersion = "",
-                        instance = null,
-                        stateFlow = MutableStateFlow<ServiceLease<T>?>(null)
+                        instance = null
                     )
                 } as PublishedEntry<T>)
             }
 
-            return entry.stateFlow.asStateFlow().map { lease ->
+            return entry.versionFlow.asStateFlow().map {
                 if (contextClosed.get()) return@map null
+                val currentToken = entry.token
                 if (entry.instance == null) return@map null
                 if (!isVisible(entry.publisherId, entry.publisherVersion)) return@map null
-                lease
+                LeaseImpl(entry, currentToken, contextClosed)
             }
         }
 
@@ -148,10 +147,12 @@ internal class OwnedServicesHub {
 
     private class LeaseImpl<T : Any>(
         private val entry: PublishedEntry<T>,
+        private val expectedToken: Any,
         private val consumerClosed: AtomicBoolean
     ) : ServiceLease<T> {
         override fun get(): T? {
             if (consumerClosed.get()) return null
+            if (entry.token !== expectedToken) return null
             return entry.instance
         }
     }

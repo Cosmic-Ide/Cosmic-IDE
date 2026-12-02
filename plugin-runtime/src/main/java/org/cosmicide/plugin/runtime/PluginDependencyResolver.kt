@@ -7,7 +7,19 @@ package org.cosmicide.plugin.runtime
 import org.cosmicide.plugin.api.PluginDescriptor
 
 /** Error types for plugin lifecycle operations. */
-enum class PluginFailureKind { MISSING, DISABLED, VERSION, DUPLICATE, CYCLE, DEPENDENCY_FAILED, ACTIVATION, REENTRANT, REQUIRED_DEPENDENTS }
+enum class PluginFailureKind {
+    MISSING,
+    DISABLED,
+    VERSION,
+    DUPLICATE,
+    CYCLE,
+    DEPENDENCY_FAILED,
+    ACTIVATION,
+    REENTRANT,
+    REQUIRED_DEPENDENTS,
+    INCOMPATIBLE,
+    MISSING_CAPABILITY
+}
 
 class PluginLifecycleException(
     val kind: PluginFailureKind,
@@ -17,10 +29,21 @@ class PluginLifecycleException(
 
 /** One installed version per id; no downloads, range solving, or implementation-class sharing. */
 internal object PluginDependencyResolver {
-    fun plan(root: String, descriptors: List<PluginDescriptor>): List<PluginDescriptor> {
+    fun plan(
+        root: String,
+        descriptors: List<PluginDescriptor>,
+        disabledIds: Set<String> = emptySet(),
+        enabledOverrides: Set<String> = emptySet()
+    ): List<PluginDescriptor> {
         val byId = descriptors.groupBy { it.id }
         val ordered = linkedMapOf<String, PluginDescriptor>()
         val visiting = linkedSetOf<String>()
+
+        fun isEnabled(descriptor: PluginDescriptor): Boolean {
+            if (descriptor.id in disabledIds) return false
+            if (descriptor.id in enabledOverrides) return true
+            return descriptor.enabledByDefault
+        }
 
         fun visit(id: String) {
             if (id in visiting) throw PluginLifecycleException(
@@ -38,7 +61,7 @@ internal object PluginDependencyResolver {
                 "Duplicate plugin id: $id"
             )
             val descriptor = matches.single()
-            if (!descriptor.enabledByDefault) throw PluginLifecycleException(
+            if (!isEnabled(descriptor)) throw PluginLifecycleException(
                 PluginFailureKind.DISABLED,
                 "Disabled plugin: $id"
             )
@@ -65,6 +88,7 @@ internal object PluginDependencyResolver {
                         }
                         visit(dependency.id)
                     } catch (failure: PluginLifecycleException) {
+                        failure.printStackTrace()
                         if (!dependency.optional) throw failure
                         // Drop an unusable optional subtree, including optional back-edges.
                         ordered.keys.retainAll(before)

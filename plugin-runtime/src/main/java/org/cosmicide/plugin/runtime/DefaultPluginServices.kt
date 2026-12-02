@@ -22,13 +22,24 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Implementation of [PluginEvents].
+ * Implementation of [PluginEvents] with isolated per-class and per-topic flows.
  */
 class DefaultPluginEvents : PluginEvents {
     private val flows = ConcurrentHashMap<Class<*>, MutableSharedFlow<Any>>()
+    private val topicFlows = ConcurrentHashMap<String, MutableSharedFlow<Any>>()
 
     private fun getOrCreateFlow(eventClass: Class<*>): MutableSharedFlow<Any> {
         return flows.getOrPut(eventClass) {
+            MutableSharedFlow(
+                replay = 1,
+                extraBufferCapacity = 64,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST
+            )
+        }
+    }
+
+    private fun getOrCreateTopicFlow(topic: String): MutableSharedFlow<Any> {
+        return topicFlows.getOrPut(topic) {
             MutableSharedFlow(
                 replay = 1,
                 extraBufferCapacity = 64,
@@ -45,10 +56,20 @@ class DefaultPluginEvents : PluginEvents {
         @Suppress("UNCHECKED_CAST")
         return getOrCreateFlow(eventClass).asSharedFlow() as Flow<T>
     }
+
+    override fun emit(topic: String, event: Any) {
+        getOrCreateTopicFlow(topic).tryEmit(event)
+        super.emit(topic, event)
+    }
+
+    override fun observe(topic: String): Flow<Any> {
+        return getOrCreateTopicFlow(topic).asSharedFlow()
+    }
 }
 
 /**
- * Namespaced implementation of [PluginSettings] backed by [SharedPreferences].
+ * Namespaced implementation of [PluginSettings] backed by [SharedPreferences] with an in-memory
+ * fallback for headless/test contexts.
  */
 class DefaultPluginSettings(
     context: Context,
@@ -60,33 +81,111 @@ class DefaultPluginSettings(
         null
     }
 
+    private val memoryStore = ConcurrentHashMap<String, Any>()
     private val stringFlows = ConcurrentHashMap<String, MutableStateFlow<String>>()
     private val booleanFlows = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val intFlows = ConcurrentHashMap<String, MutableStateFlow<Int>>()
 
     override fun getString(key: String, default: String): String =
-        prefs?.getString(key, default) ?: default
+        prefs?.getString(key, default) ?: (memoryStore[key] as? String) ?: default
 
     override fun putString(key: String, value: String) {
-        prefs?.edit()?.putString(key, value)?.apply()
+        if (prefs != null) {
+            prefs.edit().putString(key, value).apply()
+        } else {
+            memoryStore[key] = value
+        }
         stringFlows[key]?.value = value
     }
 
     override fun getBoolean(key: String, default: Boolean): Boolean =
-        prefs?.getBoolean(key, default) ?: default
+        prefs?.getBoolean(key, default) ?: (memoryStore[key] as? Boolean) ?: default
 
     override fun putBoolean(key: String, value: Boolean) {
-        prefs?.edit()?.putBoolean(key, value)?.apply()
+        if (prefs != null) {
+            prefs.edit().putBoolean(key, value).apply()
+        } else {
+            memoryStore[key] = value
+        }
         booleanFlows[key]?.value = value
     }
 
     override fun getInt(key: String, default: Int): Int =
-        prefs?.getInt(key, default) ?: default
+        prefs?.getInt(key, default) ?: (memoryStore[key] as? Int) ?: default
 
     override fun putInt(key: String, value: Int) {
-        prefs?.edit()?.putInt(key, value)?.apply()
+        if (prefs != null) {
+            prefs.edit().putInt(key, value).apply()
+        } else {
+            memoryStore[key] = value
+        }
         intFlows[key]?.value = value
     }
+
+    override fun getLong(key: String, default: Long): Long =
+        prefs?.getLong(key, default) ?: (memoryStore[key] as? Long) ?: default
+
+    override fun putLong(key: String, value: Long) {
+        if (prefs != null) {
+            prefs.edit().putLong(key, value).apply()
+        } else {
+            memoryStore[key] = value
+        }
+    }
+
+    override fun getFloat(key: String, default: Float): Float =
+        prefs?.getFloat(key, default) ?: (memoryStore[key] as? Float) ?: default
+
+    override fun putFloat(key: String, value: Float) {
+        if (prefs != null) {
+            prefs.edit().putFloat(key, value).apply()
+        } else {
+            memoryStore[key] = value
+        }
+    }
+
+    override fun getStringSet(key: String, default: Set<String>): Set<String> {
+        val stored = prefs?.getStringSet(key, null)
+            ?: @Suppress("UNCHECKED_CAST") (memoryStore[key] as? Set<String>)
+        return stored?.toSet() ?: default
+    }
+
+    override fun putStringSet(key: String, value: Set<String>) {
+        val copy = value.toSet()
+        if (prefs != null) {
+            prefs.edit().putStringSet(key, copy).apply()
+        } else {
+            memoryStore[key] = copy
+        }
+    }
+
+    override fun contains(key: String): Boolean =
+        prefs?.contains(key) ?: memoryStore.containsKey(key)
+
+    override fun remove(key: String) {
+        if (prefs != null) {
+            prefs.edit().remove(key).apply()
+        } else {
+            memoryStore.remove(key)
+        }
+        stringFlows[key]?.value = ""
+        booleanFlows[key]?.value = false
+        intFlows[key]?.value = 0
+    }
+
+    override fun clear() {
+        if (prefs != null) {
+            prefs.edit().clear().apply()
+        } else {
+            memoryStore.clear()
+        }
+        stringFlows.values.forEach { it.value = "" }
+        booleanFlows.values.forEach { it.value = false }
+        intFlows.values.forEach { it.value = 0 }
+    }
+
+    override fun keys(): Set<String> =
+        prefs?.all?.keys?.toSet() ?: memoryStore.keys.toSet()
 
     override fun observeString(key: String, default: String): Flow<String> {
         val flow = stringFlows.getOrPut(key) { MutableStateFlow(getString(key, default)) }

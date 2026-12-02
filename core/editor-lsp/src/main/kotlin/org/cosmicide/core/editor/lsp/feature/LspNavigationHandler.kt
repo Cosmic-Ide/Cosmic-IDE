@@ -123,16 +123,23 @@ class LspNavigationHandler(
                     callbacks().onShowMessage("No references found", false)
                 }
             } else {
-                withContext(mainDispatcher) {
-                    callbacks().onShowMessage("Found ${locs.size} reference(s)", false)
-                }
-                val first = locs.first()
-                val targetUri = URI(first.uri)
-                withContext(mainDispatcher) {
-                    if (isSameDocument(targetUri, uri)) {
-                        state.scrollToPosition(TextPosition(first.range.start.line, first.range.start.character), center = true)
-                    } else {
-                        callbacks().onNavigate(targetUri, first.range.start.line, first.range.start.character)
+                val multiCallback = callbacks().onLocationsFound
+                if (locs.size > 1 && multiCallback != null) {
+                    withContext(mainDispatcher) {
+                        multiCallback("References (${locs.size})", locs)
+                    }
+                } else {
+                    withContext(mainDispatcher) {
+                        callbacks().onShowMessage("Found ${locs.size} reference(s)", false)
+                    }
+                    val first = locs.first()
+                    val targetUri = URI(first.uri)
+                    withContext(mainDispatcher) {
+                        if (isSameDocument(targetUri, uri)) {
+                            state.scrollToPosition(TextPosition(first.range.start.line, first.range.start.character), center = true)
+                        } else {
+                            callbacks().onNavigate(targetUri, first.range.start.line, first.range.start.character)
+                        }
                     }
                 }
             }
@@ -144,18 +151,28 @@ class LspNavigationHandler(
         result: Either<List<Location>, List<LocationLink>>,
         featureName: String
     ): Boolean {
-        val (targetUri, targetLine, targetCol) = when {
-            result.isLeft -> {
-                val loc = result.left?.firstOrNull() ?: return false
-                Triple(URI(loc.uri), loc.range.start.line, loc.range.start.character)
+        val allLocations: List<Location> = when {
+            result.isLeft -> result.left.orEmpty()
+            result.isRight -> result.right.orEmpty().map { link ->
+                Location(link.targetUri, link.targetSelectionRange ?: link.targetRange)
             }
-            result.isRight -> {
-                val link = result.right?.firstOrNull() ?: return false
-                val r = link.targetSelectionRange ?: link.targetRange
-                Triple(URI(link.targetUri), r.start.line, r.start.character)
-            }
-            else -> return false
+            else -> emptyList()
         }
+        if (allLocations.isEmpty()) return false
+
+        val multiCallback = callbacks().onLocationsFound
+        if (allLocations.size > 1 && multiCallback != null) {
+            val title = featureName.replaceFirstChar { it.uppercase() } + " (${allLocations.size})"
+            withContext(mainDispatcher) {
+                multiCallback(title, allLocations)
+            }
+            return true
+        }
+
+        val first = allLocations.first()
+        val targetUri = URI(first.uri)
+        val targetLine = first.range.start.line
+        val targetCol = first.range.start.character
 
         withContext(mainDispatcher) {
             if (isSameDocument(targetUri, uri)) {

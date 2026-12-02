@@ -40,11 +40,13 @@ class LspFormattingHandler(
                 if (edits.isNotEmpty()) {
                     withContext(mainDispatcher) {
                         applyTextEdits(edits)
+                        callbacks().onShowMessage("Document formatted", false)
                     }
-                    callbacks().onShowMessage("Document formatted", false)
                     true
                 } else {
-                    callbacks().onShowMessage("Already formatted", false)
+                    withContext(mainDispatcher) {
+                        callbacks().onShowMessage("Already formatted", false)
+                    }
                     false
                 }
             }.getOrDefault(false)
@@ -71,14 +73,19 @@ class LspFormattingHandler(
             if (edits.isNotEmpty()) {
                 withContext(mainDispatcher) {
                     applyTextEdits(edits)
+                    callbacks().onShowMessage("Selection formatted", false)
                 }
-                callbacks().onShowMessage("Selection formatted", false)
                 true
             } else false
         }.getOrDefault(false)
     }
 
-    suspend fun checkOnTypeFormatting(ch: Char, position: TextPosition) =
+    suspend fun checkOnTypeFormatting(
+        ch: Char,
+        position: TextPosition,
+        tabSize: Int = 4,
+        insertSpaces: Boolean = true
+    ) =
         withContext(ioDispatcher) {
             val provider =
                 client.serverCapabilities?.documentOnTypeFormattingProvider ?: return@withContext
@@ -90,7 +97,7 @@ class LspFormattingHandler(
                     textDocument = TextDocumentIdentifier(uri.toString())
                     this.position = Position(position.line, position.column)
                     this.ch = chStr
-                    this.options = FormattingOptions(4, true)
+                    this.options = FormattingOptions(tabSize, insertSpaces)
                 }
                 val edits = client.onTypeFormatting(params).orEmpty()
                 if (edits.isNotEmpty()) {

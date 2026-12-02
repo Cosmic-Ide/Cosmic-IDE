@@ -17,7 +17,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -161,7 +165,10 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "LspSessionManager"
 
-class CosmicLanguageClient(private val project: Project? = null) : LanguageClient {
+class CosmicLanguageClient(
+    private val project: Project? = null,
+    private val onDiagnosticsPublished: ((PublishDiagnosticsParams) -> Unit)? = null
+) : LanguageClient {
     private val diagnosticsFlow = MutableSharedFlow<PublishDiagnosticsParams>(replay = 1, extraBufferCapacity = 64)
     val diagnostics: SharedFlow<PublishDiagnosticsParams> get() = diagnosticsFlow
 
@@ -172,15 +179,27 @@ class CosmicLanguageClient(private val project: Project? = null) : LanguageClien
     val progressReports: SharedFlow<Pair<String, String>> get() = progressReportsFlow
 
     private val cachedDiagnostics = ConcurrentHashMap<String, PublishDiagnosticsParams>()
+    private val allDiagnosticsState = MutableStateFlow<Map<String, PublishDiagnosticsParams>>(emptyMap())
+    val allCachedDiagnostics: StateFlow<Map<String, PublishDiagnosticsParams>> = allDiagnosticsState.asStateFlow()
+
     private val dynamicRegistrations = ConcurrentHashMap<String, Registration>()
 
-    fun getDiagnosticsFor(uriString: String, fileName: String): PublishDiagnosticsParams? {
+    fun getDiagnosticsFor(uriString: String, fileName: String = ""): PublishDiagnosticsParams? {
         val direct = cachedDiagnostics[uriString]
         if (direct != null) return direct
+        val targetPath = normalizeUriPath(uriString)
+        if (targetPath != null) {
+            return cachedDiagnostics.values.firstOrNull { params ->
+                normalizeUriPath(params.uri) == targetPath
+            }
+        }
         return cachedDiagnostics.values.firstOrNull {
-            it.uri.endsWith("/$fileName") || it.uri.endsWith(fileName) || it.uri.trimEnd('/') == uriString.trimEnd('/')
+            it.uri.trimEnd('/') == uriString.trimEnd('/')
         }
     }
+
+    fun getAllCachedDiagnostics(): Map<String, PublishDiagnosticsParams> =
+        cachedDiagnostics.toMap()
 
     fun hasDynamicCapability(method: String): Boolean =
         dynamicRegistrations.values.any { it.method == method }
@@ -191,8 +210,16 @@ class CosmicLanguageClient(private val project: Project? = null) : LanguageClien
     override fun telemetryEvent(`object`: Any?) {}
 
     override fun publishDiagnostics(diagnostics: PublishDiagnosticsParams) {
-        cachedDiagnostics[diagnostics.uri] = diagnostics
+        val key = normalizeUriPath(diagnostics.uri) ?: diagnostics.uri
+        if (diagnostics.diagnostics.isNullOrEmpty()) {
+            cachedDiagnostics.remove(diagnostics.uri)
+            cachedDiagnostics.remove(key)
+        } else {
+            cachedDiagnostics[diagnostics.uri] = diagnostics
+        }
+        allDiagnosticsState.value = cachedDiagnostics.toMap()
         diagnosticsFlow.tryEmit(diagnostics)
+        onDiagnosticsPublished?.invoke(diagnostics)
     }
 
     override fun showMessage(messageParams: MessageParams) {
@@ -381,8 +408,42 @@ class CosmicLanguageClient(private val project: Project? = null) : LanguageClien
     }
 
     override fun showDocument(params: ShowDocumentParams): CompletableFuture<ShowDocumentResult> {
-        return CompletableFuture.completedFuture(ShowDocumentResult(true))
+        val targetFile = LspNavigationService.uriToFile(params.uri)
+        if (targetFile != null && targetFile.exists()) {
+            val sel = params.selection
+            val startLine = sel?.start?.line ?: 0
+            val startCol = sel?.start?.character ?: 0
+            val endLine = sel?.end?.line ?: startLine
+            val endCol = sel?.end?.character ?: startCol
+            val navTarget = org.cosmicide.editor.navigation.NavigationTarget(
+                file = targetFile,
+                startLine = startLine,
+                startColumn = startCol,
+                endLine = endLine,
+                endColumn = endCol
+            )
+            val mainLooper = runCatching { android.os.Looper.getMainLooper() }.getOrNull()
+            if (mainLooper != null && android.os.Looper.myLooper() != mainLooper) {
+                android.os.Handler(mainLooper).post {
+                    org.cosmicide.editor.navigation.EditorNavigationCoordinator.navigate(navTarget)
+                }
+            } else {
+                org.cosmicide.editor.navigation.EditorNavigationCoordinator.navigate(navTarget)
+            }
+            return CompletableFuture.completedFuture(ShowDocumentResult(true))
+        }
+        return CompletableFuture.completedFuture(ShowDocumentResult(false))
     }
+}
+
+internal fun normalizeUriPath(uriString: String?): String? {
+    if (uriString.isNullOrBlank()) return null
+    val parsed = runCatching { java.net.URI(uriString) }.getOrNull() ?: return null
+    val rawPath = parsed.path ?: parsed.schemeSpecificPart ?: return null
+    val file = runCatching { File(rawPath) }.getOrNull()
+    val redirected = if (file != null) redirectLspFilePath(file) else null
+    return (redirected?.let { f -> runCatching { f.canonicalPath }.getOrElse { f.absolutePath } }
+        ?: rawPath).trimEnd('/')
 }
 
 class LspSession(
@@ -474,6 +535,43 @@ object LspSessionManager {
     private val sessions = ConcurrentHashMap<String, LspSession>()
     private val initializationJobs = ConcurrentHashMap<String, Deferred<LspSession?>>()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val _allDiagnostics = MutableStateFlow<Map<String, PublishDiagnosticsParams>>(emptyMap())
+    val allDiagnostics: StateFlow<Map<String, PublishDiagnosticsParams>> = _allDiagnostics.asStateFlow()
+
+    private val _activeProgress = MutableStateFlow<Pair<String, String>?>(null)
+    val activeProgress: StateFlow<Pair<String, String>?> = _activeProgress.asStateFlow()
+
+    fun matchesFileUri(uriString: String?, file: File): Boolean {
+        val incomingPath = normalizeUriPath(uriString) ?: return false
+        val filePath = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }.trimEnd('/')
+        return incomingPath == filePath
+    }
+
+    fun activeSessionsForProject(project: Project): List<LspSession> {
+        val prefix = "${project.root.absolutePath}:"
+        return sessions.entries.filter { it.key.startsWith(prefix) }.map { it.value }
+    }
+
+    fun updateCachedDiagnostics(params: PublishDiagnosticsParams) {
+        val key = normalizeUriPath(params.uri) ?: params.uri
+        _allDiagnostics.update { current ->
+            val next = current.toMutableMap()
+            if (params.diagnostics.isNullOrEmpty()) {
+                next.remove(key)
+            } else {
+                next[key] = params
+            }
+            next
+        }
+    }
+
+    fun clearCachedDiagnosticsFor(file: File) {
+        val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }.trimEnd('/')
+        _allDiagnostics.update { current ->
+            if (key in current) current - key else current
+        }
+    }
 
     init {
         runCatching {
@@ -589,7 +687,10 @@ object LspSessionManager {
             val connection = definition.connectionFactory.create(request)
             connection.start()
 
-            val client = CosmicLanguageClient(project)
+            val client = CosmicLanguageClient(
+                project = project,
+                onDiagnosticsPublished = { params -> updateCachedDiagnostics(params) }
+            )
             val launcher = Launcher.createLauncher(
                 client,
                 LanguageServer::class.java,
@@ -945,6 +1046,35 @@ object LspSessionManager {
         session.notifyDocumentClosed(file.toURI().toString())
     }
 
+    fun notifyFileRenamed(project: Project, oldFile: File, newFile: File) {
+        clearCachedDiagnosticsFor(oldFile)
+        val params = org.eclipse.lsp4j.RenameFilesParams(
+            listOf(
+                org.eclipse.lsp4j.FileRename(
+                    oldFile.toURI().toString(),
+                    newFile.toURI().toString()
+                )
+            )
+        )
+        activeSessionsForProject(project).forEach { session ->
+            if (session.isAlive) {
+                runCatching { session.serverClient.didRenameFiles(params) }
+            }
+        }
+    }
+
+    fun notifyFileDeleted(project: Project, file: File) {
+        clearCachedDiagnosticsFor(file)
+        val params = org.eclipse.lsp4j.DeleteFilesParams(
+            listOf(org.eclipse.lsp4j.FileDelete(file.toURI().toString()))
+        )
+        activeSessionsForProject(project).forEach { session ->
+            if (session.isAlive) {
+                runCatching { session.serverClient.didDeleteFiles(params) }
+            }
+        }
+    }
+
     fun closeSession(project: Project, file: File) {
         val request = LspServerRequest(project, file)
         val provider = CosmicPluginHost
@@ -962,12 +1092,16 @@ object LspSessionManager {
 
     fun closeSessionsForProject(project: Project) {
         val prefix = "${project.root.absolutePath}:"
+        val rootPath = runCatching { project.root.canonicalPath }.getOrElse { project.root.absolutePath }.trimEnd('/')
         initializationJobs.keys.filter { it.startsWith(prefix) }.forEach { key ->
             initializationJobs.remove(key)?.cancel()
         }
         sessions.keys.filter { it.startsWith(prefix) }.forEach { key ->
             val session = sessions.remove(key)
             session?.shutdown()
+        }
+        _allDiagnostics.update { current ->
+            current.filterKeys { !it.startsWith(rootPath) }
         }
     }
 

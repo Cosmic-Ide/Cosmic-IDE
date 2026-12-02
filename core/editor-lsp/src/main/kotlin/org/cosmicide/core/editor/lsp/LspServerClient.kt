@@ -214,27 +214,27 @@ class StandardLanguageServerClient(
     }
 
     override suspend fun declaration(params: DeclarationParams): Either<List<Location>, List<LocationLink>>? {
-        return runCatching { server.textDocumentService.declaration(params)?.get() as? Either<List<Location>, List<LocationLink>> }.getOrNull()
+        return runCatching { server.textDocumentService.declaration(params)?.get() }.getOrNull()
     }
 
     override suspend fun definition(params: DefinitionParams): Either<List<Location>, List<LocationLink>>? {
-        return runCatching { server.textDocumentService.definition(params)?.get() as? Either<List<Location>, List<LocationLink>> }.getOrNull()
+        return runCatching { server.textDocumentService.definition(params)?.get() }.getOrNull()
     }
 
     override suspend fun typeDefinition(params: TypeDefinitionParams): Either<List<Location>, List<LocationLink>>? {
-        return runCatching { server.textDocumentService.typeDefinition(params)?.get() as? Either<List<Location>, List<LocationLink>> }.getOrNull()
+        return runCatching { server.textDocumentService.typeDefinition(params)?.get() }.getOrNull()
     }
 
     override suspend fun implementation(params: ImplementationParams): Either<List<Location>, List<LocationLink>>? {
-        return runCatching { server.textDocumentService.implementation(params)?.get() as? Either<List<Location>, List<LocationLink>> }.getOrNull()
+        return runCatching { server.textDocumentService.implementation(params)?.get() }.getOrNull()
     }
 
     override suspend fun references(params: ReferenceParams): List<Location>? {
-        return runCatching { server.textDocumentService.references(params)?.get() as? List<Location> }.getOrNull()
+        return runCatching { server.textDocumentService.references(params)?.get() }.getOrNull()
     }
 
     override suspend fun documentHighlight(params: DocumentHighlightParams): List<DocumentHighlight>? {
-        return runCatching { server.textDocumentService.documentHighlight(params)?.get() as? List<DocumentHighlight> }.getOrNull()
+        return runCatching { server.textDocumentService.documentHighlight(params)?.get() }.getOrNull()
     }
 
     override suspend fun documentSymbol(params: DocumentSymbolParams): List<Either<SymbolInformation, DocumentSymbol>>? {
@@ -250,7 +250,7 @@ class StandardLanguageServerClient(
     }
 
     override suspend fun codeLens(params: CodeLensParams): List<CodeLens>? {
-        return runCatching { server.textDocumentService.codeLens(params)?.get() as? List<CodeLens> }.getOrNull()
+        return runCatching { server.textDocumentService.codeLens(params)?.get() }.getOrNull()
     }
 
     override suspend fun resolveCodeLens(codeLens: CodeLens): CodeLens? {
@@ -274,19 +274,19 @@ class StandardLanguageServerClient(
     }
 
     override suspend fun formatting(params: DocumentFormattingParams): List<TextEdit>? {
-        return runCatching { server.textDocumentService.formatting(params)?.get() as? List<TextEdit> }.getOrNull()
+        return runCatching { server.textDocumentService.formatting(params)?.get() }.getOrNull()
     }
 
     override suspend fun rangeFormatting(params: DocumentRangeFormattingParams): List<TextEdit>? {
-        return runCatching { server.textDocumentService.rangeFormatting(params)?.get() as? List<TextEdit> }.getOrNull()
+        return runCatching { server.textDocumentService.rangeFormatting(params)?.get() }.getOrNull()
     }
 
     override suspend fun rangesFormatting(params: DocumentRangesFormattingParams): List<TextEdit>? {
-        return runCatching { server.textDocumentService.rangesFormatting(params)?.get() as? List<TextEdit> }.getOrNull()
+        return runCatching { server.textDocumentService.rangesFormatting(params)?.get() }.getOrNull()
     }
 
     override suspend fun onTypeFormatting(params: DocumentOnTypeFormattingParams): List<TextEdit>? {
-        return runCatching { server.textDocumentService.onTypeFormatting(params)?.get() as? List<TextEdit> }.getOrNull()
+        return runCatching { server.textDocumentService.onTypeFormatting(params)?.get() }.getOrNull()
     }
 
     override suspend fun prepareRename(params: PrepareRenameParams): Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>? {
@@ -358,7 +358,7 @@ class StandardLanguageServerClient(
     }
 
     override suspend fun workspaceSymbol(params: WorkspaceSymbolParams): Either<List<SymbolInformation>, List<WorkspaceSymbol>>? {
-        return runCatching { server.workspaceService.symbol(params)?.get() as? Either<List<SymbolInformation>, List<WorkspaceSymbol>> }.getOrNull()
+        return runCatching { server.workspaceService.symbol(params)?.get() }.getOrNull()
     }
 
     override suspend fun resolveWorkspaceSymbol(symbol: WorkspaceSymbol): WorkspaceSymbol? {

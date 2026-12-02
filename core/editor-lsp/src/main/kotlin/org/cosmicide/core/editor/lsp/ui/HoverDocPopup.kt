@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -88,28 +89,11 @@ fun HoverDocPopup(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                color = Color(0xFF89B4FA).copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(
-                                    text = "DOCS",
-                                    color = Color(0xFF89B4FA),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            Text(
-                                text = "L${hoverInfo.position.line + 1}:${hoverInfo.position.column + 1}",
-                                color = theme.text.copy(alpha = 0.5f),
-                                fontSize = 11.sp
-                            )
-                        }
+                        Text(
+                            text = "L${hoverInfo.position.line + 1}:${hoverInfo.position.column + 1}",
+                            color = theme.text.copy(alpha = 0.5f),
+                            fontSize = 11.sp
+                        )
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -171,12 +155,20 @@ fun HoverDocPopup(
 
                     HorizontalDivider(color = theme.selectionColor.copy(alpha = 0.2f), thickness = 0.5.dp)
 
-                    // Scrollable documentation content body
+                    // Scrollable documentation content body (bounded so it never crosses onto the cursor line)
+                    val density = LocalDensity.current
+                    val viewportHeightPx = coordinator.state.viewportHeight
+                    val maxDocBodyHeight = if (viewportHeightPx > 0f) {
+                        val halfViewportDp = with(density) { (viewportHeightPx * 0.45f).toDp() }
+                        (halfViewportDp - 56.dp).coerceIn(100.dp, 220.dp)
+                    } else {
+                        220.dp
+                    }
                     val scrollState = rememberScrollState()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 240.dp)
+                            .heightIn(max = maxDocBodyHeight)
                             .verticalScroll(scrollState)
                     ) {
                         org.cosmicide.core.markdown.ui.MarkdownView(

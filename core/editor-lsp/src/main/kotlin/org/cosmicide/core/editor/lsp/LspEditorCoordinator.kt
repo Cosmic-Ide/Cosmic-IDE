@@ -190,6 +190,8 @@ class LspEditorCoordinator(
         private set
 
     var occurrenceHighlightColor = Color(0x3389B4FA)
+    var tabSize: Int = 4
+    var insertSpaces: Boolean = true
 
     init {
         // Register default LSP keyboard actions
@@ -481,7 +483,6 @@ class LspEditorCoordinator(
                 refreshDocumentLinks()
                 refreshCodeLenses()
                 refreshDocumentColors()
-                notifySave()
             } finally {
                 isSyncing = false
             }
@@ -496,13 +497,6 @@ class LspEditorCoordinator(
             val change = TextDocumentContentChangeEvent(fullText)
             val params = DidChangeTextDocumentParams(textDoc, listOf(change))
             client.didChange(params)
-
-            val file = runCatching {
-                if (uri.scheme == "file") java.io.File(uri.path) else null
-            }.getOrNull()
-            if (file != null && file.exists()) {
-                file.writeText(fullText)
-            }
         }
     }
 
@@ -515,11 +509,21 @@ class LspEditorCoordinator(
             } else null
         }.getOrNull()
 
-        val tokens = serverTokens ?: LspSemanticTokensGenerator.generateSemanticTokens(
+        if (serverTokens != null) {
+            withContext(mainDispatcher) {
+                LspSemanticTokensAdapter.applySemanticTokens(serverTokens, legend, state.spanManager)
+            }
+            return@withContext
+        }
+
+        val tokens = LspSemanticTokensGenerator.generateSemanticTokens(
             buffer = state.buffer,
             languageId = languageId,
             legend = legend
         )
+        if (tokens.data.isEmpty()) {
+            return@withContext
+        }
 
         withContext(mainDispatcher) {
             LspSemanticTokensAdapter.applySemanticTokens(tokens, legend, state.spanManager)
@@ -826,7 +830,7 @@ class LspEditorCoordinator(
     }
 
     suspend fun checkOnTypeFormatting(ch: Char, position: TextPosition) =
-        formattingHandler.checkOnTypeFormatting(ch, position)
+        formattingHandler.checkOnTypeFormatting(ch, position, tabSize, insertSpaces)
 
     private suspend fun updateDocumentHighlights(position: TextPosition) = withContext(ioDispatcher) {
         runCatching {
@@ -853,10 +857,10 @@ class LspEditorCoordinator(
         }
     }
 
-    suspend fun formatDocument(tabSize: Int = 4, insertSpaces: Boolean = true): Boolean =
+    suspend fun formatDocument(tabSize: Int = this.tabSize, insertSpaces: Boolean = this.insertSpaces): Boolean =
         formattingHandler.formatDocument(tabSize, insertSpaces)
 
-    suspend fun formatRange(range: TextRange, tabSize: Int = 4, insertSpaces: Boolean = true): Boolean =
+    suspend fun formatRange(range: TextRange, tabSize: Int = this.tabSize, insertSpaces: Boolean = this.insertSpaces): Boolean =
         formattingHandler.formatRange(range, tabSize, insertSpaces)
 
     suspend fun goToDefinition(line: Int = state.cursorPosition.line, column: Int = state.cursorPosition.column): Boolean =
@@ -941,10 +945,18 @@ class LspEditorCoordinator(
                     Position(sel.end.line, sel.end.column)
                 )
             } else {
-                Range(
-                    Position(position.line, position.column),
-                    Position(position.line, position.column + sym.length)
-                )
+                val wordRange = getSymbolWordRange(position)
+                if (wordRange != null) {
+                    Range(
+                        Position(wordRange.start.line, wordRange.start.column),
+                        Position(wordRange.end.line, wordRange.end.column)
+                    )
+                } else {
+                    Range(
+                        Position(position.line, position.column),
+                        Position(position.line, position.column)
+                    )
+                }
             }
             showCodeActions(range)
         }
@@ -1052,10 +1064,9 @@ class LspEditorCoordinator(
                         (r.end.line == targetRange.start.line && r.end.character >= targetRange.start.character)
                 startsBeforeEnd && endsAfterStart
             }
-            val ctx = CodeActionContext(
-                matchedDiagnostics,
-                listOf(triggerKind.toString())
-            )
+            val ctx = CodeActionContext(matchedDiagnostics).apply {
+                this.triggerKind = triggerKind
+            }
             val params = CodeActionParams(
                 TextDocumentIdentifier(uri.toString()),
                 targetRange,
@@ -1106,6 +1117,13 @@ class LspEditorCoordinator(
     }
 
     suspend fun applyWorkspaceEdit(edit: WorkspaceEdit): Boolean {
+        val hostApplier = callbacks.onApplyWorkspaceEdit
+        if (hostApplier != null) {
+            return withContext(mainDispatcher) {
+                hostApplier.invoke(edit)
+            }
+        }
+
         val currentDocEdits = mutableListOf<TextEdit>()
 
         edit.changes?.forEach { (docUriStr, edits) ->
@@ -1135,7 +1153,6 @@ class LspEditorCoordinator(
             }
         }
 
-        callbacks.onApplyWorkspaceEdit?.invoke(edit)
         return true
     }
 
@@ -1313,18 +1330,12 @@ class LspEditorCoordinator(
     fun notifySave() {
         runCatching {
             val text = state.buffer.getText()
-            val file = runCatching {
-                if (uri.scheme == "file") java.io.File(uri.path) else null
-            }.getOrNull()
-            if (file != null && file.exists()) {
-                file.writeText(text)
-            }
             val params = DidSaveTextDocumentParams(TextDocumentIdentifier(uri.toString()), text)
             client.didSave(params)
         }
     }
 
-    fun dispose() {
+    fun dispose(sendDidClose: Boolean = true) {
         syncJob?.cancel()
         highlightJob?.cancel()
         completionJob?.cancel()
@@ -1338,10 +1349,8 @@ class LspEditorCoordinator(
         state.spanManager.clearSpansWithPriority(100)
         selectionRangeHandler.clearHistory()
         state.buffer.removeListener(textBufferListener)
-        if (connectionStatus == LspConnectionStatus.Connected) {
+        if (sendDidClose && connectionStatus == LspConnectionStatus.Connected) {
             runCatching {
-                val text = state.buffer.getText()
-                client.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(uri.toString()), text))
                 client.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(uri.toString())))
             }
         }

@@ -88,21 +88,8 @@ fun SignatureHelpPopup(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Surface(
-                            color = Color(0xFFA6E3A1).copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = "PARAMS",
-                                color = Color(0xFFA6E3A1),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-
                         IconButton(
                             onClick = { coordinator.dismissSignatureHelp() },
                             modifier = Modifier.size(20.dp)

@@ -8,7 +8,8 @@
 package org.cosmicide.editor.formatter
 
 import android.util.Log
-import org.cosmicide.core.editor.model.TextPosition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.cosmicide.core.editor.model.TextRange
 import org.cosmicide.core.editor.state.EditorState
 import org.cosmicide.editor.EditorExtensionPoints
@@ -50,13 +51,67 @@ object EditorFormatters {
                 }.getOrNull()
             } ?: return false
 
+        applyResult(state, result)
+        return true
+    }
+
+    /**
+     * Non-blocking formatter dispatch: executes matching formatter on [Dispatchers.IO]
+     * and applies the resulting text edits on [Dispatchers.Main].
+     */
+    suspend fun formatAsync(
+        project: Project?,
+        file: File,
+        state: EditorState,
+        range: TextRange? = null
+    ): Boolean {
+        val originalText = withContext(Dispatchers.Main.immediate) { state.buffer.getText() }
+        val request = EditorFormatterRequest(
+            project = project,
+            file = file,
+            text = originalText,
+            range = range
+        )
+
+        val result = withContext(Dispatchers.IO) {
+            val providers = CosmicPluginHost
+                .enabledExtensions(EditorExtensionPoints.FORMATTER_PROVIDER)
+                .filter { provider ->
+                    runCatching { provider.supports(request) }
+                        .onFailure {
+                            Log.w(TAG, "Formatter provider ${provider.id} failed to match", it)
+                        }
+                        .getOrDefault(false)
+                }
+            for (provider in providers) {
+                val formatted = runCatching {
+                    provider.formatAsync(request)
+                }.onFailure {
+                    Log.w(TAG, "Formatter provider ${provider.id} failed", it)
+                }.getOrNull()
+                if (formatted != null) return@withContext formatted
+            }
+            null
+        } ?: return false
+
+        withContext(Dispatchers.Main.immediate) {
+            applyResult(state, result)
+        }
+        return true
+    }
+
+    private fun applyResult(
+        state: EditorState,
+        result: org.cosmicide.editor.EditorFormatterResult
+    ) {
         val replacementRange: TextRange? = result.replacementRange
         if (replacementRange == null) {
-            state.buffer.setText(result.text)
+            if (result.text != state.buffer.getText()) {
+                state.buffer.setText(result.text)
+            }
         } else {
             state.buffer.replace(replacementRange, result.text)
         }
-        return true
     }
 
     private const val TAG = "EditorFormatters"

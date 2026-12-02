@@ -416,9 +416,9 @@ class LspAdaptersTest {
         // Verify queried range is within bounds: end line must be 2 (lineCount - 1), not lineCount
         assertNotNull(queriedRange)
         assertEquals(0, queriedRange!!.start.line)
-        assertEquals(0, queriedRange!!.start.character)
-        assertEquals(2, queriedRange!!.end.line)
-        assertEquals(1, queriedRange!!.end.character)
+        assertEquals(0, queriedRange.start.character)
+        assertEquals(2, queriedRange.end.line)
+        assertEquals(1, queriedRange.end.character)
 
         // Verify hints updated in state
         val hints = state.inlayHintManager.getHintsForLine(1)

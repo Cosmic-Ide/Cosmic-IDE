@@ -51,7 +51,11 @@ class WorkspaceEditManagerTest {
             writeText("val a = 1\nval b = 2\n")
         }
 
-        val vm = EditorViewModel()
+        val vm = EditorViewModel(
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+            autoSaveDelayMs = 0L,
+            isAutoSaveEnabled = { false }
+        )
         val state = vm.getOrCreateState(testFile, testFile.readText())
         vm.openFile(testFile)
         WorkspaceEditManager.activeViewModel = WeakReference(vm)
@@ -100,5 +104,48 @@ class WorkspaceEditManagerTest {
         assertTrue(fileRenamed.exists())
         assertEquals("// old", fileRenamed.readText())
         assertFalse(fileToDelete.exists())
+    }
+
+    @Test
+    fun `coordinator with WorkspaceEditManager applies active document edit exactly once`() {
+        val testFile = tempFolder.newFile("SingleApply.kt").apply {
+            writeText("val foo = 1\n")
+        }
+        val vm = EditorViewModel(
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+            autoSaveDelayMs = 0L,
+            isAutoSaveEnabled = { false }
+        )
+        val state = vm.getOrCreateState(testFile, testFile.readText())
+        vm.openFile(testFile)
+        WorkspaceEditManager.activeViewModel = WeakReference(vm)
+
+        try {
+            val coordinator = org.cosmicide.core.editor.lsp.LspEditorCoordinator(
+                state = state,
+                uri = testFile.toURI(),
+                client = object : org.cosmicide.core.editor.lsp.LspServerClient {},
+                scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+                callbacks = org.cosmicide.core.editor.lsp.LspEditorCallbacks(
+                    onApplyWorkspaceEdit = { WorkspaceEditManager.applyWorkspaceEdit(it) }
+                ),
+                ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+                mainDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+            )
+            val edit = WorkspaceEdit(
+                mapOf(
+                    testFile.toURI().toString() to listOf(
+                        TextEdit(Range(Position(0, 4), Position(0, 7)), "barBaz")
+                    )
+                )
+            )
+            kotlinx.coroutines.runBlocking {
+                coordinator.applyWorkspaceEdit(edit)
+            }
+            assertEquals("val barBaz = 1\n", state.buffer.getText())
+            assertEquals("val barBaz = 1\n", testFile.readText())
+        } finally {
+            WorkspaceEditManager.activeViewModel = null
+        }
     }
 }

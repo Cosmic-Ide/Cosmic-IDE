@@ -44,9 +44,10 @@ fun LspCodeEditor(
     modifier: Modifier = Modifier,
     theme: EditorTheme = EditorTheme.CosmicDark,
     options: CodeEditorOptions = CodeEditorOptions.Default,
+    autoDisposeCoordinator: Boolean = true,
     onCursorChange: ((TextPosition) -> Unit)? = null
 ) {
-    if (coordinator != null) {
+    if (coordinator != null && autoDisposeCoordinator) {
         DisposableEffect(coordinator) {
             onDispose {
                 coordinator.dispose()
@@ -54,19 +55,21 @@ fun LspCodeEditor(
         }
     }
 
-    // Keep selection menu compact and dismiss selection panel when code action popup is visible
-    val effectiveOptions = remember(options, coordinator?.isCodeActionPopupVisible) {
+    // Wire LSP selection actions and hide selection menu while code action popup is visible
+    val effectiveOptions = remember(
+        options,
+        coordinator,
+        coordinator?.isCodeActionPopupVisible,
+        coordinator?.activeQuickFixes
+    ) {
         if (coordinator != null) {
             options.copy(
-                showSelectionMenu = options.showSelectionMenu && !coordinator.isCodeActionPopupVisible
+                showSelectionMenu = options.showSelectionMenu && !coordinator.isCodeActionPopupVisible,
+                customSelectionActions = options.customSelectionActions + coordinator.createSelectionActions()
             )
         } else {
             options
         }
-    }
-
-    LaunchedEffect(state.cursorPosition, coordinator) {
-        coordinator?.onCursorPositionChanged(state.cursorPosition)
     }
 
     // Automatically resolve documentation, signatures, edits, and commands for active completion item
@@ -96,6 +99,31 @@ fun LspCodeEditor(
         )
 
         if (coordinator != null) {
+            val metrics = state.lineMetrics
+            val cursorInUpperHalf = if (metrics != null && state.viewportHeight > 0f) {
+                val cursorVLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
+                val cursorCenterY = cursorVLine * metrics.lineHeight - state.scrollY + (metrics.lineHeight / 2f)
+                cursorCenterY < state.viewportHeight / 2f
+            } else {
+                true
+            }
+            val oppositeAlignment = if (cursorInUpperHalf) Alignment.BottomCenter else Alignment.TopCenter
+            val completionVisible = state.completionManager.isVisible && state.completionManager.filteredItems.isNotEmpty()
+            val completionBelow = if (metrics != null && state.viewportHeight > 0f) {
+                val cursorVLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
+                val cursorTopY = cursorVLine * metrics.lineHeight - state.scrollY
+                val spaceBelow = (state.viewportHeight - (cursorTopY + metrics.lineHeight)).coerceAtLeast(0f)
+                val spaceAbove = cursorTopY.coerceAtLeast(0f)
+                spaceBelow >= spaceAbove
+            } else {
+                true
+            }
+            val signatureAlignment = if (completionVisible) {
+                if (completionBelow) Alignment.TopCenter else Alignment.BottomCenter
+            } else {
+                oppositeAlignment
+            }
+
             // Subtle, non-blocking progress indicator when LSP is initializing in the background
             if (coordinator.isConnecting) {
                 LinearProgressIndicator(
@@ -108,22 +136,22 @@ fun LspCodeEditor(
                 )
             }
 
-            // Floating Signature Help above active parameter editing
+            // Signature Help positioned away from the active cursor line (and completion list)
             SignatureHelpPopup(
                 coordinator = coordinator,
                 theme = theme,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
+                    .align(signatureAlignment)
+                    .padding(vertical = 8.dp)
             )
 
-            // Floating Hover Documentation card
+            // Floating Hover Documentation card placed in the opposite half from the cursor
             HoverDocPopup(
                 coordinator = coordinator,
                 theme = theme,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
+                    .align(oppositeAlignment)
+                    .padding(vertical = 8.dp)
             )
 
             // Floating Code Action & Quick Fix popup

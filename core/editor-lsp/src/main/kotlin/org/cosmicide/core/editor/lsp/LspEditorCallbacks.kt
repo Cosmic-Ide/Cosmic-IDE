@@ -1,6 +1,7 @@
 package org.cosmicide.core.editor.lsp
 
 import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.WorkspaceEdit
 import java.net.URI
 
@@ -15,6 +16,12 @@ data class LspEditorCallbacks(
      * If the target is in a different file/URI, this callback is invoked for the host application to open/switch tabs.
      */
     val onNavigate: (uri: URI, line: Int, column: Int) -> Unit = { _, _, _ -> },
+
+    /**
+     * Triggered when navigation (references, definitions, implementations) resolves to multiple locations,
+     * allowing the host application to present a picker sheet/panel.
+     */
+    val onLocationsFound: ((title: String, locations: List<Location>) -> Unit)? = null,
 
     /**
      * Triggered to notify the host application (e.g. Toast, Snackbar, or Log).

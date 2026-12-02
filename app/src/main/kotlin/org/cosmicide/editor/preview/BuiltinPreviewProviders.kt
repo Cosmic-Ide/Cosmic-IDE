@@ -33,6 +33,7 @@ import org.cosmicide.editor.EditorPreviewRenderRequest
 import org.cosmicide.plugin.api.MutableExtensionRegistry
 import org.cosmicide.plugin.api.PluginIds
 import org.cosmicide.ui.theme.IDETheme
+import java.io.File
 
 fun registerBuiltinPreviewExtensions(registry: MutableExtensionRegistry) {
     listOf(
@@ -73,7 +74,11 @@ internal object MarkdownPreviewProvider : EditorPreviewProvider {
         composeView.tag = contentKey
         composeView.setContent {
             IDETheme {
-                MarkdownPreviewContent(content)
+                MarkdownPreviewContent(
+                    content = content,
+                    baseDir = request.file.parentFile,
+                    rootDir = request.project.root
+                )
             }
         }
     }
@@ -84,8 +89,21 @@ internal object MarkdownPreviewProvider : EditorPreviewProvider {
 }
 
 @Composable
-private fun MarkdownPreviewContent(content: String) {
+private fun MarkdownPreviewContent(
+    content: String,
+    baseDir: File?,
+    rootDir: File?,
+) {
     val scrollState = rememberScrollState()
+    val codeFont = androidx.compose.runtime.remember {
+        org.cosmicide.editor.theme.EditorThemeResolver.resolveFontFamily()
+    }
+    val baseEditorTheme = org.cosmicide.core.editor.theme.EditorTheme.CosmicDark
+    val markdownTheme = org.cosmicide.core.markdown.ui.MarkdownTheme.default(
+        editorTheme = baseEditorTheme.copy(
+            textStyle = baseEditorTheme.textStyle.copy(fontFamily = codeFont)
+        )
+    )
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface
@@ -97,7 +115,10 @@ private fun MarkdownPreviewContent(content: String) {
                     .fillMaxSize()
                     .verticalScroll(scrollState)
                     .padding(18.dp),
-                showCodeLineNumbers = true
+                theme = markdownTheme,
+                showCodeLineNumbers = true,
+                baseDir = baseDir,
+                rootDir = rootDir
             )
         }
     }

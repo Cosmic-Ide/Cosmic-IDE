@@ -47,7 +47,7 @@ object WorkspaceEditManager {
     fun applyWorkspaceEdit(edit: WorkspaceEdit): Boolean {
         val looper = runCatching { Looper.myLooper() }.getOrNull()
         val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull()
-        if (looper == null || mainLooper == null || looper == mainLooper) {
+        if (mainLooper == null || looper == mainLooper) {
             return applyWorkspaceEditInternal(edit)
         } else {
             val latch = CountDownLatch(1)
@@ -115,10 +115,8 @@ object WorkspaceEditManager {
                     val newFile = LspNavigationService.uriToFile(op.newUri) ?: continue
                     if (oldFile.exists()) {
                         newFile.parentFile?.mkdirs()
-                        oldFile.renameTo(newFile)
-                        if (vm != null && vm.openFiles.contains(oldFile)) {
-                            vm.closeTab(oldFile)
-                            vm.openFile(newFile)
+                        if (oldFile.renameTo(newFile)) {
+                            vm?.onFileRenamed(oldFile, newFile)
                         }
                     }
                 }
@@ -126,9 +124,7 @@ object WorkspaceEditManager {
                     val file = LspNavigationService.uriToFile(op.uri) ?: continue
                     if (file.exists()) {
                         file.deleteRecursively()
-                        if (vm != null && vm.openFiles.contains(file)) {
-                            vm.closeTab(file)
-                        }
+                        vm?.onFileDeleted(file)
                     }
                 }
             }
@@ -141,9 +137,10 @@ object WorkspaceEditManager {
             val state = vm?.stateFor(file)
 
             if (state != null) {
-                // Apply to active EditorState buffer in memory
+                // Apply once to active EditorState buffer in memory
                 applyEditsToBuffer(state.buffer, edits)
                 vm.onDocumentContentChanged(file, state.buffer.getText())
+                vm.saveFile(file)
             } else if (file.exists()) {
                 // Apply directly to file on disk
                 try {
@@ -154,9 +151,10 @@ object WorkspaceEditManager {
                     file.writeText(newContent)
                     vm?.ensureDocument(file, newContent)?.let {
                         vm.onDocumentContentChanged(file, newContent)
+                        vm.saveFile(file)
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to apply edits to unopened file: ${file.path}", e)
+                    runCatching { Log.e(TAG, "Failed to apply edits to unopened file: ${file.path}", e) }
                     return false
                 }
             }

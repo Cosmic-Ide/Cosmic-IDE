@@ -7,7 +7,10 @@
 
 package org.cosmicide.editor.formatter
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.cosmicide.common.Prefs
 import org.cosmicide.core.editor.model.TextBuffer
 import org.cosmicide.core.editor.model.TextPosition
 import org.cosmicide.core.editor.model.TextRange
@@ -36,7 +39,7 @@ object LspEditorFormatterProvider : EditorFormatterProvider {
 
     override fun supports(request: EditorFormatterRequest): Boolean {
         val project = request.project ?: return false
-        val session = LspSessionManager.getSessionFor(project, request.file) ?: return false
+        val session = LspSessionManager.peekSession(project, request.file) ?: return false
         val caps = session.capabilities ?: return false
         return if (request.range != null) {
             caps.supportsRangeFormatting()
@@ -46,16 +49,24 @@ object LspEditorFormatterProvider : EditorFormatterProvider {
     }
 
     override fun format(request: EditorFormatterRequest): EditorFormatterResult {
-        val project = request.project ?: return EditorFormatterResult(request.text)
-        val session = LspSessionManager.getSessionFor(project, request.file)
-            ?: return EditorFormatterResult(request.text)
+        return runBlocking(Dispatchers.IO) {
+            formatAsync(request)
+        }
+    }
 
-        val range = request.range
-        val docId = TextDocumentIdentifier(request.file.toURI().toString())
-        val options = FormattingOptions(4, true)
+    override suspend fun formatAsync(request: EditorFormatterRequest): EditorFormatterResult =
+        withContext(Dispatchers.IO) {
+            val project = request.project ?: return@withContext EditorFormatterResult(request.text)
+            val session = LspSessionManager.getSessionAsync(project, request.file)
+                ?: return@withContext EditorFormatterResult(request.text)
 
-        val textEdits = runBlocking {
-            if (range != null) {
+            val range = request.range
+            val docId = TextDocumentIdentifier(request.file.toURI().toString())
+            val tabSize = runCatching { Prefs.tabSize }.getOrDefault(4)
+            val useSpaces = runCatching { Prefs.useSpaces }.getOrDefault(true)
+            val options = FormattingOptions(tabSize, useSpaces)
+
+            val textEdits = if (range != null) {
                 val lspRange = Range(
                     Position(range.start.line, range.start.column),
                     Position(range.end.line, range.end.column)
@@ -66,21 +77,36 @@ object LspEditorFormatterProvider : EditorFormatterProvider {
                 val params = DocumentFormattingParams(docId, options)
                 session.serverClient.formatting(params).orEmpty()
             }
-        }
 
-        if (textEdits.isEmpty()) {
-            return EditorFormatterResult(request.text)
-        }
+            if (textEdits.isEmpty()) {
+                return@withContext EditorFormatterResult(request.text)
+            }
 
-        val buffer = TextBuffer(request.text)
-        val sorted = textEdits.sortedByDescending { it.range.start.line * 100000 + it.range.start.character }
-        for (edit in sorted) {
-            val r = TextRange(
-                TextPosition(edit.range.start.line, edit.range.start.character),
-                TextPosition(edit.range.end.line, edit.range.end.character)
-            )
-            buffer.replace(r, edit.newText)
+            val buffer = TextBuffer(request.text)
+            val sorted = textEdits.withIndex().sortedWith { a, b ->
+                val endLineCmp = b.value.range.end.line.compareTo(a.value.range.end.line)
+                if (endLineCmp != 0) endLineCmp
+                else {
+                    val endCharCmp = b.value.range.end.character.compareTo(a.value.range.end.character)
+                    if (endCharCmp != 0) endCharCmp
+                    else {
+                        val startLineCmp = b.value.range.start.line.compareTo(a.value.range.start.line)
+                        if (startLineCmp != 0) startLineCmp
+                        else {
+                            val startCharCmp = b.value.range.start.character.compareTo(a.value.range.start.character)
+                            if (startCharCmp != 0) startCharCmp else b.index.compareTo(a.index)
+                        }
+                    }
+                }
+            }
+            for (indexed in sorted) {
+                val edit = indexed.value
+                val r = TextRange(
+                    TextPosition(edit.range.start.line, edit.range.start.character),
+                    TextPosition(edit.range.end.line, edit.range.end.character)
+                )
+                buffer.replace(r, edit.newText)
+            }
+            EditorFormatterResult(buffer.getText())
         }
-        return EditorFormatterResult(buffer.getText())
-    }
 }

@@ -7,15 +7,19 @@
 
 package org.cosmicide
 
-import android.annotation.SuppressLint
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsProvider
+import org.cosmicide.util.isInsideCanonicalRoot
+import org.cosmicide.util.resolveConfined
+import org.cosmicide.util.resolveConfinedChild
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.file.Files
+import java.nio.file.Path
 
 class FilesDocumentsProvider : DocumentsProvider() {
 
@@ -29,6 +33,12 @@ class FilesDocumentsProvider : DocumentsProvider() {
     )
 
     override fun onCreate(): Boolean = true
+
+    private fun requireResolver(): DocumentsProviderPathResolver {
+        val dataDir = context?.dataDir
+            ?: throw FileNotFoundException("Application storage root is unavailable")
+        return DocumentsProviderPathResolver(dataDir)
+    }
 
     override fun queryRoots(projection: Array<String>?): Cursor {
         val result = MatrixCursor(
@@ -66,18 +76,22 @@ class FilesDocumentsProvider : DocumentsProvider() {
         return result
     }
 
+    @Throws(FileNotFoundException::class)
     override fun queryDocument(documentId: String?, projection: Array<String>?): Cursor {
         val cols = projection ?: this.projection
         val result = MatrixCursor(cols)
-        val file = getFileForDocumentId(documentId)
+        val resolver = requireResolver()
+        val file = resolver.resolveDocumentId(documentId)
 
         if (file.exists()) {
-            result.addRow(buildDocumentRow(file, documentId ?: ROOT_ID, cols))
+            val canonicalDocId = resolver.documentIdForFile(file) ?: ROOT_ID
+            result.addRow(buildDocumentRow(file, canonicalDocId, cols))
         }
 
         return result
     }
 
+    @Throws(FileNotFoundException::class)
     override fun queryChildDocuments(
         parentDocumentId: String?,
         projection: Array<String>?,
@@ -85,12 +99,13 @@ class FilesDocumentsProvider : DocumentsProvider() {
     ): Cursor {
         val cols = projection ?: this.projection
         val result = MatrixCursor(cols)
-        val parent = getFileForDocumentId(parentDocumentId)
+        val resolver = requireResolver()
+        val parent = resolver.resolveDocumentId(parentDocumentId)
 
         val files = parent.listFiles() ?: return result
 
         files.forEach { file ->
-            val documentId = getDocumentIdForFile(file)
+            val documentId = resolver.documentIdForFile(file) ?: return@forEach
             result.addRow(buildDocumentRow(file, documentId, cols))
         }
 
@@ -102,16 +117,32 @@ class FilesDocumentsProvider : DocumentsProvider() {
         documentId: String?,
         mode: String?,
         signal: CancellationSignal?
-    ): ParcelFileDescriptor? {
-        val file = getFileForDocumentId(documentId)
+    ): ParcelFileDescriptor {
+        val resolver = requireResolver()
+        val file = resolver.resolveDocumentId(documentId)
+
+        if (file.isDirectory) {
+            throw FileNotFoundException("Cannot open directory as file: $documentId")
+        }
 
         // External apps might call openDocument before createDocument loop completes
         val isWrite = mode?.contains("w") == true
         if (isWrite) {
-            file.parentFile?.mkdirs()
+            val parent = file.parentFile
+            if (parent != null) {
+                if (!resolver.isConfinedFile(parent)) {
+                    throw FileNotFoundException("Parent escapes root for document $documentId")
+                }
+                parent.mkdirs()
+            }
         }
 
-        val accessMode = ParcelFileDescriptor.parseMode(mode ?: "r")
+        val accessMode = try {
+            ParcelFileDescriptor.parseMode(mode ?: "r")
+        } catch (e: IllegalArgumentException) {
+            throw FileNotFoundException("Invalid open mode $mode: ${e.message}")
+        }
+
         return try {
             ParcelFileDescriptor.open(file, accessMode)
         } catch (e: Exception) {
@@ -119,12 +150,14 @@ class FilesDocumentsProvider : DocumentsProvider() {
         }
     }
 
+    @Throws(FileNotFoundException::class)
     override fun createDocument(
         parentDocumentId: String?,
         mimeType: String?,
         displayName: String?
     ): String? {
-        val parent = getFileForDocumentId(parentDocumentId)
+        val resolver = requireResolver()
+        val parent = resolver.resolveDocumentId(parentDocumentId)
 
         if (!parent.exists()) {
             parent.mkdirs()
@@ -134,67 +167,86 @@ class FilesDocumentsProvider : DocumentsProvider() {
             return null
         }
 
-        val file = File(parent, displayName ?: "document")
+        val targetName = displayName?.takeIf { it.isNotBlank() } ?: "document"
+        val file = resolver.resolveChild(parent, targetName)
+            ?: throw FileNotFoundException("Invalid document name: $targetName")
 
         return try {
-            if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-                if (file.mkdir()) getDocumentIdForFile(file) else null
+            val created = if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                file.mkdir()
             } else {
-                if (file.createNewFile()) getDocumentIdForFile(file) else null
+                file.createNewFile()
             }
+            if (created) resolver.documentIdForFile(file) else null
         } catch (_: Exception) {
             null
         }
     }
 
+    @Throws(FileNotFoundException::class)
     override fun deleteDocument(documentId: String?) {
-        val file = getFileForDocumentId(documentId)
+        val resolver = requireResolver()
+        val file = resolver.resolveMutableDocument(documentId)
         if (file.exists()) {
             file.deleteRecursively()
         }
     }
 
+    @Throws(FileNotFoundException::class)
     override fun renameDocument(documentId: String?, displayName: String?): String? {
-        val file = getFileForDocumentId(documentId)
-        val newFile = File(file.parent, displayName ?: return null)
-        return if (file.exists() && file.renameTo(newFile)) getDocumentIdForFile(newFile) else null
-    }
+        val resolver = requireResolver()
+        val file = resolver.resolveMutableDocument(documentId)
+        val parent = file.parentFile ?: return null
+        val newName = displayName ?: return null
+        val newFile = resolver.resolveChild(parent, newName)
+            ?: throw FileNotFoundException("Invalid rename target: $newName")
 
-    override fun copyDocument(sourceDocumentId: String?, targetParentDocumentId: String?): String? {
-        val source = getFileForDocumentId(sourceDocumentId)
-        val targetParent = getFileForDocumentId(targetParentDocumentId)
-
-        if (!source.exists() || !targetParent.isDirectory) return null
-
-        val destination = File(targetParent, source.name)
-        if (destination.exists()) {
-            destination.deleteRecursively()
-        }
-
-        return if (source.copyRecursively(destination)) {
-            getDocumentIdForFile(destination)
+        return if (file.exists() && file.renameTo(newFile)) {
+            resolver.documentIdForFile(newFile)
         } else {
             null
         }
     }
 
+    @Throws(FileNotFoundException::class)
+    override fun copyDocument(sourceDocumentId: String?, targetParentDocumentId: String?): String? {
+        val resolver = requireResolver()
+        val source = resolver.resolveDocumentId(sourceDocumentId)
+        val targetParent = resolver.resolveDocumentId(targetParentDocumentId)
+
+        if (!source.exists() || !targetParent.isDirectory) return null
+
+        val destination = resolver.resolveTransferDestination(source, targetParent) ?: return null
+        if (destination.exists()) {
+            destination.deleteRecursively()
+        }
+
+        return if (source.copyRecursively(destination)) {
+            resolver.documentIdForFile(destination)
+        } else {
+            null
+        }
+    }
+
+    @Throws(FileNotFoundException::class)
     override fun moveDocument(
         sourceDocumentId: String?,
         sourceParentDocumentId: String?,
         targetParentDocumentId: String?
     ): String? {
-        val source = getFileForDocumentId(sourceDocumentId)
-        val targetParent = getFileForDocumentId(targetParentDocumentId)
+        val resolver = requireResolver()
+        val source = resolver.resolveMutableDocument(sourceDocumentId)
+        val targetParent = resolver.resolveDocumentId(targetParentDocumentId)
 
         if (!source.exists() || !targetParent.isDirectory) return null
 
-        val destination = File(targetParent, source.name)
+        val destination = resolver.resolveTransferDestination(source, targetParent) ?: return null
         if (destination.exists()) {
             destination.deleteRecursively()
         }
 
         return if (source.renameTo(destination)) {
-            getDocumentIdForFile(destination)
+            resolver.documentIdForFile(destination)
         } else {
             null
         }
@@ -214,7 +266,8 @@ class FilesDocumentsProvider : DocumentsProvider() {
                     DocumentsContract.Document.FLAG_SUPPORTS_MOVE or
                     DocumentsContract.Document.FLAG_SUPPORTS_COPY
         } else {
-            DocumentsContract.Document.FLAG_SUPPORTS_DELETE or
+            DocumentsContract.Document.FLAG_SUPPORTS_WRITE or
+                    DocumentsContract.Document.FLAG_SUPPORTS_DELETE or
                     DocumentsContract.Document.FLAG_SUPPORTS_RENAME or
                     DocumentsContract.Document.FLAG_SUPPORTS_MOVE or
                     DocumentsContract.Document.FLAG_SUPPORTS_COPY
@@ -241,33 +294,6 @@ class FilesDocumentsProvider : DocumentsProvider() {
         return row.toTypedArray()
     }
 
-    @SuppressLint("SetWorldReadable", "SetWorldWritable")
-    private fun getFileForDocumentId(documentId: String?): File {
-        val file = if (documentId == ROOT_ID) {
-            context?.dataDir ?: File("/")
-        } else {
-            File(context?.dataDir, documentId ?: "")
-        }
-
-        try {
-            file.setReadable(true, false)
-            if (file.extension != "dex") file.setWritable(true, false)
-        } catch (_: Exception) {
-            // Ignore permission errors
-        }
-
-        return file
-    }
-
-    private fun getDocumentIdForFile(file: File): String {
-        val filesDir = context?.dataDir ?: return ROOT_ID
-        return if (file == filesDir) {
-            ROOT_ID
-        } else {
-            file.absolutePath.removePrefix(filesDir.absolutePath).removePrefix("/")
-        }
-    }
-
     private fun getMimeType(file: File): String {
         val extension = file.extension
         return when (extension.lowercase()) {
@@ -288,6 +314,7 @@ class FilesDocumentsProvider : DocumentsProvider() {
         }
     }
 
+    @Throws(FileNotFoundException::class)
     override fun querySearchDocuments(
         rootId: String?,
         query: String?,
@@ -295,41 +322,124 @@ class FilesDocumentsProvider : DocumentsProvider() {
     ): Cursor {
         val cols = projection ?: this.projection
         val result = MatrixCursor(cols)
-        val root = getFileForDocumentId(rootId)
+        if (query.isNullOrEmpty()) return result
 
-        fun searchFiles(dir: File, searchQuery: String) {
+        val resolver = requireResolver()
+        val root = resolver.resolveDocumentId(rootId)
+        val visitedDirs = HashSet<Path>()
+
+        fun searchFiles(dir: File, searchQuery: String, depth: Int) {
+            if (depth > MAX_SEARCH_DEPTH) return
+            val canonicalDir = runCatching { dir.canonicalFile.toPath() }.getOrNull() ?: return
+            if (!visitedDirs.add(canonicalDir)) return
+
             val files = dir.listFiles() ?: return
 
             files.forEach { file ->
+                val documentId = resolver.documentIdForFile(file) ?: return@forEach
                 if (file.name.contains(searchQuery, ignoreCase = true)) {
-                    val documentId = getDocumentIdForFile(file)
                     result.addRow(buildDocumentRow(file, documentId, cols))
                 }
 
-                if (file.isDirectory) {
-                    searchFiles(file, searchQuery)
+                if (file.isDirectory && !Files.isSymbolicLink(file.toPath())) {
+                    searchFiles(file, searchQuery, depth + 1)
                 }
             }
         }
 
-        if (!query.isNullOrEmpty()) {
-            searchFiles(root, query)
-        }
-
+        searchFiles(root, query, 0)
         return result
     }
 
     override fun isChildDocument(parentDocumentId: String?, documentId: String?): Boolean {
-        return if ((parentDocumentId != null) && (documentId != null)) {
-            val parent = getFileForDocumentId(parentDocumentId)
-            val doc = getFileForDocumentId(documentId)
-            doc.absolutePath.startsWith(parent.absolutePath)
-        } else {
+        if (parentDocumentId == null || documentId == null) return false
+        return try {
+            requireResolver().isChildDocument(parentDocumentId, documentId)
+        } catch (_: FileNotFoundException) {
             false
         }
     }
 
     companion object {
-        private const val ROOT_ID = "Files"
+        internal const val ROOT_ID = "Files"
+        private const val MAX_SEARCH_DEPTH = 64
+    }
+}
+
+/**
+ * Canonical path-confinement resolver for [FilesDocumentsProvider].
+ * All document IDs, child names, and transfer targets are validated against [rootDir].
+ */
+internal class DocumentsProviderPathResolver(rootDir: File) {
+
+    val canonicalRoot: File = rootDir.canonicalFile
+
+    fun isConfinedFile(candidate: File): Boolean =
+        isInsideCanonicalRoot(canonicalRoot, candidate, allowRoot = true)
+
+    @Throws(FileNotFoundException::class)
+    fun resolveDocumentId(documentId: String?): File {
+        if (documentId == null || documentId == FilesDocumentsProvider.ROOT_ID) {
+            return canonicalRoot
+        }
+        return resolveConfined(
+            baseDir = canonicalRoot,
+            relativePath = documentId,
+            allowBaseDir = true
+        ) ?: throw FileNotFoundException("Invalid or unconfined document ID: $documentId")
+    }
+
+    @Throws(FileNotFoundException::class)
+    fun resolveMutableDocument(documentId: String?): File {
+        val file = resolveDocumentId(documentId)
+        if (file == canonicalRoot) {
+            throw FileNotFoundException("Cannot modify root directory")
+        }
+        return file
+    }
+
+    fun resolveChild(parent: File, childName: String): File? {
+        if (!isInsideCanonicalRoot(canonicalRoot, parent, allowRoot = true)) return null
+        val child = resolveConfinedChild(parent, childName) ?: return null
+        return child.takeIf { isInsideCanonicalRoot(canonicalRoot, it, allowRoot = false) }
+    }
+
+    /**
+     * Resolves the destination of a copy or move operation, rejecting escapes, same-file
+     * self-overwrites, and transfers of a directory into itself or any of its descendants.
+     */
+    fun resolveTransferDestination(source: File, targetParent: File): File? {
+        if (!isInsideCanonicalRoot(canonicalRoot, source, allowRoot = true)) return null
+        if (!isInsideCanonicalRoot(canonicalRoot, targetParent, allowRoot = true)) return null
+
+        val destination = resolveChild(targetParent, source.name) ?: return null
+        if (isInsideCanonicalRoot(source, destination, allowRoot = true)) {
+            return null
+        }
+        return destination
+    }
+
+    fun documentIdForFile(file: File): String? {
+        if (!isInsideCanonicalRoot(canonicalRoot, file, allowRoot = true)) return null
+        val canonicalFile = runCatching { file.canonicalFile }.getOrNull() ?: return null
+        if (canonicalFile == canonicalRoot) return FilesDocumentsProvider.ROOT_ID
+
+        val relativePath = canonicalRoot.toPath().relativize(canonicalFile.toPath())
+        val segments = (0 until relativePath.nameCount).map { relativePath.getName(it).toString() }
+        return if (segments.isEmpty()) FilesDocumentsProvider.ROOT_ID else segments.joinToString("/")
+    }
+
+    fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+        val parent = try {
+            resolveDocumentId(parentDocumentId)
+        } catch (_: FileNotFoundException) {
+            return false
+        }
+        val doc = try {
+            resolveDocumentId(documentId)
+        } catch (_: FileNotFoundException) {
+            return false
+        }
+        return isInsideCanonicalRoot(parent, doc, allowRoot = true)
     }
 }

@@ -89,6 +89,52 @@ class ZipUtilTest {
         assertArrayEquals("onetwo".toByteArray(), output.toByteArray())
     }
 
+    @Test
+    fun `extract blocks writing through preexisting symlink escaping target directory`() =
+        withTempDirectory { root ->
+            val outside = root.resolve("outside").apply { mkdirs() }
+            val target = root.resolve("target").apply { mkdirs() }
+            Files.createSymbolicLink(target.resolve("linked").toPath(), outside.toPath())
+
+            val archive = zipOf("linked/pwned.txt" to "escape")
+
+            var caughtSecurityException = false
+            try {
+                ByteArrayInputStream(archive).unzip(target)
+            } catch (_: SecurityException) {
+                caughtSecurityException = true
+            }
+
+            assertEquals(true, caughtSecurityException)
+            assertFalse(outside.resolve("pwned.txt").exists())
+        }
+
+    @Test
+    fun `compress single file preserves filename`() = withTempDirectory { root ->
+        val file = root.resolve("hello.txt").apply { writeText("world") }
+        val archive = ByteArrayOutputStream().also(file::compressToZip).toByteArray()
+
+        assertEquals(listOf("hello.txt"), zipEntryNames(archive))
+        val target = root.resolve("out")
+        ByteArrayInputStream(archive).unzip(target)
+        assertEquals("world", target.resolve("hello.txt").readText())
+    }
+
+    @Test
+    fun `extract ignores backslash traversal entries without writing outside`() =
+        withTempDirectory { root ->
+            val archive = zipOf(
+                "..\\outside.txt" to "escape",
+                "safe\\inside.txt" to "ok"
+            )
+            val target = root.resolve("target")
+
+            ByteArrayInputStream(archive).unzip(target)
+
+            assertFalse(root.resolve("outside.txt").exists())
+            assertEquals("ok", target.resolve("safe/inside.txt").readText())
+        }
+
     private fun zipOf(vararg entries: Pair<String, String>): ByteArray =
         ByteArrayOutputStream().also { bytes ->
             ZipOutputStream(bytes).use { zip ->

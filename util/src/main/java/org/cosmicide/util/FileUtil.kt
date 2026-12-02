@@ -14,6 +14,7 @@ object FileUtil {
     val isInitialized
         get() = ::dataDir.isInitialized
 
+    @Volatile
     @JvmStatic
     lateinit var dataDir: File
 

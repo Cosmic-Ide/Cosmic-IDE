@@ -14,7 +14,8 @@ fun InputStream.unzip(
     skipExisting: Boolean = false,
     symlinkManifest: String = ".symlinks"
 ) {
-    val normalizedTargetDir = targetDir.normalize()
+    targetDir.mkdirs()
+    val canonicalTargetDir = targetDir.canonicalFile
     val normalizedStripPrefix = stripPrefix
         .replace('\\', '/')
         .trimStart('/')
@@ -22,8 +23,6 @@ fun InputStream.unzip(
         .let { if (it.isEmpty()) "" else "$it/" }
 
     val symlinks = mutableListOf<Pair<String, String>>()
-
-    targetDir.mkdirs()
 
     fun cleanEntryName(name: String): String? {
         val cleanName = name
@@ -48,10 +47,10 @@ fun InputStream.unzip(
 
         if (relativeName.isBlank()) return null
 
-        val parts = relativeName.split('/')
-        if (parts.any { it.isBlank() || it == "." || it == ".." }) return null
+        val parts = relativeName.split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty() || parts.any { it.isBlank() || it == "." || it == ".." }) return null
 
-        return relativeName
+        return parts.joinToString("/")
     }
 
     ZipInputStream(this).use { zipIn ->
@@ -84,18 +83,24 @@ fun InputStream.unzip(
                     continue
                 }
 
-                val resolved = normalizedTargetDir.resolve(relativeName).normalize()
-
-                if (!resolved.startsWith(normalizedTargetDir)) {
-                    throw SecurityException("Entry with an illegal path: ${ze.name}")
-                }
+                val resolved = resolveConfined(
+                    baseDir = canonicalTargetDir,
+                    relativePath = relativeName,
+                    allowBaseDir = false
+                ) ?: throw SecurityException("Entry with an illegal path: ${ze.name}")
 
                 if (ze.isDirectory) {
                     resolved.mkdirs()
                     continue
                 }
 
-                resolved.parentFile?.mkdirs()
+                val parent = resolved.parentFile
+                if (parent != null) {
+                    if (!isInsideCanonicalRoot(canonicalTargetDir, parent)) {
+                        throw SecurityException("Entry parent escapes target directory: ${ze.name}")
+                    }
+                    parent.mkdirs()
+                }
 
                 if (!skipExisting || !resolved.exists()) {
                     resolved.outputStream().use { output ->
@@ -124,21 +129,24 @@ fun InputStream.unzip(
         if (linkName.isBlank()) return@forEach
         if (targetName.isBlank()) return@forEach
         if (targetName.startsWith("/")) return@forEach
+        if (linkName.indexOf('\u0000') != -1 || targetName.indexOf('\u0000') != -1) return@forEach
 
         val linkParts = linkName.split('/')
         if (linkParts.any { it.isBlank() || it == "." || it == ".." }) return@forEach
 
-        val linkFile = normalizedTargetDir.resolve(linkName).normalize()
-        if (!linkFile.startsWith(normalizedTargetDir)) return@forEach
+        val linkFile = resolveConfined(
+            baseDir = canonicalTargetDir,
+            relativePath = linkName,
+            allowBaseDir = false
+        ) ?: return@forEach
 
-        val resolvedTarget = linkFile.parentFile
-            ?.resolve(targetName)
-            ?.normalize()
-            ?: return@forEach
+        val linkParent = linkFile.parentFile ?: return@forEach
+        if (!isInsideCanonicalRoot(canonicalTargetDir, linkParent)) return@forEach
 
-        if (!resolvedTarget.startsWith(normalizedTargetDir)) return@forEach
+        val resolvedTarget = linkParent.resolve(targetName)
+        if (!isInsideCanonicalRoot(canonicalTargetDir, resolvedTarget)) return@forEach
 
-        linkFile.parentFile?.mkdirs()
+        linkParent.mkdirs()
 
         val existingSymlinkTarget = try {
             Os.readlink(linkFile.path)
@@ -156,8 +164,6 @@ fun InputStream.unzip(
 
         Os.symlink(targetName, linkFile.path)
     }
-
-
 }
 
 fun InputStream.unzip(outputStream: OutputStream) {
@@ -167,7 +173,7 @@ fun InputStream.unzip(outputStream: OutputStream) {
 
             try {
                 if (!ze.isDirectory) {
-                    outputStream.write(zipIn.readBytes())
+                    zipIn.copyTo(outputStream)
                 }
             } finally {
                 try {
@@ -181,9 +187,19 @@ fun InputStream.unzip(outputStream: OutputStream) {
 
 fun File.compressToZip(outputStream: OutputStream) {
     ZipOutputStream(outputStream.buffered()).use { zipOut ->
+        if (isFile) {
+            zipOut.putNextEntry(ZipEntry(name))
+            inputStream().use { input ->
+                input.copyTo(zipOut)
+            }
+            zipOut.closeEntry()
+            return
+        }
+
         walk().forEach { file ->
             if (file.isFile) {
-                val zipEntry = ZipEntry(file.toRelativeString(this))
+                val entryName = file.toRelativeString(this).replace(File.separatorChar, '/')
+                val zipEntry = ZipEntry(entryName)
                 zipOut.putNextEntry(zipEntry)
 
                 file.inputStream().use { input ->

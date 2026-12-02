@@ -9,7 +9,6 @@ package org.cosmicide.ui.compile
 
 import android.content.Context
 import android.graphics.Typeface
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,6 +28,7 @@ import org.cosmicide.core.terminal.ui.TerminalView
 import org.cosmicide.ui.terminal.LocalTerminalFocusObserver
 import org.cosmicide.ui.terminal.TerminalController
 import org.cosmicide.ui.terminal.createTerminalColorScheme
+import org.cosmicide.ui.theme.LocalDarkTheme
 import java.io.File
 
 @Composable
@@ -52,7 +52,7 @@ internal fun CommandTerminal(
     val currentOnFailure by rememberUpdatedState(onFailure)
     val currentOnTextSizeChange by rememberUpdatedState(onTextSizeChange)
     val focusObserver = LocalTerminalFocusObserver.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val terminalColorScheme = remember(colorScheme, isDark) {
         createTerminalColorScheme(isDark, colorScheme)
     }

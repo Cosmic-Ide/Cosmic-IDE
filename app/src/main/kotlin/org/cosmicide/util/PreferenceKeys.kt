@@ -7,7 +7,16 @@
 
 package org.cosmicide.util
 
+import org.cosmicide.common.Prefs
+
 object PreferenceKeys {
+
+    // Appearance & IDE
+    const val THEME_MODE = Prefs.KEY_THEME_MODE
+    const val DYNAMIC_COLOR = Prefs.KEY_DYNAMIC_COLOR
+    const val AUTO_SAVE_ENABLED = Prefs.KEY_AUTO_SAVE_ENABLED
+    const val CODE_ACCESSORY_BAR_ENABLED = Prefs.KEY_CODE_ACCESSORY_BAR_ENABLED
+    const val EDITOR_SHOW_STATUS_BAR = Prefs.KEY_EDITOR_SHOW_STATUS_BAR
 
     // Editor
     const val EDITOR_FONT_SIZE = "font_size"

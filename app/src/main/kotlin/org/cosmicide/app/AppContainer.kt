@@ -19,7 +19,7 @@ import java.io.File
  * Activity-scoped composition root for services still implemented in the app module.
  */
 internal class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    private val appContext = context.applicationContext ?: context
 
     val projectsDirectory: File = FileUtil.projectDir
     val projectRepository: ProjectRepository = ProjectRepository(projectsDirectory) {

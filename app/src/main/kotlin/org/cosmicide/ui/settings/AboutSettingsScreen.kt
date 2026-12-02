@@ -43,10 +43,13 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -63,28 +66,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import org.cosmicide.BuildConfig
 import org.cosmicide.R
 import org.cosmicide.ui.donation.DonationSheet
+import org.cosmicide.ui.settings.components.PreferenceSectionHeader
+import org.cosmicide.ui.theme.CodeTypography
+import org.cosmicide.ui.theme.LocalCosmicSemanticColors
 
 private const val SourceUrl = "https://github.com/Cosmic-IDE/Cosmic-IDE"
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AboutSettingsScreen(
     gotoResourceScreen: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    showBackButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -97,454 +102,298 @@ fun AboutSettingsScreen(
                 title = {
                     Text(
                         "About",
-                        style = MaterialTheme.typography.headlineMediumEmphasized
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
             )
-        }
+        },
     ) { scaffoldPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(scaffoldPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .padding(scaffoldPadding),
             contentPadding = PaddingValues(
-                start = 20.dp,
+                start = 16.dp,
                 top = 16.dp,
-                end = 20.dp,
-                bottom = 32.dp
+                end = 16.dp,
+                bottom = 32.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            item {
+            item(key = "product_header") {
                 ProductHeader()
             }
 
-            item {
+            item(key = "project_actions") {
                 ProjectActions(
                     onSource = { context.openUrl(SourceUrl) },
                 )
             }
 
-            item {
-                SegmentedListItem(
-                    onClick = gotoResourceScreen,
-                    shapes = ListItemDefaults.segmentedShapes(0, 2),
-                    colors = ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(
-                            0.7f
-                        )
-                    ),
-                    supportingContent = {
-                        Text(
-                            text = "Install or repair environment",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingContent = {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Build,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary
+            item(key = "maintenance_actions") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    PreferenceSectionHeader(title = "Environment & Permissions")
+
+                    SegmentedListItem(
+                        onClick = gotoResourceScreen,
+                        shapes = ListItemDefaults.segmentedShapes(0, 2),
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                        supportingContent = {
+                            Text(
+                                text = "Install or repair Linux runtime environment",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                    },
-                    trailingContent = {
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        )
-                    },
-                ) {
-                    Text(
-                        text = "Repair Environment",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                SegmentedListItem(
-                    onClick = { context.openStorageSettings() },
-                    shapes = ListItemDefaults.segmentedShapes(1, 2),
-                    colors = ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(
-                            0.7f
-                        )
-                    ),
-                    supportingContent = {
-                        Text(
-                            text = "Review Android File Access Permissions",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingContent = {
-                        Box(contentAlignment = Alignment.Center) {
+                        },
+                        leadingContent = {
+                            Surface(
+                                modifier = Modifier.size(40.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Build,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        },
+                        trailingContent = {
                             Icon(
-                                imageVector = Icons.Rounded.SdStorage,
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                    },
-                    trailingContent = {
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        )
-                    },
-                ) {
-                    Text(
-                        text = "Storage Access",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            item {
-                HorizontalDivider()
-            }
-//
-//            item {
-//                Text(
-//                    "Backup & Storage",
-//                    style = MaterialTheme.typography.titleMediumEmphasized,
-//                    modifier = Modifier.fillMaxWidth()
-//                )
-//
-//                Spacer(modifier = Modifier.height(8.dp))
-//
-//                val preferences = remember(context) {
-//                    context.getSharedPreferences(
-//                        context.packageName + "_preferences",
-//                        Context.MODE_PRIVATE
-//                    )
-//                }
-//                var backupToFs by remember {
-//                    mutableStateOf(
-//                        preferences.getBoolean(
-//                            PreferenceKeys.BACKUP_TO_FS,
-//                            false
-//                        )
-//                    )
-//                }
-//                val coroutineScope = rememberCoroutineScope()
-//
-//                SegmentedListItem(
-//                    onClick = {
-//                        val newValue = !backupToFs
-//                        backupToFs = newValue
-//                        preferences.edit { putBoolean(PreferenceKeys.BACKUP_TO_FS, newValue) }
-//                        if (newValue) {
-//                            coroutineScope.launch {
-//                                runCatching {
-//                                    val backupFile = performFsBackup(context)
-//                                    Toast.makeText(
-//                                        context,
-//                                        "Backup created: ${backupFile.name}",
-//                                        Toast.LENGTH_LONG
-//                                    ).show()
-//                                }.onFailure { error ->
-//                                    Toast.makeText(
-//                                        context,
-//                                        "Backup failed: ${error.localizedMessage}",
-//                                        Toast.LENGTH_SHORT
-//                                    ).show()
-//                                }
-//                            }
-//                        }
-//                    },
-//                    shapes = ListItemDefaults.segmentedShapes(0, 2),
-//                    colors = ListItemDefaults.colors(
-//                        containerColor = MaterialTheme.colorScheme.surface.copy(
-//                            0.7f
-//                        )
-//                    ),
-//                    supportingContent = {
-//                        Text(
-//                            text = "Back up projects and shared preferences to external storage",
-//                            style = MaterialTheme.typography.bodySmall,
-//                            color = MaterialTheme.colorScheme.onSurfaceVariant
-//                        )
-//                    },
-//                    leadingContent = {
-//                        Box(contentAlignment = Alignment.Center) {
-//                            Icon(
-//                                imageVector = Icons.Default.Backup,
-//                                contentDescription = null,
-//                                modifier = Modifier.size(20.dp),
-//                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-//                            )
-//                        }
-//                    },
-//                    trailingContent = {
-//                        Switch(
-//                            checked = backupToFs,
-//                            onCheckedChange = { newValue ->
-//                                backupToFs = newValue
-//                                preferences.edit {
-//                                    putBoolean(PreferenceKeys.BACKUP_TO_FS, newValue)
-//                                }
-//                                if (newValue) {
-//                                    coroutineScope.launch {
-//                                        runCatching {
-//                                            val backupFile = performFsBackup(context)
-//                                            Toast.makeText(
-//                                                context,
-//                                                "Backup created: ${backupFile.name}",
-//                                                Toast.LENGTH_LONG
-//                                            ).show()
-//                                        }.onFailure { error ->
-//                                            Toast.makeText(
-//                                                context,
-//                                                "Backup failed: ${error.localizedMessage}",
-//                                                Toast.LENGTH_SHORT
-//                                            ).show()
-//                                        }
-//                                    }
-//                                }
-//                            }
-//                        )
-//                    }
-//                ) {
-//                    Text(
-//                        text = "Backup to File System",
-//                        style = MaterialTheme.typography.titleMedium,
-//                        fontWeight = FontWeight.Medium
-//                    )
-//                }
-//
-//                Spacer(modifier = Modifier.height(4.dp))
-//
-//                SegmentedListItem(
-//                    onClick = {
-//                        coroutineScope.launch {
-//                            runCatching {
-//                                val backupFile = performFsBackup(context)
-//                                Toast.makeText(
-//                                    context,
-//                                    "Backup created: ${backupFile.name}",
-//                                    Toast.LENGTH_LONG
-//                                ).show()
-//                            }.onFailure { error ->
-//                                Toast.makeText(
-//                                    context,
-//                                    "Backup failed: ${error.localizedMessage}",
-//                                    Toast.LENGTH_SHORT
-//                                ).show()
-//                            }
-//                        }
-//                    },
-//                    shapes = ListItemDefaults.segmentedShapes(1, 2),
-//                    colors = ListItemDefaults.colors(
-//                        containerColor = MaterialTheme.colorScheme.surface.copy(
-//                            0.7f
-//                        )
-//                    ),
-//                    supportingContent = {
-//                        Text(
-//                            text = "Manually export projects and preferences now",
-//                            style = MaterialTheme.typography.bodySmall,
-//                            color = MaterialTheme.colorScheme.onSurfaceVariant
-//                        )
-//                    },
-//                    leadingContent = {
-//                        Box(contentAlignment = Alignment.Center) {
-//                            Icon(
-//                                imageVector = Icons.Default.CloudUpload,
-//                                contentDescription = null,
-//                                modifier = Modifier.size(20.dp),
-//                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-//                            )
-//                        }
-//                    },
-//                    trailingContent = {
-//                        Icon(
-//                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-//                            contentDescription = null,
-//                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-//                        )
-//                    }
-//                ) {
-//                    Text(
-//                        text = "Perform Manual Backup",
-//                        style = MaterialTheme.typography.titleMedium,
-//                        fontWeight = FontWeight.Medium
-//                    )
-//                }
-//            }
-//
-//            item {
-//                HorizontalDivider()
-//            }
-
-            item {
-                Text(
-                    "Build",
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SegmentedListItem(
-                    onClick = {},
-                    shapes = ListItemDefaults.segmentedShapes(0, 2),
-                    colors = ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(
-                            0.7f
-                        )
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        },
                     ) {
                         Text(
-                            text = "Version",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodyMediumEmphasized
-                        )
-                        Text(
-                            text = BuildConfig.VERSION_NAME,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            fontFamily = FontFamily.Default,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Repair Environment",
+                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
-                }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                SegmentedListItem(
-                    onClick = {},
-                    shapes = ListItemDefaults.segmentedShapes(1, 2),
-                    colors = ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(
-                            0.7f
-                        )
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    SegmentedListItem(
+                        onClick = { context.openStorageSettings() },
+                        shapes = ListItemDefaults.segmentedShapes(1, 2),
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                        supportingContent = {
+                            Text(
+                                text = "Review Android file access permissions",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        leadingContent = {
+                            Surface(
+                                modifier = Modifier.size(40.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SdStorage,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        },
+                        trailingContent = {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
                     ) {
                         Text(
-                            text = "Revision",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodyMediumEmphasized
-                        )
-                        Text(
-                            text = BuildConfig.GIT_COMMIT,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            fontFamily = FontFamily.Default,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Storage Access",
+                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }
             }
 
-            item {
+            item(key = "about_divider") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+
+            item(key = "build_metadata") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    PreferenceSectionHeader(title = "Build")
+
+                    SegmentedListItem(
+                        onClick = {},
+                        shapes = ListItemDefaults.segmentedShapes(0, 2),
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Version",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
+                            )
+                            Text(
+                                text = BuildConfig.VERSION_NAME,
+                                style = CodeTypography.tabularLabelMedium.copy(fontFamily = FontFamily.Default),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    SegmentedListItem(
+                        onClick = {},
+                        shapes = ListItemDefaults.segmentedShapes(1, 2),
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Revision",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
+                            )
+                            Text(
+                                text = BuildConfig.GIT_COMMIT.ifBlank { "dev" },
+                                style = CodeTypography.tabularLabelMedium.copy(fontFamily = FontFamily.Default),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "license_footer") {
                 Text(
-                    text = "Free and open source. GNU GPL v3.0",
+                    text = "Free and open source • GNU GPL v3.0",
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProductHeader() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
-            modifier = Modifier.size(70.dp),
-            shape = MaterialTheme.shapes.large,
-            color = colorResource(R.color.logo_background)
+            modifier = Modifier.size(76.dp),
+            shape = MaterialTheme.shapes.largeIncreased,
+            color = colorResource(R.color.logo_background),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = "Cosmic IDE logo",
-                    modifier = Modifier.size(80.dp)
+                    modifier = Modifier.size(84.dp),
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
         Text(
             text = "Cosmic IDE",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold
+            style = MaterialTheme.typography.headlineMediumEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "v${BuildConfig.VERSION_NAME}",
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            style = MaterialTheme.typography.labelMediumEmphasized
-        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style = CodeTypography.tabularLabelMedium.copy(fontFamily = FontFamily.Default),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
+
         Text(
             text = "A free and open-source development environment for Android.",
             modifier = Modifier.widthIn(max = 420.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
-            lineHeight = 20.sp
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProjectActions(
     onSource: () -> Unit,
 ) {
     var showSheet by remember { mutableStateOf(false) }
+    val semanticColors = LocalCosmicSemanticColors.current
 
     if (showSheet) {
         DonationSheet(onDismiss = { showSheet = false })
     }
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 480.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FilledTonalButton(
             onClick = onSource,
@@ -552,15 +401,15 @@ private fun ProjectActions(
             modifier = Modifier
                 .weight(1f)
                 .height(52.dp),
-            contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
         ) {
             Icon(
                 Icons.Default.Code,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.size(8.dp))
-            Text("Source code", maxLines = 1, fontWeight = FontWeight.Bold)
+            Text("Source code", maxLines = 1)
         }
         OutlinedButton(
             onClick = { showSheet = true },
@@ -568,16 +417,16 @@ private fun ProjectActions(
             modifier = Modifier
                 .weight(1f)
                 .height(52.dp),
-            contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
         ) {
             Icon(
                 Icons.Filled.Favorite,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = Color.Red
+                tint = semanticColors.heartAccent,
             )
             Spacer(modifier = Modifier.size(8.dp))
-            Text("Support", maxLines = 1, fontWeight = FontWeight.Bold)
+            Text("Support", maxLines = 1)
         }
     }
 }
@@ -594,73 +443,22 @@ private fun Context.openStorageSettings() {
             startActivity(
                 Intent(
                     Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    "package:$packageName".toUri()
-                )
+                    "package:$packageName".toUri(),
+                ),
             )
         }.getOrElse {
-            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
         }
     } else {
-        startActivity(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                "package:$packageName".toUri()
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    "package:$packageName".toUri(),
+                ),
             )
-        )
-    }
-}
-
-/*
-internal suspend fun performFsBackup(context: Context): File = withContext(Dispatchers.IO) {
-    val targetDir = context.getExternalFilesDir("backups")
-        ?: FileUtil.dataDir.resolve("backups")
-    targetDir.mkdirs()
-
-    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-    val backupFile = targetDir.resolve("cosmic_backup_$timestamp.zip")
-
-    backupFile.outputStream().use { fos ->
-        ZipOutputStream(fos.buffered()).use { zipOut ->
-            if (FileUtil.isInitialized && FileUtil.projectDir.exists()) {
-                FileUtil.projectDir.walk().forEach { file ->
-                    if (file.isFile) {
-                        val relativePath =
-                            file.toRelativeString(FileUtil.projectDir).replace('\\', '/')
-                        zipOut.putNextEntry(ZipEntry("projects/$relativePath"))
-                        file.inputStream().use { it.copyTo(zipOut) }
-                        zipOut.closeEntry()
-                    }
-                }
-            }
-
-            if (FileUtil.isInitialized && FileUtil.pluginDir.exists()) {
-                FileUtil.pluginDir.walk().forEach { file ->
-                    if (file.isFile) {
-                        val relativePath =
-                            file.toRelativeString(FileUtil.pluginDir).replace('\\', '/')
-                        zipOut.putNextEntry(ZipEntry("plugins/$relativePath"))
-                        file.inputStream().use { it.copyTo(zipOut) }
-                        zipOut.closeEntry()
-                    }
-                }
-            }
-
-            val prefs = context.getSharedPreferences(
-                context.packageName + "_preferences",
-                Context.MODE_PRIVATE
-            )
-            val prefsContent = prefs.all.entries.joinToString(",\n", "{\n", "\n}") { (key, value) ->
-                val escapedValue = value?.toString()
-                    ?.replace("\\", "\\\\")
-                    ?.replace("\"", "\\\"")
-                    ?.replace("\n", "\\n") ?: ""
-                "  \"$key\": \"$escapedValue\""
-            }
-            zipOut.putNextEntry(ZipEntry("shared_prefs/preferences.json"))
-            zipOut.write(prefsContent.toByteArray(Charsets.UTF_8))
-            zipOut.closeEntry()
         }
     }
-    backupFile
 }
-*/

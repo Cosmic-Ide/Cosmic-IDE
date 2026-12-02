@@ -9,11 +9,15 @@ package org.cosmicide
 
 import android.app.Application
 import android.os.Build
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import org.cosmicide.common.Analytics
 import org.cosmicide.common.IndexManager
 import org.cosmicide.common.MemoryMonitor
 import org.cosmicide.common.MemoryUtils
 import org.cosmicide.common.Prefs
+import org.cosmicide.editor.lsp.LspSessionManager
 import org.cosmicide.plugin.CosmicPluginHost
 import org.cosmicide.plugin.api.hook.HookManager
 import org.cosmicide.util.FileUtil
@@ -25,9 +29,11 @@ import java.util.TimeZone
 
 class App : Application() {
 
-    private lateinit var memoryMonitor: MemoryMonitor
+    private var memoryMonitor: MemoryMonitor? = null
 
     companion object {
+
+        private const val TAG = "App"
 
         /**
          * The application instance.
@@ -39,18 +45,18 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        if (FileUtil.isInitialized.not()) return
+        if (!FileUtil.isInitialized) return
 
         Analytics.init(this@App)
 
         Analytics.logEvent(
             "user_metrics",
             "name" to Prefs.clientName,
-            "theme" to Prefs.appTheme,
+            "theme" to Prefs.themeMode,
             "language" to Locale.getDefault().language,
             "timezone" to TimeZone.getDefault().id,
-            "sdk" to (Build.VERSION.SDK_INT.toString() + " (" + Build.SUPPORTED_ABIS.joinToString(", ") + ")"),
-            "device" to (Build.DEVICE + " " + Build.DEVICE + " " + Build.PRODUCT),
+            "sdk" to "${Build.VERSION.SDK_INT} (${Build.SUPPORTED_ABIS.joinToString(", ")})",
+            "device" to "${Build.MANUFACTURER} ${Build.MODEL} ${Build.PRODUCT}",
             "fingerprint" to Build.FINGERPRINT,
             "hardware" to Build.HARDWARE,
             "version" to BuildConfig.VERSION_NAME + if (BuildConfig.GIT_COMMIT.isNotEmpty()) " (${BuildConfig.GIT_COMMIT})" else "",
@@ -73,25 +79,22 @@ class App : Application() {
 
         memoryMonitor = MemoryMonitor(intervalMs = 5000L) { pressure ->
             if (pressure == MemoryUtils.MemoryPressure.CRITICAL) {
-                android.util.Log.w("App", "Critical memory pressure: throttling LSP servers")
+                Log.w(TAG, "Critical memory pressure: throttling LSP servers")
             }
-        }
-        memoryMonitor.start()
+        }.also { it.start() }
 
         Analytics.setAnalyticsCollectionEnabled(Prefs.analyticsEnabled)
 
-        try {
-            android.system.Os.chmod(applicationInfo.dataDir, 448 /* 0700 */)
-        } catch (_: Throwable) {
+        runCatching {
+            Os.chmod(applicationInfo.dataDir, OsConstants.S_IRWXU)
         }
     }
 
     override fun onTerminate() {
         super.onTerminate()
-        if (::memoryMonitor.isInitialized) {
-            memoryMonitor.stop()
-        }
-        org.cosmicide.editor.lsp.LspSessionManager.closeAllSessions()
+        memoryMonitor?.stop()
+        memoryMonitor = null
+        LspSessionManager.closeAllSessions()
         IndexManager.shutdown()
     }
 }

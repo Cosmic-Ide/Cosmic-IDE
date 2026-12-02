@@ -1,3 +1,10 @@
+/*
+ * This file is part of Cosmic IDE.
+ * Cosmic IDE is a free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ * Cosmic IDE is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ * You should have received a copy of the GNU General Public License along with Cosmic IDE. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 package org.cosmicide.ui.resource
 
 import androidx.compose.animation.AnimatedVisibility
@@ -11,59 +18,63 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.cosmicide.ui.components.AppLoadingIndicator
+import org.cosmicide.ui.components.WavyProgressBar
 import org.cosmicide.util.extractTarZstStream
 import org.cosmicide.util.restoreSymlinksFromManifest
 
 @Composable
 fun InstallResourcesScreen(
-    onComplete: () -> Unit
+    onComplete: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-
-    var isRunning by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Ready to configure environment assets.") }
-    var progressDetailsText by remember { mutableStateOf("Required resources will be downloaded and installed.") }
-    var currentProgress by remember { mutableFloatStateOf(0f) }
-
     val context = LocalContext.current
 
-    val runSetupChain = {
+    var isRunning by remember { mutableStateOf(false) }
+    var hasError by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf("Set up Cosmic IDE runtime") }
+    var progressDetailsText by remember {
+        mutableStateOf("Extract the bundled Linux compatibility runtime so compilers, Gradle, and language servers can run locally.")
+    }
+
+    val runSetupChain: () -> Unit = {
         isRunning = true
+        hasError = false
         scope.launch {
             val glibcTargetDir = context.filesDir.resolve("glibc")
             if (!glibcTargetDir.exists() || glibcTargetDir.listFiles()?.isEmpty() == true) {
                 glibcTargetDir.mkdirs()
-                statusText = "Setting up local runtime..."
-                currentProgress = -1f
-                progressDetailsText = "Extracting runtime..."
+                statusText = "Setting up local runtime…"
+                progressDetailsText = "Extracting compatibility libraries and restoring symlinks."
 
                 val extractionSuccessGl = withContext(Dispatchers.IO) {
                     runCatching {
@@ -74,18 +85,19 @@ fun InstallResourcesScreen(
                 }
 
                 if (!extractionSuccessGl) {
-                    statusText = "Failed to deploy glibc runtime."
+                    hasError = true
+                    statusText = "Runtime setup failed"
+                    progressDetailsText = "Could not deploy the bundled glibc runtime. Check available storage and try again."
                     isRunning = false
                     return@launch
                 }
             }
 
-            statusText = "Core runtime initialized!"
-            progressDetailsText = "Complete."
+            statusText = "Core runtime initialized"
+            progressDetailsText = "Launching environment setup…"
             isRunning = false
             onComplete()
         }
-        Unit
     }
 
     Scaffold(
@@ -93,73 +105,118 @@ fun InstallResourcesScreen(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        "Environment Init",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        text = "Environment Setup",
+                        style = MaterialTheme.typography.titleLargeEmphasized,
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
             )
         },
-        containerColor = MaterialTheme.colorScheme.surfaceContainer
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+            contentAlignment = Alignment.Center,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(60.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+            Column(
+                modifier = Modifier.widthIn(max = 420.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (isRunning) {
+                    AppLoadingIndicator(
+                        contained = true,
+                        size = 76.dp,
+                        contentDescription = statusText,
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.size(80.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = if (hasError) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (hasError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (hasError) {
+                                    Icons.Rounded.ErrorOutline
+                                } else {
+                                    Icons.Rounded.DownloadForOffline
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = progressDetailsText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (hasError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                AnimatedVisibility(visible = isRunning) {
+                    WavyProgressBar(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
                     )
                 }
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = progressDetailsText,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            AnimatedVisibility(visible = isRunning) {
-                LinearProgressIndicator(
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Button(
+                    onClick = runSetupChain,
+                    enabled = !isRunning,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(MaterialTheme.shapes.small)
-                )
-            }
-            Spacer(modifier = Modifier.height(32.dp))
-            Button(
-                onClick = runSetupChain,
-                enabled = !isRunning,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shapes = ButtonDefaults.shapes()
-            ) {
-                Icon(Icons.Default.PlayArrow, null)
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    "Initialize Workspace Environment",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                        .height(56.dp),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        imageVector = if (hasError) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = if (hasError) "Retry Environment Setup" else "Initialize Workspace Environment",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                    )
+                }
             }
         }
     }

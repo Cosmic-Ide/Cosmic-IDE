@@ -47,7 +47,6 @@ android {
 
 dependencies {
     api(projects.pluginApi)
-    compileOnly(projects.ideApi)
     testImplementation(projects.ideApi)
     implementation(files("${rootProject.projectDir}/app/libs/core-0.3.0.aar"))
     testImplementation(libs.junit)

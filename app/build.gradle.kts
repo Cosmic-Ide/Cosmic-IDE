@@ -59,10 +59,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    viewBinding {
-        enable = true
-    }
-
     lint.abortOnError = false
 
     packaging {
@@ -73,6 +69,7 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+        viewBinding = true
     }
 
     flavorDimensions += "environment"

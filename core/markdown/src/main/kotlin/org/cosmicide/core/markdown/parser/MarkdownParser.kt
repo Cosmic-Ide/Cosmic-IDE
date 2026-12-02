@@ -22,15 +22,56 @@ import org.cosmicide.core.markdown.model.*
  */
 object MarkdownParser {
 
+    private val REF_DEF_REGEX = Regex(
+        """^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?(?:\s+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?\s*$"""
+    )
+
     fun parse(markdown: String): MarkdownDocument {
         if (markdown.isBlank()) return MarkdownDocument(emptyList())
 
         val rawLines = markdown.replace("\r\n", "\n").replace('\r', '\n').split('\n')
-        val blocks = parseBlocks(rawLines)
+        val (contentLines, refLinks) = extractReferenceDefinitions(rawLines)
+        val blocks = parseBlocks(contentLines, refLinks)
         return MarkdownDocument(blocks)
     }
 
-    private fun parseBlocks(lines: List<String>): List<MarkdownBlock> {
+    private fun extractReferenceDefinitions(
+        rawLines: List<String>,
+    ): Pair<List<String>, Map<String, Pair<String, String?>>> {
+        val refLinks = LinkedHashMap<String, Pair<String, String?>>()
+        val contentLines = ArrayList<String>(rawLines.size)
+        var activeFence: String? = null
+
+        for (line in rawLines) {
+            val trimmed = line.trim()
+            if (activeFence == null) {
+                if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                    activeFence = if (trimmed.startsWith("```")) "```" else "~~~"
+                    contentLines.add(line)
+                    continue
+                }
+                val match = REF_DEF_REGEX.matchEntire(line)
+                if (match != null) {
+                    val key = match.groupValues[1].trim().lowercase()
+                    val url = match.groupValues[2].trim()
+                    val title = match.groupValues[3].takeIf { it.isNotEmpty() }
+                        ?: match.groupValues[4].takeIf { it.isNotEmpty() }
+                        ?: match.groupValues[5].takeIf { it.isNotEmpty() }
+                    refLinks[key] = url to title
+                    continue
+                }
+            } else if (trimmed.startsWith(activeFence)) {
+                activeFence = null
+            }
+            contentLines.add(line)
+        }
+        return contentLines to refLinks
+    }
+
+    private fun parseBlocks(
+        lines: List<String>,
+        refLinks: Map<String, Pair<String, String?>> = emptyMap(),
+    ): List<MarkdownBlock> {
         val blocks = mutableListOf<MarkdownBlock>()
         var i = 0
         val n = lines.size
@@ -76,15 +117,25 @@ object MarkdownParser {
                 val level = trimmed.takeWhile { it == '#' }.length
                 if (level in 1..6 && (trimmed.length == level || trimmed[level] == ' ')) {
                     val headingText = trimmed.substring(level).trim()
-                    blocks.add(HeadingBlock(level = level, inlines = parseInlines(headingText)))
+                    blocks.add(HeadingBlock(level = level, inlines = parseInlines(headingText, refLinks)))
                     i++
+                    continue
+                }
+            }
+
+            // 4b. HTML Comments & Block HTML (<details>, <p>, <div>, <h1>-<h6>, <hr>, <pre>, <ul>/<ol>, <blockquote>)
+            if (trimmed.startsWith("<")) {
+                val htmlResult = tryParseHtmlBlock(lines, i, refLinks)
+                if (htmlResult != null) {
+                    blocks.addAll(htmlResult.first)
+                    i = htmlResult.second
                     continue
                 }
             }
 
             // 5. GFM Tables (| Header | ...)
             if (trimmed.startsWith("|") || (trimmed.contains("|") && i + 1 < n && isTableSeparator(lines[i + 1]))) {
-                val tableBlock = tryParseTable(lines, i)
+                val tableBlock = tryParseTable(lines, i, refLinks)
                 if (tableBlock != null) {
                     blocks.add(tableBlock.first)
                     i = tableBlock.second
@@ -108,14 +159,14 @@ object MarkdownParser {
                         break
                     }
                 }
-                val childBlocks = parseBlocks(quoteLines)
+                val childBlocks = parseBlocks(quoteLines, refLinks)
                 blocks.add(BlockQuoteBlock(childBlocks))
                 continue
             }
 
             // 7. Lists (Unordered, Ordered, Task Lists)
             if (isListStarter(trimmed)) {
-                val listResult = parseList(lines, i)
+                val listResult = parseList(lines, i, refLinks)
                 blocks.add(listResult.first)
                 i = listResult.second
                 continue
@@ -134,7 +185,7 @@ object MarkdownParser {
             }
             if (paragraphLines.isNotEmpty()) {
                 val text = paragraphLines.joinToString(" ")
-                blocks.add(ParagraphBlock(parseInlines(text)))
+                blocks.add(ParagraphBlock(parseInlines(text, refLinks)))
             }
         }
 
@@ -152,7 +203,142 @@ object MarkdownParser {
                 line.startsWith("~~~") ||
                 line.startsWith(">") ||
                 isHr(line) ||
-                isListStarter(line)
+                isListStarter(line) ||
+                isHtmlBlockStarter(line)
+    }
+
+    private fun isHtmlBlockStarter(line: String): Boolean {
+        val lower = line.lowercase()
+        return lower.startsWith("<!--") ||
+            lower.startsWith("<details") ||
+            lower.startsWith("<p") && (lower.length == 2 || lower[2] == '>' || lower[2].isWhitespace()) ||
+            lower.startsWith("<div") && (lower.length == 4 || lower[4] == '>' || lower[4].isWhitespace()) ||
+            lower.startsWith("<hr") ||
+            lower.startsWith("<pre") ||
+            lower.startsWith("<ul") ||
+            lower.startsWith("<ol") ||
+            lower.startsWith("<blockquote") ||
+            Regex("""^<h[1-6](\s|>)""").containsMatchIn(lower)
+    }
+
+    private fun tryParseHtmlBlock(
+        lines: List<String>,
+        startIndex: Int,
+        refLinks: Map<String, Pair<String, String?>>,
+    ): Pair<List<MarkdownBlock>, Int>? {
+        val firstTrim = lines[startIndex].trim()
+        val lower = firstTrim.lowercase()
+
+        // HTML comments <!-- ... -->
+        if (lower.startsWith("<!--")) {
+            var idx = startIndex
+            while (idx < lines.size) {
+                if (lines[idx].contains("-->")) {
+                    return emptyList<MarkdownBlock>() to (idx + 1)
+                }
+                idx++
+            }
+            return emptyList<MarkdownBlock>() to lines.size
+        }
+
+        // <hr> / <hr/>
+        if (Regex("""^<hr\b[^>]*/?>\s*$""", RegexOption.IGNORE_CASE).matches(firstTrim)) {
+            return listOf(HorizontalRuleBlock) to (startIndex + 1)
+        }
+
+        // <h1..h6>...</h1..h6>
+        val headingMatch = Regex("""^<h([1-6])\b[^>]*>(.*?)</h\1>\s*$""", RegexOption.IGNORE_CASE)
+            .find(firstTrim)
+        if (headingMatch != null) {
+            val level = headingMatch.groupValues[1].toInt()
+            val inner = headingMatch.groupValues[2].trim()
+            return listOf(HeadingBlock(level, parseInlines(inner, refLinks))) to (startIndex + 1)
+        }
+
+        // Collect multi-line tag block for container tags
+        val tagName = when {
+            lower.startsWith("<details") -> "details"
+            lower.startsWith("<p") && (lower.length == 2 || lower[2] == '>' || lower[2].isWhitespace()) -> "p"
+            lower.startsWith("<div") && (lower.length == 4 || lower[4] == '>' || lower[4].isWhitespace()) -> "div"
+            lower.startsWith("<blockquote") -> "blockquote"
+            lower.startsWith("<pre") -> "pre"
+            lower.startsWith("<ul") -> "ul"
+            lower.startsWith("<ol") -> "ol"
+            else -> return null
+        }
+
+        val collected = StringBuilder()
+        var depth = 0
+        var idx = startIndex
+        val openRegex = Regex("""<$tagName\b[^>]*>""", RegexOption.IGNORE_CASE)
+        val closeRegex = Regex("""</$tagName\s*>""", RegexOption.IGNORE_CASE)
+
+        while (idx < lines.size) {
+            val cur = lines[idx]
+            if (collected.isNotEmpty()) collected.append('\n')
+            collected.append(cur)
+            depth += openRegex.findAll(cur).count()
+            depth -= closeRegex.findAll(cur).count()
+            idx++
+            if (depth <= 0) break
+        }
+
+        val fullHtml = collected.toString().trim()
+        val openEnd = fullHtml.indexOf('>')
+        val closeStart = fullHtml.lastIndexOf("</", ignoreCase = true)
+        if (openEnd == -1 || closeStart <= openEnd) return null
+        val innerHtml = fullHtml.substring(openEnd + 1, closeStart).trim()
+
+        return when (tagName) {
+            "details" -> {
+                val summaryRegex = Regex("""<summary\b[^>]*>(.*?)</summary>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                val summaryMatch = summaryRegex.find(innerHtml)
+                val summaryInlines = if (summaryMatch != null) {
+                    parseInlines(summaryMatch.groupValues[1].trim(), refLinks)
+                } else {
+                    listOf(TextInline("Details"))
+                }
+                val bodyHtml = if (summaryMatch != null) {
+                    innerHtml.removeRange(summaryMatch.range).trim()
+                } else {
+                    innerHtml
+                }
+                val bodyBlocks = parseBlocks(bodyHtml.split('\n'), refLinks)
+                listOf(DetailsBlock(summary = summaryInlines, blocks = bodyBlocks)) to idx
+            }
+            "blockquote" -> {
+                val quoteBlocks = parseBlocks(innerHtml.split('\n'), refLinks)
+                listOf(BlockQuoteBlock(quoteBlocks)) to idx
+            }
+            "pre" -> {
+                val codeMatch = Regex("""^<code\b[^>]*>(.*?)</code>$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                    .find(innerHtml)
+                val codeText = unescapeBasicHtmlEntities(codeMatch?.groupValues?.get(1) ?: innerHtml)
+                listOf(CodeFenceBlock(code = codeText)) to idx
+            }
+            "ul", "ol" -> {
+                val liRegex = Regex("""<li\b[^>]*>(.*?)</li>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                val listItems = liRegex.findAll(innerHtml).map { m ->
+                    ListItemBlock(inlines = parseInlines(m.groupValues[1].trim(), refLinks))
+                }.toList()
+                if (listItems.isEmpty()) return null
+                listOf(ListBlock(items = listItems, isOrdered = tagName == "ol")) to idx
+            }
+            else -> {
+                // <p> or <div>: parse inner content as blocks
+                val innerBlocks = parseBlocks(innerHtml.split('\n'), refLinks)
+                innerBlocks to idx
+            }
+        }
+    }
+
+    private fun unescapeBasicHtmlEntities(text: String): String {
+        return text
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
     }
 
     private fun isListStarter(line: String): Boolean {
@@ -172,7 +358,11 @@ object MarkdownParser {
         }
     }
 
-    private fun tryParseTable(lines: List<String>, startIndex: Int): Pair<TableBlock, Int>? {
+    private fun tryParseTable(
+        lines: List<String>,
+        startIndex: Int,
+        refLinks: Map<String, Pair<String, String?>> = emptyMap(),
+    ): Pair<TableBlock, Int>? {
         if (startIndex + 1 >= lines.size) return null
         val headerLine = lines[startIndex].trim()
         val sepLine = lines[startIndex + 1].trim()
@@ -192,7 +382,7 @@ object MarkdownParser {
         }
 
         val headerCells = headerLine.trim('|').split('|').map { cell ->
-            TableCell(parseInlines(cell.trim()))
+            TableCell(parseInlines(cell.trim(), refLinks))
         }
 
         val rows = mutableListOf<List<TableCell>>()
@@ -204,7 +394,7 @@ object MarkdownParser {
                 break
             }
             val cells = line.trim('|').split('|').map { cell ->
-                TableCell(parseInlines(cell.trim()))
+                TableCell(parseInlines(cell.trim(), refLinks))
             }
             rows.add(cells)
             idx++
@@ -213,7 +403,43 @@ object MarkdownParser {
         return TableBlock(headers = headerCells, alignments = alignments, rows = rows) to idx
     }
 
-    private fun parseList(lines: List<String>, startIndex: Int): Pair<ListBlock, Int> {
+    private fun leadingIndent(line: String): Int {
+        var count = 0
+        for (ch in line) {
+            when (ch) {
+                ' ' -> count++
+                '\t' -> count += 2
+                else -> return count
+            }
+        }
+        return count
+    }
+
+    private fun stripLeadingIndent(line: String, maxSpaces: Int): String {
+        var removed = 0
+        var idx = 0
+        while (idx < line.length && removed < maxSpaces) {
+            when (line[idx]) {
+                ' ' -> {
+                    removed++
+                    idx++
+                }
+                '\t' -> {
+                    removed += 2
+                    idx++
+                }
+                else -> break
+            }
+        }
+        return line.substring(idx)
+    }
+
+    private fun parseList(
+        lines: List<String>,
+        startIndex: Int,
+        refLinks: Map<String, Pair<String, String?>> = emptyMap(),
+    ): Pair<ListBlock, Int> {
+        val baseIndent = leadingIndent(lines[startIndex])
         val firstLine = lines[startIndex].trim()
         val isOrdered = firstLine.indexOf(". ").let { it in 1..4 && firstLine.substring(0, it).all { c -> c.isDigit() } }
         val startNumber = if (isOrdered) firstLine.substringBefore(". ").toIntOrNull() ?: 1 else 1
@@ -225,8 +451,13 @@ object MarkdownParser {
             val line = lines[idx]
             val trimmed = line.trim()
             if (trimmed.isEmpty()) {
-                // Check if next line is continuation of list
-                if (idx + 1 < lines.size && (lines[idx + 1].startsWith("  ") || isListStarter(lines[idx + 1].trim()))) {
+                var nextNonBlank = idx + 1
+                while (nextNonBlank < lines.size && lines[nextNonBlank].trim().isEmpty()) {
+                    nextNonBlank++
+                }
+                if (nextNonBlank < lines.size &&
+                    (leadingIndent(lines[nextNonBlank]) > baseIndent || isListStarter(lines[nextNonBlank].trim()))
+                ) {
                     idx++
                     continue
                 } else {
@@ -234,18 +465,16 @@ object MarkdownParser {
                 }
             }
 
+            val indent = leadingIndent(line)
+            if (indent != baseIndent) {
+                break
+            }
+
             val isItemOrdered = trimmed.indexOf(". ").let { it in 1..4 && trimmed.substring(0, it).all { c -> c.isDigit() } }
             val isItemUnordered = trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ")
 
-            if (!isItemOrdered && !isItemUnordered) {
-                // Check indentation continuation
-                if (line.startsWith("  ") || line.startsWith("\t")) {
-                    // Handled within item
-                    idx++
-                    continue
-                } else {
-                    break
-                }
+            if ((!isItemOrdered && !isItemUnordered) || (isItemOrdered != isOrdered)) {
+                break
             }
 
             val rawContent = if (isItemOrdered) {
@@ -258,24 +487,110 @@ object MarkdownParser {
             val isTask = rawContent.startsWith("[ ] ") || rawContent.startsWith("[x] ") || rawContent.startsWith("[X] ")
             val isChecked = rawContent.startsWith("[x] ") || rawContent.startsWith("[X] ")
             val itemText = if (isTask) rawContent.substring(4).trim() else rawContent
+            idx++
+
+            // Collect indented child blocks (nested lists, code blocks, paragraphs, etc.)
+            val childLines = mutableListOf<String>()
+            while (idx < lines.size) {
+                val cur = lines[idx]
+                val curTrimmed = cur.trim()
+                if (curTrimmed.isEmpty()) {
+                    var nextNonBlank = idx + 1
+                    while (nextNonBlank < lines.size && lines[nextNonBlank].trim().isEmpty()) {
+                        nextNonBlank++
+                    }
+                    if (nextNonBlank < lines.size && leadingIndent(lines[nextNonBlank]) > baseIndent) {
+                        childLines.add("")
+                        idx++
+                        continue
+                    } else {
+                        break
+                    }
+                }
+                if (leadingIndent(cur) > baseIndent) {
+                    childLines.add(cur)
+                    idx++
+                } else {
+                    break
+                }
+            }
+
+            val childBlocks = if (childLines.isNotEmpty()) {
+                val minChildIndent = childLines
+                    .filter { it.isNotBlank() }
+                    .minOfOrNull { leadingIndent(it) } ?: 0
+                val dedented = childLines.map { cl ->
+                    if (cl.isBlank()) "" else stripLeadingIndent(cl, minChildIndent)
+                }
+                parseBlocks(dedented, refLinks)
+            } else {
+                emptyList()
+            }
 
             items.add(
                 ListItemBlock(
-                    inlines = parseInlines(itemText),
+                    inlines = parseInlines(itemText, refLinks),
                     isTask = isTask,
-                    isChecked = isChecked
+                    isChecked = isChecked,
+                    childBlocks = childBlocks
                 )
             )
-            idx++
         }
 
         return ListBlock(items = items, isOrdered = isOrdered, startNumber = startNumber) to idx
     }
 
+    private fun findMatchingBracket(text: String, openIdx: Int): Int {
+        if (openIdx < 0 || openIdx >= text.length || text[openIdx] != '[') return -1
+        var depth = 0
+        var i = openIdx
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '\\' && i + 1 < text.length) {
+                i += 2
+                continue
+            }
+            if (ch == '[') {
+                depth++
+            } else if (ch == ']') {
+                depth--
+                if (depth == 0) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun findClosingParen(text: String, openIdx: Int): Int {
+        if (openIdx < 0 || openIdx >= text.length || text[openIdx] != '(') return -1
+        var depth = 0
+        var i = openIdx
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '\\' && i + 1 < text.length) {
+                i += 2
+                continue
+            }
+            if (ch == '(') {
+                depth++
+            } else if (ch == ')') {
+                depth--
+                if (depth == 0) return i
+            }
+            i++
+        }
+        return -1
+    }
+
     /**
      * Parses inline Markdown text into structured [MarkdownInline] tokens.
      */
-    fun parseInlines(text: String): List<MarkdownInline> {
+    fun parseInlines(text: String): List<MarkdownInline> = parseInlines(text, emptyMap())
+
+    internal fun parseInlines(
+        text: String,
+        refLinks: Map<String, Pair<String, String?>>,
+    ): List<MarkdownInline> {
         if (text.isEmpty()) return emptyList()
 
         val inlines = mutableListOf<MarkdownInline>()
@@ -312,41 +627,112 @@ object MarkdownParser {
                 }
             }
 
-            // 3. Images (![alt](url "title"))
+            // 3. Images (![alt](url "title") or ![alt][ref])
             if (c == '!' && i + 1 < len && text[i + 1] == '[') {
-                val endAlt = text.indexOf(']', i + 2)
-                if (endAlt != -1 && endAlt + 1 < len && text[endAlt + 1] == '(') {
-                    val endUrl = text.indexOf(')', endAlt + 2)
-                    if (endUrl != -1) {
-                        flushText()
-                        val alt = text.substring(i + 2, endAlt)
-                        val urlAndTitle = text.substring(endAlt + 2, endUrl).trim()
-                        val (url, title) = parseUrlAndTitle(urlAndTitle)
-                        inlines.add(ImageInline(altText = alt, url = url, title = title))
-                        i = endUrl + 1
-                        continue
+                val endAlt = findMatchingBracket(text, i + 1)
+                if (endAlt != -1 && endAlt + 1 < len) {
+                    val alt = text.substring(i + 2, endAlt)
+                    if (text[endAlt + 1] == '(') {
+                        val endUrl = findClosingParen(text, endAlt + 1)
+                        if (endUrl != -1) {
+                            flushText()
+                            val urlAndTitle = text.substring(endAlt + 2, endUrl).trim()
+                            val (url, title) = parseUrlAndTitle(urlAndTitle)
+                            inlines.add(ImageInline(altText = alt, url = url, title = title))
+                            i = endUrl + 1
+                            continue
+                        }
+                    } else if (text[endAlt + 1] == '[' && refLinks.isNotEmpty()) {
+                        val endRef = findMatchingBracket(text, endAlt + 1)
+                        if (endRef != -1) {
+                            val refKey = text.substring(endAlt + 2, endRef).ifBlank { alt }.trim().lowercase()
+                            val target = refLinks[refKey]
+                            if (target != null) {
+                                flushText()
+                                inlines.add(ImageInline(altText = alt, url = target.first, title = target.second))
+                                i = endRef + 1
+                                continue
+                            }
+                        }
                     }
                 }
             }
 
-            // 4. Links ([text](url "title"))
+            // 4. Links ([text](url "title") or [text][ref])
             if (c == '[') {
-                val endText = text.indexOf(']', i + 1)
-                if (endText != -1 && endText + 1 < len && text[endText + 1] == '(') {
-                    val endUrl = text.indexOf(')', endText + 2)
-                    if (endUrl != -1) {
+                val endText = findMatchingBracket(text, i)
+                if (endText != -1 && endText + 1 < len) {
+                    val linkText = text.substring(i + 1, endText)
+                    if (text[endText + 1] == '(') {
+                        val endUrl = findClosingParen(text, endText + 1)
+                        if (endUrl != -1) {
+                            flushText()
+                            val urlAndTitle = text.substring(endText + 2, endUrl).trim()
+                            val (url, title) = parseUrlAndTitle(urlAndTitle)
+                            inlines.add(
+                                LinkInline(
+                                    children = parseInlines(linkText, refLinks),
+                                    url = url,
+                                    title = title
+                                )
+                            )
+                            i = endUrl + 1
+                            continue
+                        }
+                    } else if (text[endText + 1] == '[' && refLinks.isNotEmpty()) {
+                        val endRef = findMatchingBracket(text, endText + 1)
+                        if (endRef != -1) {
+                            val refKey = text.substring(endText + 2, endRef).ifBlank { linkText }.trim().lowercase()
+                            val target = refLinks[refKey]
+                            if (target != null) {
+                                flushText()
+                                inlines.add(
+                                    LinkInline(
+                                        children = parseInlines(linkText, refLinks),
+                                        url = target.first,
+                                        title = target.second
+                                    )
+                                )
+                                i = endRef + 1
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Angle-bracket autolinks & inline HTML tags (<https://...>, <img ...>, <a ...>, <b>, <i>, <code>, <kbd>, <br>)
+            if (c == '<') {
+                if (text.startsWith("<!--", i)) {
+                    val endComment = text.indexOf("-->", i + 4)
+                    if (endComment != -1) {
+                        i = endComment + 3
+                        continue
+                    }
+                }
+                val htmlInline = tryParseHtmlInline(text, i, refLinks)
+                if (htmlInline != null) {
+                    flushText()
+                    inlines.add(htmlInline.first)
+                    i = htmlInline.second
+                    continue
+                }
+                val closeAngle = text.indexOf('>', i + 1)
+                if (closeAngle != -1) {
+                    val inner = text.substring(i + 1, closeAngle)
+                    if (!inner.any { it.isWhitespace() } &&
+                        (inner.startsWith("https://") || inner.startsWith("http://") || inner.startsWith("mailto:"))
+                    ) {
                         flushText()
-                        val linkText = text.substring(i + 1, endText)
-                        val urlAndTitle = text.substring(endText + 2, endUrl).trim()
-                        val (url, title) = parseUrlAndTitle(urlAndTitle)
-                        inlines.add(LinkInline(children = parseInlines(linkText), url = url, title = title))
-                        i = endUrl + 1
+                        val display = inner.removePrefix("mailto:")
+                        inlines.add(LinkInline(children = listOf(TextInline(display)), url = inner))
+                        i = closeAngle + 1
                         continue
                     }
                 }
             }
 
-            // 5. Bold & Italic (***bold italic***, **bold**, *italic*, __bold__, _italic_)
+            // 6. Bold & Italic (***bold italic***, **bold**, *italic*, __bold__, _italic_)
             if (c == '*' || c == '_') {
                 val isTriple = i + 2 < len && text[i + 1] == c && text[i + 2] == c
                 val isDouble = !isTriple && i + 1 < len && text[i + 1] == c
@@ -356,7 +742,7 @@ object MarkdownParser {
                     if (closing != -1) {
                         flushText()
                         val inner = text.substring(i + 3, closing)
-                        inlines.add(BoldItalicInline(parseInlines(inner)))
+                        inlines.add(BoldItalicInline(parseInlines(inner, refLinks)))
                         i = closing + 3
                         continue
                     }
@@ -365,7 +751,7 @@ object MarkdownParser {
                     if (closing != -1) {
                         flushText()
                         val inner = text.substring(i + 2, closing)
-                        inlines.add(BoldInline(parseInlines(inner)))
+                        inlines.add(BoldInline(parseInlines(inner, refLinks)))
                         i = closing + 2
                         continue
                     }
@@ -375,26 +761,26 @@ object MarkdownParser {
                     if (closing != -1) {
                         flushText()
                         val inner = text.substring(i + 1, closing)
-                        inlines.add(ItalicInline(parseInlines(inner)))
+                        inlines.add(ItalicInline(parseInlines(inner, refLinks)))
                         i = closing + 1
                         continue
                     }
                 }
             }
 
-            // 6. Strikethrough (~~text~~)
+            // 7. Strikethrough (~~text~~)
             if (c == '~' && i + 1 < len && text[i + 1] == '~') {
                 val closing = text.indexOf("~~", i + 2)
                 if (closing != -1) {
                     flushText()
                     val inner = text.substring(i + 2, closing)
-                    inlines.add(StrikeThroughInline(parseInlines(inner)))
+                    inlines.add(StrikeThroughInline(parseInlines(inner, refLinks)))
                     i = closing + 2
                     continue
                 }
             }
 
-            // 7. Auto-links (https://... or http://...)
+            // 8. Auto-links (https://... or http://...)
             if (text.startsWith("https://", i) || text.startsWith("http://", i)) {
                 var urlEnd = i
                 while (urlEnd < len && !text[urlEnd].isWhitespace() && text[urlEnd] !in setOf(')', ']', '>', '"', '\'')) {
@@ -413,6 +799,96 @@ object MarkdownParser {
 
         flushText()
         return inlines
+    }
+
+    private fun tryParseHtmlInline(
+        text: String,
+        startIdx: Int,
+        refLinks: Map<String, Pair<String, String?>>,
+    ): Pair<MarkdownInline, Int>? {
+        val rest = text.substring(startIdx)
+        val lower = rest.lowercase()
+
+        // <br> or <br/>
+        val brMatch = Regex("""^<br\s*/?>""", RegexOption.IGNORE_CASE).find(rest)
+        if (brMatch != null) {
+            return TextInline("\n") to (startIdx + brMatch.value.length)
+        }
+
+        // <img src="..." ...>
+        if (lower.startsWith("<img")) {
+            val closeIdx = rest.indexOf('>')
+            if (closeIdx != -1) {
+                val tag = rest.substring(0, closeIdx + 1)
+                val src = extractHtmlAttr(tag, "src")
+                if (!src.isNullOrBlank()) {
+                    val alt = extractHtmlAttr(tag, "alt").orEmpty()
+                    val title = extractHtmlAttr(tag, "title")
+                    val width = extractHtmlAttr(tag, "width")?.toIntOrNull()
+                    val height = extractHtmlAttr(tag, "height")?.toIntOrNull()
+                    return ImageInline(
+                        altText = alt,
+                        url = src,
+                        title = title,
+                        widthDp = width,
+                        heightDp = height
+                    ) to (startIdx + closeIdx + 1)
+                }
+            }
+        }
+
+        // <a href="...">...</a>
+        if (lower.startsWith("<a")) {
+            val openEnd = rest.indexOf('>')
+            if (openEnd != -1) {
+                val closeTag = rest.indexOf("</a>", openEnd + 1, ignoreCase = true)
+                if (closeTag != -1) {
+                    val tag = rest.substring(0, openEnd + 1)
+                    val href = extractHtmlAttr(tag, "href")
+                    if (!href.isNullOrBlank()) {
+                        val title = extractHtmlAttr(tag, "title")
+                        val inner = rest.substring(openEnd + 1, closeTag)
+                        return LinkInline(
+                            children = parseInlines(inner, refLinks),
+                            url = href,
+                            title = title
+                        ) to (startIdx + closeTag + 4)
+                    }
+                }
+            }
+        }
+
+        // Paired inline formatting tags: b, strong, i, em, s, del, strike, code, kbd
+        val pairedMatch = Regex(
+            """^<(b|strong|i|em|s|del|strike|code|kbd)\b[^>]*>(.*?)</\1>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(rest)
+        if (pairedMatch != null) {
+            val tag = pairedMatch.groupValues[1].lowercase()
+            val inner = pairedMatch.groupValues[2]
+            val inline = when (tag) {
+                "b", "strong" -> BoldInline(parseInlines(inner, refLinks))
+                "i", "em" -> ItalicInline(parseInlines(inner, refLinks))
+                "s", "del", "strike" -> StrikeThroughInline(parseInlines(inner, refLinks))
+                "code", "kbd" -> CodeInline(unescapeBasicHtmlEntities(inner))
+                else -> TextInline(inner)
+            }
+            return inline to (startIdx + pairedMatch.value.length)
+        }
+
+        return null
+    }
+
+    private fun extractHtmlAttr(tag: String, attrName: String): String? {
+        val regex = Regex(
+            """\b$attrName\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+            RegexOption.IGNORE_CASE
+        )
+        val match = regex.find(tag) ?: return null
+        return (match.groupValues[1].takeIf { it.isNotEmpty() }
+            ?: match.groupValues[2].takeIf { it.isNotEmpty() }
+            ?: match.groupValues[3].takeIf { it.isNotEmpty() })
+            ?.trim()
     }
 
     private fun parseUrlAndTitle(raw: String): Pair<String, String?> {

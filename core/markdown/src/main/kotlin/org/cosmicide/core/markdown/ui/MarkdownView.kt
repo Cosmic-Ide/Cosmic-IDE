@@ -7,24 +7,42 @@
 
 package org.cosmicide.core.markdown.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.cosmicide.core.markdown.model.*
 import org.cosmicide.core.markdown.parser.MarkdownParser
 import org.cosmicide.core.markdown.ui.components.MarkdownBlockQuote
 import org.cosmicide.core.markdown.ui.components.MarkdownCodeBlock
-import org.cosmicide.core.markdown.ui.components.MarkdownInlineText
 import org.cosmicide.core.markdown.ui.components.MarkdownList
+import org.cosmicide.core.markdown.ui.components.MarkdownRichContent
 import org.cosmicide.core.markdown.ui.components.MarkdownTable
+import java.io.File
 
 /**
  * Top-level Composable for rendering Markdown content efficiently in Jetpack Compose.
@@ -33,6 +51,8 @@ import org.cosmicide.core.markdown.ui.components.MarkdownTable
  * @param modifier Composable modifier.
  * @param theme Markdown color and typography styling configuration.
  * @param showCodeLineNumbers Whether to render line numbers in code blocks.
+ * @param baseDir Optional directory of the rendered Markdown file for resolving relative images.
+ * @param rootDir Optional project/root directory used to confine resolved local image paths.
  * @param onUrlClick Callback invoked when a link within the Markdown document is tapped.
  */
 @Composable
@@ -41,6 +61,8 @@ fun MarkdownView(
     modifier: Modifier = Modifier,
     theme: MarkdownTheme = MarkdownTheme.default(),
     showCodeLineNumbers: Boolean = false,
+    baseDir: File? = null,
+    rootDir: File? = null,
     onUrlClick: ((String) -> Unit)? = null
 ) {
     val document = remember(content) { MarkdownParser.parse(content) }
@@ -49,6 +71,8 @@ fun MarkdownView(
         modifier = modifier,
         theme = theme,
         showCodeLineNumbers = showCodeLineNumbers,
+        baseDir = baseDir,
+        rootDir = rootDir,
         onUrlClick = onUrlClick
     )
 }
@@ -62,11 +86,24 @@ fun MarkdownView(
     modifier: Modifier = Modifier,
     theme: MarkdownTheme = MarkdownTheme.default(),
     showCodeLineNumbers: Boolean = false,
+    baseDir: File? = null,
+    rootDir: File? = null,
     onUrlClick: ((String) -> Unit)? = null
 ) {
-    CompositionLocalProvider(LocalMarkdownTheme provides theme) {
+    CompositionLocalProvider(
+        LocalMarkdownTheme provides theme,
+        LocalMarkdownBaseDir provides baseDir,
+        LocalMarkdownRootDir provides rootDir
+    ) {
         Column(modifier = modifier.fillMaxWidth()) {
             document.blocks.forEachIndexed { index, block ->
+                if (index > 0 && block is HeadingBlock) {
+                    val topSpacing = when (block.level) {
+                        1, 2 -> 14.dp
+                        else -> 8.dp
+                    }
+                    Spacer(modifier = Modifier.height(topSpacing))
+                }
                 RenderMarkdownBlock(
                     block = block,
                     showCodeLineNumbers = showCodeLineNumbers,
@@ -74,11 +111,13 @@ fun MarkdownView(
                 )
                 if (index < document.blocks.lastIndex) {
                     val bottomSpacing = when (block) {
-                        is HeadingBlock -> 8.dp
-                        is HorizontalRuleBlock -> 12.dp
-                        is CodeFenceBlock -> 10.dp
-                        is TableBlock -> 10.dp
-                        else -> 6.dp
+                        is HeadingBlock -> if (block.level <= 2) 8.dp else 6.dp
+                        is HorizontalRuleBlock -> 14.dp
+                        is CodeFenceBlock -> 12.dp
+                        is TableBlock -> 12.dp
+                        is ListBlock -> 10.dp
+                        is DetailsBlock -> 10.dp
+                        else -> 8.dp
                     }
                     Spacer(modifier = Modifier.height(bottomSpacing))
                 }
@@ -105,15 +144,17 @@ internal fun RenderMarkdownBlock(
                 5 -> theme.typography.h5
                 else -> theme.typography.h6
             }
-            MarkdownInlineText(
+            MarkdownRichContent(
                 inlines = block.inlines,
+                modifier = Modifier.fillMaxWidth(),
                 style = style,
                 onUrlClick = onUrlClick
             )
         }
         is ParagraphBlock -> {
-            MarkdownInlineText(
+            MarkdownRichContent(
                 inlines = block.inlines,
+                modifier = Modifier.fillMaxWidth(),
                 style = theme.typography.body,
                 onUrlClick = onUrlClick
             )
@@ -171,6 +212,56 @@ internal fun RenderMarkdownBlock(
                     showCodeLineNumbers = showCodeLineNumbers,
                     onUrlClick = onUrlClick
                 )
+            }
+        }
+        is DetailsBlock -> {
+            var expanded by remember(block) { mutableStateOf(false) }
+            val shape = RoundedCornerShape(8.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = shape,
+                color = theme.colors.quoteBackground.copy(alpha = 0.55f)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .clickable { expanded = !expanded }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = theme.colors.heading,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        MarkdownRichContent(
+                            inlines = block.summary,
+                            modifier = Modifier.weight(1f),
+                            style = theme.typography.body.copy(fontWeight = FontWeight.SemiBold),
+                            onUrlClick = onUrlClick
+                        )
+                    }
+                    AnimatedVisibility(visible = expanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 12.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            block.blocks.forEach { child ->
+                                RenderMarkdownBlock(
+                                    block = child,
+                                    showCodeLineNumbers = showCodeLineNumbers,
+                                    onUrlClick = onUrlClick
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

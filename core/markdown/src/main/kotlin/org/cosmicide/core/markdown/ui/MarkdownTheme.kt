@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import org.cosmicide.core.editor.theme.EditorTheme
+import java.io.File
 
 @Immutable
 data class MarkdownColors(
@@ -93,3 +94,6 @@ data class MarkdownTheme(
 val LocalMarkdownTheme = staticCompositionLocalOf<MarkdownTheme> {
     error("No MarkdownTheme provided")
 }
+
+val LocalMarkdownBaseDir = staticCompositionLocalOf<File?> { null }
+val LocalMarkdownRootDir = staticCompositionLocalOf<File?> { null }

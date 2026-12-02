@@ -11,12 +11,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -47,14 +49,20 @@ fun MarkdownTable(
 
     val shape = RoundedCornerShape(8.dp)
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(width = 1.dp, color = theme.colors.tableBorder, shape = shape)
-            .horizontalScroll(scrollState)
-    ) {
-        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val minTableWidth = maxWidth
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .border(width = 1.dp, color = theme.colors.tableBorder, shape = shape)
+                .horizontalScroll(scrollState)
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = minTableWidth)
+                    .width(IntrinsicSize.Max)
+            ) {
             // Table Header Row
             Row(
                 modifier = Modifier
@@ -141,6 +149,7 @@ fun MarkdownTable(
                     HorizontalDivider(thickness = 0.5.dp, color = theme.colors.tableBorder.copy(alpha = 0.5f))
                 }
             }
+        }
         }
     }
 }

@@ -118,5 +118,13 @@ data class LinkInline(
 data class ImageInline(
     val altText: String,
     val url: String,
-    val title: String? = null
+    val title: String? = null,
+    val widthDp: Int? = null,
+    val heightDp: Int? = null,
 ) : MarkdownInline
+
+@Immutable
+data class DetailsBlock(
+    val summary: List<MarkdownInline>,
+    val blocks: List<MarkdownBlock>,
+) : MarkdownBlock

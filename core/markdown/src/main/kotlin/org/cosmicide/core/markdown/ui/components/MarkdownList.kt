@@ -7,6 +7,7 @@
 
 package org.cosmicide.core.markdown.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,53 +64,58 @@ fun MarkdownListItem(
 ) {
     val theme = LocalMarkdownTheme.current
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.Top,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (item.isTask) {
-                Checkbox(
-                    checked = item.isChecked,
-                    onCheckedChange = null,
-                    enabled = false,
-                    colors = CheckboxDefaults.colors(
-                        disabledCheckedColor = theme.colors.quoteBar,
-                        disabledUncheckedColor = theme.colors.text.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier
-                        .size(20.dp)
-                        .padding(top = 2.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-            } else if (isOrdered) {
-                Text(
-                    text = "$number.",
-                    style = theme.typography.body.copy(color = theme.colors.text.copy(alpha = 0.7f)),
-                    fontSize = 13.5.sp,
-                    modifier = Modifier.padding(end = 6.dp)
-                )
-            } else {
-                Text(
-                    text = "•",
-                    style = theme.typography.body.copy(color = theme.colors.text.copy(alpha = 0.7f)),
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(start = 2.dp, end = 8.dp)
-                )
-            }
-
-            MarkdownInlineText(
-                inlines = item.inlines,
-                style = theme.typography.body,
-                onUrlClick = onUrlClick,
-                modifier = Modifier.weight(1f)
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        if (item.isTask) {
+            Checkbox(
+                checked = item.isChecked,
+                onCheckedChange = null,
+                enabled = false,
+                colors = CheckboxDefaults.colors(
+                    disabledCheckedColor = theme.colors.quoteBar,
+                    disabledUncheckedColor = theme.colors.text.copy(alpha = 0.5f)
+                ),
+                modifier = Modifier
+                    .size(20.dp)
+                    .padding(top = 2.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        } else if (isOrdered) {
+            Text(
+                text = "$number.",
+                style = theme.typography.body.copy(color = theme.colors.text.copy(alpha = 0.7f)),
+                fontSize = 13.5.sp,
+                modifier = Modifier.padding(end = 6.dp)
+            )
+        } else {
+            Text(
+                text = "•",
+                style = theme.typography.body.copy(color = theme.colors.text.copy(alpha = 0.7f)),
+                fontSize = 15.sp,
+                modifier = Modifier.padding(start = 2.dp, end = 8.dp)
             )
         }
 
-        if (item.childBlocks.isNotEmpty()) {
-            Column(modifier = Modifier.padding(start = 24.dp, top = 4.dp)) {
-                item.childBlocks.forEach { child ->
-                    renderBlock(child)
+        Column(modifier = Modifier.weight(1f)) {
+            MarkdownRichContent(
+                inlines = item.inlines,
+                style = theme.typography.body,
+                onUrlClick = onUrlClick,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (item.childBlocks.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    item.childBlocks.forEach { child ->
+                        renderBlock(child)
+                    }
                 }
             }
         }

@@ -3,7 +3,7 @@
 # SDK & Application versions
 compileSdk = "37"
 compileSdkMinor = "2"
-minSdk = "26"
+minSdk = "28"
 targetSdk = "37"
 ideVersion = "3.0.1-SNAPSHOT"
 ideVersionCode = "301"

@@ -72,18 +72,6 @@ android {
         viewBinding = true
     }
 
-    flavorDimensions += "environment"
-
-    productFlavors {
-        create("dev") {
-            dimension = "environment"
-        }
-        create("prod") {
-            dimension = "environment"
-            isDefault = true
-        }
-    }
-
     splits {
         abi {
             isEnable = true

@@ -27,18 +27,6 @@ android {
         }
     }
 
-    flavorDimensions += "environment"
-
-    productFlavors {
-        create("dev") {
-            dimension = "environment"
-            isDefault = true
-        }
-        create("prod") {
-            dimension = "environment"
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -46,8 +34,5 @@ android {
 }
 
 dependencies {
-//    "prodImplementation"("io.appwrite:sdk-for-android:25.0.0")
-//    "devImplementation"("com.google.firebase:firebase-analytics-ktx:22.5.0")
-
     testImplementation(libs.junit)
 }

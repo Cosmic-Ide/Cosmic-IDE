@@ -34,18 +34,6 @@ android {
         }
     }
 
-    flavorDimensions += "environment"
-
-    productFlavors {
-        create("dev") {
-            dimension = "environment"
-            isDefault = true
-        }
-        create("prod") {
-            dimension = "environment"
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -56,7 +44,7 @@ android {
     }
 
     publishing {
-        singleVariant("prodRelease") {
+        singleVariant("release") {
             withSourcesJar()
             withJavadocJar()
         }
@@ -124,7 +112,7 @@ afterEvaluate {
         }
         publications {
             create<MavenPublication>("release") {
-                from(components["prodRelease"])
+                from(components["release"])
                 groupId = "org.invokevirtual.cosmicide"
                 artifactId = "ide-api"
                 version = publishVersion

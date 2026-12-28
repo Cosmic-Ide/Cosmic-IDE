@@ -2,3 +2,4 @@
 
 /src/main/assets/glibc.tar.zst
 /src/main/jniLibs/arm64-v8a/libpath_redirect.so
+/release

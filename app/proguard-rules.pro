@@ -14,6 +14,7 @@
 -adaptclassstrings
 -adaptresourcefilecontents
 -keepattributes SourceFile,LineNumberTable
+-repackageclasses 'org.cosmicide.internal'
 
 -keep class org.cosmicide.plugin.api.** { *; }
 -keep class org.cosmicide.plugin.runtime.** { *; }

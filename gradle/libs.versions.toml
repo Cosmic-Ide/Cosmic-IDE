@@ -5,8 +5,8 @@ compileSdk = "37"
 compileSdkMinor = "2"
 minSdk = "28"
 targetSdk = "37"
-ideVersion = "3.0.1"
-ideVersionCode = "301"
+ideVersion = "3.0.2"
+ideVersionCode = "302"
 
 # Build Plugins & Tools
 kotlin = "2.5.0"

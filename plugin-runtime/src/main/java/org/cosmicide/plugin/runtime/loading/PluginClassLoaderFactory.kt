@@ -260,6 +260,24 @@ class DelegatingPluginClassLoader(
     private val dependencyLoaders: () -> List<ClassLoader> = { emptyList() }
 ) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
 
+    override fun loadClass(name: String, resolve: Boolean): Class<*> {
+        // R8-repackaged classes live in the default (root) package (no '.' in name).
+        // Resolve those child-first from this plugin's own DEX so they never collide
+        // with root-package obfuscated classes in the host APK or dependency plugins.
+        if (!name.contains('.')) {
+            val loaded = findLoadedClass(name)
+            if (loaded != null) return loaded
+            try {
+                val found = super.findClass(name)
+                if (resolve) resolveClass(found)
+                return found
+            } catch (_: ClassNotFoundException) {
+                // Fall through to standard parent/dependency resolution
+            }
+        }
+        return super.loadClass(name, resolve)
+    }
+
     override fun findClass(name: String): Class<*> {
         return try {
             super.findClass(name)

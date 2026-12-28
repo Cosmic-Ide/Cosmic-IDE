@@ -6,6 +6,7 @@
 package org.cosmicide.plugin
 
 import android.content.Context
+import android.net.Uri
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.withContext
@@ -27,8 +28,9 @@ import java.util.zip.ZipInputStream
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.utils.io.readAvailable
 import io.ktor.client.request.header
 import io.ktor.http.userAgent
 
@@ -106,8 +108,13 @@ class PluginMarketplace(
         }
     }
 
+    fun close() {
+        httpClient.close()
+    }
+
     suspend fun fetch(repositoryUrl: String): List<PluginRepositoryEntry> =
         withContext(AppDispatchers.IO) {
+            requireHttpsUrl(repositoryUrl, "Plugin repository URL")
             val json = downloadText(repositoryUrl)
             parsePluginRepository(json)
         }
@@ -115,6 +122,7 @@ class PluginMarketplace(
     suspend fun fetchPluginMetadata(licenseKey: String, marketplaceUrl: String): PluginMetadata? =
         withContext(AppDispatchers.IO) {
             runCatching {
+                requireHttpsUrl(marketplaceUrl, "Marketplace URL")
                 val normalizedMarketplace = marketplaceUrl.trimEnd('/')
                 val encodedLicense = URLEncoder.encode(licenseKey.trim(), "UTF-8")
                 val response = httpClient.get("$normalizedMarketplace/api/license/validate?license=$encodedLicense") {
@@ -138,8 +146,11 @@ class PluginMarketplace(
     suspend fun installFromDeeplink(
         licenseKey: String,
         token: String = "",
-        marketplaceUrl: String
+        marketplaceUrl: String,
+        expectedPluginId: String? = null,
+        expectedVersion: String? = null
     ): PluginInstallResult = withContext(AppDispatchers.IO) {
+        requireHttpsUrl(marketplaceUrl, "Marketplace URL")
         val pluginManager = checkNotNull(manager()) { "Plugin runtime is not initialized" }
         val pluginRoot = FileUtil.pluginDir.apply { mkdirs() }
         val localToken = UUID.randomUUID().toString()
@@ -165,8 +176,19 @@ class PluginMarketplace(
             val descriptor = PluginManifestReader.read(staging)
                 ?: error("Plugin package is missing ${PluginManifestReader.MANIFEST_FILE}")
 
-            val target = pluginRoot.resolve(descriptor.id)
-            val backup = pluginRoot.resolve(".backup-${descriptor.id}-$token")
+            if (!expectedPluginId.isNullOrBlank()) {
+                require(descriptor.id == expectedPluginId) {
+                    "Downloaded plugin id '${descriptor.id}' does not match expected '$expectedPluginId'"
+                }
+            }
+            if (!expectedVersion.isNullOrBlank()) {
+                require(descriptor.version == expectedVersion) {
+                    "Downloaded plugin version '${descriptor.version}' does not match expected '$expectedVersion'"
+                }
+            }
+
+            val target = org.cosmicide.plugin.runtime.installedPluginDirectory(pluginRoot, descriptor.id)
+            val backup = pluginRoot.resolve(".backup-${descriptor.id}-$localToken")
             val firstInstall = !target.exists()
             val existingHandle = pluginManager.plugins.firstOrNull { it.descriptor.id == descriptor.id }
             require(
@@ -177,21 +199,9 @@ class PluginMarketplace(
                 "Bundled plugin ${descriptor.id} cannot be replaced from the marketplace"
             }
 
-            val artifacts = if (descriptor.classPath.isNotEmpty()) {
-                descriptor.classPath.map { path ->
-                    require(!File(path).isAbsolute) { "Marketplace plugin artifacts must use package-relative paths" }
-                    staging.resolve(path).canonicalFile.also { artifact ->
-                        require(artifact.toPath().startsWith(staging.canonicalFile.toPath())) {
-                            "Plugin artifact is outside the package"
-                        }
-                    }
-                }
-            } else {
-                listOf("plugin.apk", "plugin.dex", "plugin.jar").map(staging::resolve)
-            }
-            val loadableArtifacts = artifacts.filter(File::isFile)
-            require(loadableArtifacts.isNotEmpty()) { "Plugin package has no loadable artifact" }
+            val loadableArtifacts = validateStagedArtifacts(descriptor, staging)
             makeArtifactsReadOnly(loadableArtifacts)
+            makeNativeLibsReadOnly(staging)
 
             installStagedPlugin(
                 manager = pluginManager,
@@ -222,6 +232,120 @@ class PluginMarketplace(
         }
     }
 
+    suspend fun inspectLocalArchive(uri: Uri): PluginDescriptor =
+        withContext(AppDispatchers.IO) {
+            val localToken = UUID.randomUUID().toString()
+            val archive = appContext.cacheDir.resolve("plugin-inspect-$localToken.zip")
+            val staging = appContext.cacheDir.resolve(".inspect-$localToken")
+            try {
+                copyUriToFile(uri, archive)
+                check(staging.mkdirs()) { "Could not create plugin staging directory" }
+                extractPluginArchive(archive, staging)
+                val descriptor = PluginManifestReader.read(staging)
+                    ?: error("Plugin package is missing ${PluginManifestReader.MANIFEST_FILE}")
+                validateStagedArtifacts(descriptor, staging)
+                descriptor
+            } finally {
+                archive.delete()
+                if (staging.exists()) staging.deleteRecursively()
+            }
+        }
+
+    suspend fun installFromLocalArchive(
+        uri: Uri,
+        expectedPluginId: String? = null,
+        expectedVersion: String? = null
+    ): PluginInstallResult = withContext(AppDispatchers.IO) {
+        val pluginManager = checkNotNull(manager()) { "Plugin runtime is not initialized" }
+        val pluginRoot = FileUtil.pluginDir.apply { mkdirs() }
+        val localToken = UUID.randomUUID().toString()
+        val archive = appContext.cacheDir.resolve("plugin-import-$localToken.zip")
+        val staging = pluginRoot.resolve(".install-import-$localToken")
+
+        try {
+            copyUriToFile(uri, archive)
+            check(staging.mkdirs()) { "Could not create plugin staging directory" }
+            extractPluginArchive(archive, staging)
+            val descriptor = PluginManifestReader.read(staging)
+                ?: error("Plugin package is missing ${PluginManifestReader.MANIFEST_FILE}")
+
+            if (!expectedPluginId.isNullOrBlank()) {
+                require(descriptor.id == expectedPluginId) {
+                    "Imported plugin id '${descriptor.id}' does not match expected '$expectedPluginId'"
+                }
+            }
+            if (!expectedVersion.isNullOrBlank()) {
+                require(descriptor.version == expectedVersion) {
+                    "Imported plugin version '${descriptor.version}' does not match expected '$expectedVersion'"
+                }
+            }
+
+            val target = org.cosmicide.plugin.runtime.installedPluginDirectory(pluginRoot, descriptor.id)
+            val backup = pluginRoot.resolve(".backup-${descriptor.id}-$localToken")
+            val firstInstall = !target.exists()
+            val existingHandle = pluginManager.plugins.firstOrNull { it.descriptor.id == descriptor.id }
+            require(
+                target.isDirectory ||
+                        existingHandle == null ||
+                        existingHandle.state == PluginState.FAILED
+            ) {
+                "Bundled plugin ${descriptor.id} cannot be replaced by a local import"
+            }
+
+            val loadableArtifacts = validateStagedArtifacts(descriptor, staging)
+            makeArtifactsReadOnly(loadableArtifacts)
+            makeNativeLibsReadOnly(staging)
+
+            installStagedPlugin(
+                manager = pluginManager,
+                descriptor = descriptor,
+                staging = staging,
+                target = target,
+                backup = backup
+            )
+
+            val handle = pluginManager.plugins.firstOrNull {
+                it.descriptor.id == descriptor.id
+            } ?: error("Plugin was imported but did not become active")
+            check(
+                handle.descriptor == descriptor &&
+                        handle.state == PluginState.ACTIVE
+            ) {
+                "Plugin was imported but did not become active"
+            }
+
+            PluginInstallResult(
+                plugin = handle,
+                firstInstall = firstInstall,
+                setupActions = handle.setupActions
+            )
+        } finally {
+            archive.delete()
+            if (staging.exists()) staging.deleteRecursively()
+        }
+    }
+
+    private fun copyUriToFile(uri: Uri, target: File) {
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: error("Could not open selected plugin archive")
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        input.use { source ->
+            target.outputStream().buffered().use { output ->
+                while (true) {
+                    val read = source.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    check(total <= MAX_ARCHIVE_BYTES) {
+                        "Plugin archive exceeds allowed size (50 MB)"
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+        check(total > 0L) { "Selected plugin archive is empty" }
+    }
+
     suspend fun install(entry: PluginRepositoryEntry, licenseKey: String? = null): PluginInstallResult =
         withContext(AppDispatchers.IO) {
             val pluginManager = checkNotNull(manager()) { "Plugin runtime is not initialized" }
@@ -230,7 +354,7 @@ class PluginMarketplace(
             val archive = appContext.cacheDir.resolve("plugin-$token.zip")
             val staging = pluginRoot.resolve(".install-$token")
             val backup = pluginRoot.resolve(".backup-${entry.id}-$token")
-            val target = pluginRoot.resolve(entry.id)
+            val target = org.cosmicide.plugin.runtime.installedPluginDirectory(pluginRoot, entry.id)
             val firstInstall = !target.exists()
             val existingHandle = pluginManager.plugins.firstOrNull {
                 it.descriptor.id == entry.id
@@ -258,6 +382,7 @@ class PluginMarketplace(
                     ?: error("Plugin package is missing ${PluginManifestReader.MANIFEST_FILE}")
                 val artifacts = validatePackage(entry, descriptor, staging)
                 makeArtifactsReadOnly(artifacts)
+                makeNativeLibsReadOnly(staging)
 
                 installStagedPlugin(
                     manager = pluginManager,
@@ -307,6 +432,7 @@ class PluginMarketplace(
                 check(target.renameTo(removing)) { "Could not prepare $pluginId for removal" }
                 check(removing.deleteRecursively()) { "Could not remove $pluginId" }
                 pluginManager.forget(pluginId)
+                CosmicPluginHost.refreshRuntimeGrammars()
             } catch (error: Throwable) {
                 error.printStackTrace()
                 if (removing.exists() && !target.exists()) {
@@ -349,6 +475,7 @@ class PluginMarketplace(
                 }
             }
             if (backup.exists()) backup.deleteRecursively()
+            CosmicPluginHost.refreshRuntimeGrammars()
         } catch (error: Throwable) {
             error.printStackTrace()
             manager.unload(descriptor.id)
@@ -395,8 +522,18 @@ class PluginMarketplace(
         val response = httpClient.get(url) {
             userAgent("Cosmic-IDE-Plugin-Marketplace")
         }
-
-        return response.bodyAsText()
+        val channel = response.bodyAsChannel()
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            val read = channel.readAvailable(buffer, 0, buffer.size)
+            if (read < 0) break
+            total += read
+            check(total <= MAX_TEXT_BYTES) { "Marketplace response exceeds allowed size" }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private suspend fun downloadFile(
@@ -426,8 +563,53 @@ class PluginMarketplace(
             error("Download failed ($message)")
         }
 
-        target.writeBytes(response.bodyAsBytes())
+        val channel = response.bodyAsChannel()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        target.outputStream().buffered().use { output ->
+            while (true) {
+                val read = channel.readAvailable(buffer, 0, buffer.size)
+                if (read < 0) break
+                total += read
+                check(total <= MAX_ARCHIVE_BYTES) { "Plugin archive exceeds allowed size (50 MB)" }
+                output.write(buffer, 0, read)
+            }
+        }
     }
+
+    private companion object {
+        const val MAX_TEXT_BYTES = 2L * 1024 * 1024
+        const val MAX_ARCHIVE_BYTES = 50L * 1024 * 1024
+    }
+}
+
+internal fun makeNativeLibsReadOnly(staging: File) {
+    val libDir = staging.resolve("lib")
+    if (!libDir.isDirectory) return
+    libDir.walkTopDown().filter { it.isFile && it.extension.equals("so", ignoreCase = true) }.forEach { lib ->
+        lib.setReadOnly()
+    }
+}
+
+internal fun validateStagedArtifacts(descriptor: PluginDescriptor, staging: File): List<File> {
+    val canonicalStaging = staging.canonicalFile.toPath()
+    val artifacts = if (descriptor.classPath.isNotEmpty()) {
+        descriptor.classPath.map { path ->
+            require(!File(path).isAbsolute) {
+                "Plugin artifacts must use package-relative paths"
+            }
+            staging.resolve(path).canonicalFile.also { artifact ->
+                require(artifact.toPath().startsWith(canonicalStaging)) {
+                    "Plugin artifact is outside the package"
+                }
+            }
+        }
+    } else {
+        listOf("plugin.apk", "plugin.dex", "plugin.jar").map(staging::resolve)
+    }
+    val loadableArtifacts = artifacts.filter(File::isFile)
+    require(loadableArtifacts.isNotEmpty()) { "Plugin package has no loadable artifact" }
+    return loadableArtifacts
 }
 
 internal fun makeArtifactsReadOnly(artifacts: List<File>) {
@@ -562,6 +744,9 @@ internal fun extractPluginArchive(archive: File, destination: File) {
                     "Could not create plugin package directory"
                 }
             } else {
+                require(output.toPath() != destinationPath) {
+                    "Plugin package entry cannot overwrite its destination root"
+                }
                 val parent = checkNotNull(output.parentFile) {
                     "Plugin package entry has no parent directory"
                 }

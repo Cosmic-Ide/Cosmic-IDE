@@ -205,13 +205,29 @@ class KeyBindingManager {
 
         if (context.options.readOnly) return false
 
-        // 5. Standard Text Editing (Enter auto-indent, Tab, Backspace, Delete)
+        // 5. Standard Text Editing (Snippet navigation, Enter auto-indent, Tab, Backspace, Delete)
         when (key) {
+            Key.Escape -> {
+                if (context.state.snippetSessionManager.isActive) {
+                    context.state.snippetSessionManager.cancel()
+                    return true
+                }
+            }
             Key.Enter, Key.NumPadEnter -> {
-                context.state.insertNewline(context.options.tabSize, context.options.useSpaces)
+                if (!isShift && !isCtrl && !isAlt && context.state.snippetSessionManager.nextTabstop()) {
+                    return true
+                }
+                if (context.options.autoIndent) {
+                    context.state.insertNewline(context.options.tabSize, context.options.useSpaces)
+                } else {
+                    context.state.insertText("\n")
+                }
                 return true
             }
             Key.Tab -> {
+                if (!isShift && !isCtrl && !isAlt && context.state.snippetSessionManager.nextTabstop()) {
+                    return true
+                }
                 if (isShift) {
                     context.state.unindent(context.options.tabSize)
                 } else {

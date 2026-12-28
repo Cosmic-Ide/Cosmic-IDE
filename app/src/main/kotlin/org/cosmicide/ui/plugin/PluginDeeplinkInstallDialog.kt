@@ -86,11 +86,11 @@ fun PluginDeeplinkInstallDialog(
     val scope = rememberCoroutineScope()
     val semanticColors = LocalCosmicSemanticColors.current
 
-    var state by remember(request.licenseKey) {
+    var state by remember(request.licenseKey, request.marketplaceUrl, request.token) {
         mutableStateOf<DeeplinkInstallState>(DeeplinkInstallState.LoadingDetails)
     }
 
-    LaunchedEffect(request.licenseKey) {
+    LaunchedEffect(request.licenseKey, request.marketplaceUrl, request.token) {
         val meta = marketplace.fetchPluginMetadata(request.licenseKey, request.marketplaceUrl)
         state = if (meta != null) {
             DeeplinkInstallState.Confirm(
@@ -106,6 +106,7 @@ fun PluginDeeplinkInstallDialog(
     }
 
     fun startInstallation() {
+        val confirm = state as? DeeplinkInstallState.Confirm
         state = DeeplinkInstallState.Installing
         scope.launch {
             try {
@@ -113,6 +114,8 @@ fun PluginDeeplinkInstallDialog(
                     licenseKey = request.licenseKey,
                     token = request.token,
                     marketplaceUrl = request.marketplaceUrl,
+                    expectedPluginId = confirm?.pluginId?.takeIf { it.isNotBlank() },
+                    expectedVersion = confirm?.version?.takeIf { it.isNotBlank() },
                 )
                 state = DeeplinkInstallState.Success(
                     result = result,

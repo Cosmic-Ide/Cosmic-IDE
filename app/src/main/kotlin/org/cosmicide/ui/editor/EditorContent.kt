@@ -12,7 +12,6 @@ import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,9 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,7 +57,6 @@ internal fun TextEditorContent(
     onContentChange: ((String) -> Unit)? = null,
     onCoordinatorChanged: ((LspEditorCoordinator?) -> Unit)? = null,
 ) {
-    var position by remember(file.absolutePath) { mutableStateOf("1:1") }
     var showingPreview by rememberSaveable(file.absolutePath) { mutableStateOf(false) }
     var currentContent by remember(file.absolutePath) { mutableStateOf(initialContent) }
     val supportsPreview = previewProvider != null || customTabProvider != null
@@ -76,22 +71,6 @@ internal fun TextEditorContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(horizontal = 10.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "$position  ·  UTF-8",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-        }
-
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -125,7 +104,6 @@ internal fun TextEditorContent(
                             onContentChange?.invoke(newText)
                         },
                         onPositionChange = { line, col ->
-                            position = "${line + 1}:${col + 1}"
                             onPositionChange?.invoke(line, col)
                         },
                         onCoordinatorChanged = onCoordinatorChanged,

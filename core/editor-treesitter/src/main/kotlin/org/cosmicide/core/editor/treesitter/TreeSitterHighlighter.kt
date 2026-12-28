@@ -127,7 +127,9 @@ class TreeSitterHighlighter(
                 for (match in matches) {
                     for (capture in match.captures) {
                         val (node, captureName) = capture
+                        if (captureName == "none" || captureName == "_") continue
                         val style = TreeSitterThemeScopeMapper.resolveStyle(captureName, theme)
+                        if (style == org.cosmicide.core.editor.span.SpanStyle.Default) continue
                         val startP = node.startPoint
                         val endP = node.endPoint
 

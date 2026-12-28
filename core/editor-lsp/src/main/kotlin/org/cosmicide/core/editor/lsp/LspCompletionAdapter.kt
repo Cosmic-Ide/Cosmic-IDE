@@ -9,6 +9,7 @@ package org.cosmicide.core.editor.lsp
 
 import org.cosmicide.core.editor.completion.CompletionItem
 import org.cosmicide.core.editor.completion.CompletionItemKind
+import org.cosmicide.core.editor.completion.SnippetTabstop
 import org.cosmicide.core.editor.model.TextPosition
 import org.cosmicide.core.editor.model.TextRange
 import org.cosmicide.core.editor.state.EditorState
@@ -145,10 +146,15 @@ object LspCompletionAdapter {
                 }
                 ?: raw.label
 
+            var tabstops: List<SnippetTabstop> = emptyList()
+            var exitOffset: Int
             var (cleanInsert, cursorOffset) = if (isSnip) {
                 val parsed = LspSnippetParser.parse(rawInsert)
+                tabstops = parsed.tabstops
+                exitOffset = parsed.exitOffset
                 parsed.cleanText to parsed.cursorOffset
             } else {
+                exitOffset = rawInsert.length
                 rawInsert to rawInsert.length
             }
 
@@ -168,10 +174,13 @@ object LspCompletionAdapter {
                             signature.trim() != "()" &&
                             signature.trim() != "( )"
                     cleanInsert += "()"
-                    cursorOffset = if (hasParams || signature.isNullOrBlank()) {
-                        cleanInsert.length - 1 // inside parentheses: name(|)
+                    if (hasParams || signature.isNullOrBlank()) {
+                        cursorOffset = cleanInsert.length - 1 // inside parentheses: name(|)
+                        tabstops = listOf(SnippetTabstop(1, cursorOffset, cursorOffset))
+                        exitOffset = cleanInsert.length
                     } else {
-                        cleanInsert.length // after parentheses: name()|
+                        cursorOffset = cleanInsert.length // after parentheses: name()|
+                        exitOffset = cleanInsert.length
                     }
                 }
             }
@@ -190,6 +199,7 @@ object LspCompletionAdapter {
             }
 
             // 4. Apply additionalTextEdits (auto-imports, etc.)
+            var snippetStartLine = replaceRange.start.line
             val additionalEdits = raw.additionalTextEdits.orEmpty()
             if (additionalEdits.isNotEmpty()) {
                 val sorted = additionalEdits.sortedByDescending {
@@ -201,14 +211,30 @@ object LspCompletionAdapter {
                         TextPosition(adEdit.range.end.line, adEdit.range.end.character)
                     )
                     state.buffer.replace(editRange, adEdit.newText)
+                    val linesAdded = adEdit.newText.count { it == '\n' } - (adEdit.range.end.line - adEdit.range.start.line)
                     if (adEdit.range.end.line <= newCursorLine) {
-                        val linesAdded = adEdit.newText.count { it == '\n' } - (adEdit.range.end.line - adEdit.range.start.line)
                         newCursorLine += linesAdded
+                    }
+                    if (adEdit.range.end.line <= snippetStartLine) {
+                        snippetStartLine += linesAdded
                     }
                 }
             }
 
-            state.setCursor(TextPosition(newCursorLine, newCursorCol))
+            if (tabstops.isNotEmpty()) {
+                val baseOffset = state.buffer.positionToOffset(
+                    TextPosition(snippetStartLine, replaceRange.start.column)
+                )
+                state.snippetSessionManager.startSession(
+                    baseOffset = baseOffset,
+                    snippetLength = cleanInsert.length,
+                    relativeTabstops = tabstops,
+                    relativeExitOffset = exitOffset
+                )
+            } else {
+                state.snippetSessionManager.cancel()
+                state.setCursor(TextPosition(newCursorLine, newCursorCol))
+            }
 
             // 5. Execute LSP Command attached to completion item if present
             raw.command?.let { cmd ->

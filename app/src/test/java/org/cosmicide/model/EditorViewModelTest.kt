@@ -1,6 +1,7 @@
 package org.cosmicide.model
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -202,6 +203,50 @@ class EditorViewModelTest {
             viewModel.openFile(text, currentEditorContent = null)
 
             assertEquals(listOf<Byte>(1, 2, 3, 4), image.readBytes().toList())
+        }
+    }
+
+    @Test
+    fun `saveFileAsync persists modified content and clears dirty state`() {
+        withTempDir { dir ->
+            val file = dir.resolve("Async.kt").apply { writeText("initial") }
+            val viewModel = EditorViewModel(
+                ioDispatcher = Dispatchers.Unconfined,
+                autoSaveDelayMs = 50L,
+                isAutoSaveEnabled = { false }
+            )
+
+            viewModel.openFile(file)
+            viewModel.ensureDocument(file, "initial")
+            viewModel.onActiveContentChanged("updated async")
+            assertTrue(viewModel.isFileDirty(file))
+
+            val saved = runBlocking { viewModel.saveFileAsync(file) }
+            assertTrue(saved)
+            assertFalse(viewModel.isFileDirty(file))
+            assertEquals("updated async", file.readText())
+        }
+    }
+
+    @Test
+    fun `trimTrailingWhitespace and insertFinalNewline transform content on save`() {
+        withTempDir { dir ->
+            val file = dir.resolve("Formatted.kt").apply { writeText("val x = 1") }
+            val viewModel = EditorViewModel(
+                ioDispatcher = Dispatchers.Unconfined,
+                autoSaveDelayMs = 0L,
+                isAutoSaveEnabled = { false },
+                trimTrailingWhitespace = { true },
+                insertFinalNewline = { true }
+            )
+
+            viewModel.openFile(file)
+            viewModel.ensureDocument(file, "val x = 1")
+            viewModel.onActiveContentChanged("fun main() {   \n    println(1)\t \n}")
+
+            assertTrue(viewModel.saveFile(file))
+            assertEquals("fun main() {\n    println(1)\n}\n", file.readText())
+            assertFalse(viewModel.isFileDirty(file))
         }
     }
 

@@ -158,6 +158,8 @@ Plugins access host capabilities through `context.services`:
 | `IdeServices.DEBUGGER`                     | `EditorDebuggerService`    | Coordinates breakpoints, execution line highlights, and debugger navigation.             |
 | `IdeServices.COMMAND_EXECUTION`            | `CommandExecutionService`  | Executes non-interactive commands in the Arch userland and streams stdout/stderr chunks. |
 | `IdeServices.TOOL_PROCESS`                 | `ToolProcessService`       | Starts long-running tool processes with redirected standard I/O.                         |
+| `IdeServices.MCP_CLIENT`                   | `McpClientService`         | Manages external MCP server connections (stdio/HTTP/OAuth 2.1) and invokes their tools/resources/prompts. |
+| `IdeServices.MCP_SERVER`                   | `McpServerService`         | Hosts Cosmic IDE's loopback Streamable HTTP MCP server and registers IDE/plugin tools, resources, and prompts. |
 | `PluginDiagnosticsService.KEY`             | `PluginDiagnosticsService` | Reads/observes structured plugin logs and fault records.                                 |
 | `HostPlatformServices.APPLICATION_CONTEXT` | `android.content.Context`  | Accesses the Android application context (aliased by `AndroidPluginServices`).           |
 | `HostPlatformServices.PLUGIN_DIRECTORY`    | `java.io.File`             | Accesses the plugin's private installation directory (aliased by `AndroidPluginServices`).|

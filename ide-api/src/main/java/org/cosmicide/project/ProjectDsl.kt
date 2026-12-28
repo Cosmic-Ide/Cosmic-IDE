@@ -48,3 +48,21 @@ fun PluginContext.registerProjectCommands(
     }
     return register(ProjectExtensionPoints.COMMAND_PROVIDER, provider, priority)
 }
+
+private val SAFE_PROJECT_NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+/**
+ * Validates a project directory name and returns its canonical path confined strictly inside [projectsDir].
+ */
+fun resolveConfinedProjectDir(projectsDir: File, projectName: String): File {
+    val trimmed = projectName.trim()
+    require(SAFE_PROJECT_NAME.matches(trimmed) && !trimmed.contains("..")) {
+        "Invalid project name '$projectName'. Use letters, numbers, '.', '_' or '-'."
+    }
+    val base = projectsDir.canonicalFile
+    val target = File(base, trimmed).canonicalFile
+    require(target.toPath().startsWith(base.toPath()) && target != base) {
+        "Project directory escapes projects root: $projectName"
+    }
+    return target
+}

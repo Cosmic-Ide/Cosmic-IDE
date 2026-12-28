@@ -382,6 +382,70 @@ class LspAdaptersTest {
     }
 
     @Test
+    fun testClangdSnippetSelectsFirstPlaceholderAndAdvancesOnEnter() {
+        val buffer = TextBuffer("ato")
+        val state = EditorState(buffer)
+        state.setCursor(TextPosition(0, 3))
+
+        val lspItem = org.eclipse.lsp4j.CompletionItem("atoll").apply {
+            kind = org.eclipse.lsp4j.CompletionItemKind.Function
+            insertTextFormat = org.eclipse.lsp4j.InsertTextFormat.Snippet
+            insertText = "atoll(\${1:const char *nptr})"
+        }
+
+        val item = LspCompletionAdapter.toCompletionItem(lspItem)
+        state.completionManager.show(listOf(item), TextPosition(0, 0))
+        item.onInsert?.invoke(state, item)
+
+        assertEquals("atoll(const char *nptr)", state.buffer.getText())
+        assertTrue(state.snippetSessionManager.isActive)
+        assertEquals("const char *nptr", state.selectedText)
+
+        // Typing replaces the selected placeholder (including quote auto-close without wrapping)
+        state.insertTextWithAutoClose("\"", autoCloseBrackets = true)
+        state.insertText("123")
+        assertEquals("atoll(\"123\")", state.buffer.getText())
+
+        // Pressing Enter completes the only placeholder and moves cursor after ')'
+        assertTrue(state.snippetSessionManager.nextTabstop())
+        assertEquals(false, state.snippetSessionManager.isActive)
+        assertEquals(TextPosition(0, "atoll(\"123\")".length), state.cursorPosition)
+    }
+
+    @Test
+    fun testMultiPlaceholderSnippetNavigatesAndExitsAfterClosingBracket() {
+        val buffer = TextBuffer("mem")
+        val state = EditorState(buffer)
+        state.setCursor(TextPosition(0, 3))
+
+        val lspItem = org.eclipse.lsp4j.CompletionItem("memcpy").apply {
+            kind = org.eclipse.lsp4j.CompletionItemKind.Function
+            insertTextFormat = org.eclipse.lsp4j.InsertTextFormat.Snippet
+            insertText = "memcpy(\${1:void *dst}, \${2:const void *src}, \${3:size_t n})"
+        }
+
+        val item = LspCompletionAdapter.toCompletionItem(lspItem)
+        state.completionManager.show(listOf(item), TextPosition(0, 0))
+        item.onInsert?.invoke(state, item)
+
+        assertEquals("void *dst", state.selectedText)
+        state.insertText("dst")
+
+        assertTrue(state.snippetSessionManager.nextTabstop())
+        assertEquals("const void *src", state.selectedText)
+        state.insertText("src")
+
+        assertTrue(state.snippetSessionManager.nextTabstop())
+        assertEquals("size_t n", state.selectedText)
+        state.insertText("n")
+
+        assertTrue(state.snippetSessionManager.nextTabstop())
+        assertEquals("memcpy(dst, src, n)", state.buffer.getText())
+        assertEquals(false, state.snippetSessionManager.isActive)
+        assertEquals(TextPosition(0, "memcpy(dst, src, n)".length), state.cursorPosition)
+    }
+
+    @Test
     fun testInlayHintParamsRangeBounds() = runBlocking {
         val buffer = TextBuffer("class Foo {\n    val bar = 42\n}")
         val state = EditorState(buffer)

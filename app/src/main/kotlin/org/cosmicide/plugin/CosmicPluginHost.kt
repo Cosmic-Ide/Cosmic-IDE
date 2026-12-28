@@ -14,9 +14,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import org.cosmicide.command.CommandExtensionPoints
 import org.cosmicide.core.editor.syntax.textmate.TextMateGrammarRegistry
+import org.cosmicide.core.editor.treesitter.TreeSitterLanguageRegistry
 import org.cosmicide.editor.EditorDebuggerBridge
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.language.registerBuiltinEditorExtensions
+import org.cosmicide.mcp.HostMcpClientService
+import org.cosmicide.mcp.HostMcpServerService
+import org.cosmicide.mcp.IdeMcpBuiltins
+import org.cosmicide.mcp.McpExtensionPoints
 import org.cosmicide.plugin.api.ConfigurableExtension
 import org.cosmicide.plugin.api.DefaultExtensionRegistry
 import org.cosmicide.plugin.api.DefaultServiceRegistry
@@ -26,7 +31,6 @@ import org.cosmicide.plugin.api.MutableExtensionRegistry
 import org.cosmicide.plugin.api.PluginDiagnosticsService
 import org.cosmicide.plugin.api.PluginEvents
 import org.cosmicide.plugin.customproject.CustomProjectTypePlugin
-import org.cosmicide.plugin.git.GitPlugin
 import org.cosmicide.plugin.runtime.AndroidPluginManager
 import org.cosmicide.plugin.runtime.DefaultPluginDiagnosticsService
 import org.cosmicide.plugin.runtime.DefaultPluginEvents
@@ -47,7 +51,10 @@ object CosmicPluginHost {
     val diagnostics: PluginDiagnosticsService = DefaultPluginDiagnosticsService()
     val pluginEvents: PluginEvents = DefaultPluginEvents()
     val userInteraction: HostUserInteractionService = HostUserInteractionService()
-    val workspace: HostWorkspaceService = HostWorkspaceService { pluginEvents }
+    val workspace: HostWorkspaceService = HostWorkspaceService(
+        eventsProvider = { pluginEvents },
+        userInteractionProvider = { userInteraction }
+    )
 
     @Volatile
     var onOpenTerminal: ((title: String, workingDirectory: File, command: String?, arguments: List<String>) -> Boolean)? = null
@@ -65,6 +72,12 @@ object CosmicPluginHost {
         private set
 
     lateinit var commandRegistry: HostCommandRegistryService
+        private set
+
+    lateinit var mcpClient: HostMcpClientService
+        private set
+
+    lateinit var mcpServer: HostMcpServerService
         private set
 
     @Volatile
@@ -90,6 +103,25 @@ object CosmicPluginHost {
 
             registerBuiltinEditorExtensions(context, extensionRegistry)
             val commandExecutionService = AndroidCommandExecutionService(context)
+            mcpClient = HostMcpClientService(
+                context = context.applicationContext,
+                storageFile = File(context.filesDir, "mcp_servers.json"),
+                toolProcessServiceProvider = { commandExecutionService },
+                activeProjectRootProvider = { workspace.activeProject.value?.root },
+                userInteractionProvider = { userInteraction }
+            )
+            val mcpBuiltins = IdeMcpBuiltins(
+                workspace = workspace,
+                commandExecution = commandExecutionService,
+                terminalHost = terminalHost,
+                userInteraction = userInteraction,
+                extensionRegistry = extensionRegistry
+            )
+            mcpServer = HostMcpServerService(
+                builtins = mcpBuiltins,
+                extensionRegistry = extensionRegistry,
+                isExtensionEnabled = extensionSettings::isEnabled
+            )
             serviceRegistry.register(IdeServices.COMMAND_EXECUTION, commandExecutionService)
             serviceRegistry.register(IdeServices.TOOL_PROCESS, commandExecutionService)
             serviceRegistry.register(IdeServices.COMMANDS, commandRegistry)
@@ -97,6 +129,8 @@ object CosmicPluginHost {
             serviceRegistry.register(IdeServices.USER_INTERACTION, userInteraction)
             serviceRegistry.register(IdeServices.TERMINAL, terminalHost)
             serviceRegistry.register(IdeServices.DEBUGGER, EditorDebuggerBridge)
+            serviceRegistry.register(IdeServices.MCP_CLIENT, mcpClient)
+            serviceRegistry.register(IdeServices.MCP_SERVER, mcpServer)
             serviceRegistry.register(PluginEvents.KEY, pluginEvents)
             serviceRegistry.register(PluginDiagnosticsService.KEY, diagnostics)
 
@@ -109,7 +143,6 @@ object CosmicPluginHost {
                 manager.loadBuiltins(
                     listOf(
                         CustomProjectTypePlugin.descriptor to CustomProjectTypePlugin(),
-                        GitPlugin.descriptor to GitPlugin(),
                         SolarizedThemePlugin.descriptor to SolarizedThemePlugin()
                     )
                 ).forEach { result ->
@@ -141,6 +174,45 @@ object CosmicPluginHost {
             }
             pluginsLoaded = true
             syncPluginTextMateGrammars()
+            syncPluginTreeSitterGrammars()
+        }
+    }
+
+    fun refreshRuntimeGrammars() {
+        syncPluginTextMateGrammars()
+        syncPluginTreeSitterGrammars()
+    }
+
+    fun syncPluginTreeSitterGrammars() {
+        if (!::extensionSettings.isInitialized) return
+        val registrations = extensionRegistry.registrations(EditorExtensionPoints.TREE_SITTER_PROVIDER)
+        for (registration in registrations) {
+            val provider = registration.extension
+            if (!extensionSettings.isEnabled(provider)) continue
+            runCatching {
+                if (provider.languagePointer != 0L) {
+                    TreeSitterLanguageRegistry.registerFromPointer(
+                        languageId = provider.languageId,
+                        pointer = provider.languagePointer,
+                        highlightQuery = provider.highlightQuery,
+                        fileExtensions = provider.fileExtensions
+                    )
+                } else if (provider.highlightQuery.isNotBlank()) {
+                    TreeSitterLanguageRegistry.registerHighlightQuery(
+                        languageId = provider.languageId,
+                        highlightQuery = provider.highlightQuery,
+                        fileExtensions = provider.fileExtensions
+                    )
+                }
+            }.onFailure { throwable ->
+                throwable.printStackTrace()
+                Log.w(TAG, "Failed to register Tree-sitter grammar ${provider.id}", throwable)
+                diagnostics.recordFault(
+                    pluginId = registration.ownerPluginId,
+                    operation = "registerTreeSitterGrammar(${provider.id})",
+                    error = throwable
+                )
+            }
         }
     }
 
@@ -238,6 +310,7 @@ object CosmicPluginHost {
             addRegistrations(UiExtensionPoints.PLUGIN_SCREEN, "Plugin screens")
             addRegistrations(UiExtensionPoints.SETTINGS_UI, "Plugin settings")
             addRegistrations(UiExtensionPoints.SETTINGS_SCHEMA, "Plugin settings")
+            addRegistrations(McpExtensionPoints.MCP_TOOL_PROVIDER, "MCP tools")
         }.distinctBy { it.extension.id }
     }
 

@@ -24,6 +24,19 @@ class LspServerBuilder {
     var priority: Int = 350
     var grammarScopeName: String? = null
 
+    /** Optional dynamic predicate to gate activation (e.g. checking a plugin setting). */
+    var supports: ((LspServerRequest) -> Boolean)? = null
+    /** Optional dynamic executable resolver per request. */
+    var commandProvider: ((LspServerRequest) -> String)? = null
+    /** Optional dynamic argument resolver per request. */
+    var argsProvider: ((LspServerRequest) -> List<String>)? = null
+    /** Optional dynamic environment resolver per request. */
+    var environmentProvider: ((LspServerRequest) -> Map<String, String>)? = null
+    /** Optional dynamic LSP initializationOptions resolver per request. */
+    var initializationOptionsProvider: ((LspServerRequest) -> Map<String, Any?>)? = null
+    /** Optional dynamic LSP workspace/didChangeConfiguration resolver per request. */
+    var configurationProvider: ((LspServerRequest) -> Map<String, Any?>)? = null
+
     val fileExtensions = mutableSetOf<String>()
     val environment = mutableMapOf<String, String>()
     private val grammarMap = mutableMapOf<String, String>()
@@ -116,7 +129,7 @@ fun PluginContext.registerLspServer(
     require(displayName.isNotBlank()) { "Display name must not be blank" }
 
     val builder = LspServerBuilder().apply(configure)
-    require(builder.command.isNotBlank()) { "LSP command must not be blank" }
+    require(builder.command.isNotBlank() || builder.commandProvider != null) { "LSP command must not be blank" }
     require(builder.fileExtensions.isNotEmpty()) { "LSP server must register at least one file extension" }
 
     val composite = org.cosmicide.plugin.api.CompositeDisposable()
@@ -151,7 +164,9 @@ fun PluginContext.registerLspServer(
             command = builder.command,
             args = builder.args,
             environmentBuilder = { req ->
-                mapOf("COSMIC_PROJECT_ROOT" to req.project.root.absolutePath) + builder.environment
+                mapOf("COSMIC_PROJECT_ROOT" to req.project.root.absolutePath) +
+                    builder.environment +
+                    (builder.environmentProvider?.invoke(req).orEmpty())
             },
             grammarLinkProvider = { ext -> builder.getGrammarLink(ext) },
             grammarScopeName = builder.grammarScopeName,
@@ -159,7 +174,12 @@ fun PluginContext.registerLspServer(
             enableInlayHints = builder.enableInlayHints,
             enableSignatureHelp = builder.enableSignatureHelp,
             initializationTimeoutMillis = builder.initializationTimeoutMillis,
-            priority = builder.priority
+            priority = builder.priority,
+            supportsPredicate = builder.supports,
+            commandProvider = builder.commandProvider,
+            argsProvider = builder.argsProvider,
+            initializationOptionsProvider = builder.initializationOptionsProvider,
+            configurationProvider = builder.configurationProvider
         )
         composite.add(lspDisposable)
     } catch (error: Throwable) {
@@ -190,10 +210,52 @@ fun PluginContext.registerLspServer(
     enableSignatureHelp: Boolean = true,
     initializationTimeoutMillis: Int = 120_000,
     priority: Int = 350
+): Disposable = registerLspServer(
+    id = id,
+    displayName = displayName,
+    fileExtensions = fileExtensions,
+    command = command,
+    args = args,
+    environmentBuilder = environmentBuilder,
+    grammarLinkProvider = grammarLinkProvider,
+    grammarScopeName = grammarScopeName,
+    treeSitterHighlightQueries = treeSitterHighlightQueries,
+    enableInlayHints = enableInlayHints,
+    enableSignatureHelp = enableSignatureHelp,
+    initializationTimeoutMillis = initializationTimeoutMillis,
+    priority = priority,
+    supportsPredicate = null,
+    commandProvider = null,
+    argsProvider = null,
+    initializationOptionsProvider = null,
+    configurationProvider = null
+)
+
+fun PluginContext.registerLspServer(
+    id: String,
+    displayName: String,
+    fileExtensions: Set<String>,
+    command: String,
+    args: List<String> = emptyList(),
+    environmentBuilder: (LspServerRequest) -> Map<String, String> = {
+        mapOf("COSMIC_PROJECT_ROOT" to it.project.root.absolutePath)
+    },
+    grammarLinkProvider: ((extension: String) -> String?)? = null,
+    grammarScopeName: String? = null,
+    treeSitterHighlightQueries: Map<String, String> = emptyMap(),
+    enableInlayHints: Boolean = true,
+    enableSignatureHelp: Boolean = true,
+    initializationTimeoutMillis: Int = 120_000,
+    priority: Int = 350,
+    supportsPredicate: ((LspServerRequest) -> Boolean)?,
+    commandProvider: ((LspServerRequest) -> String)?,
+    argsProvider: ((LspServerRequest) -> List<String>)?,
+    initializationOptionsProvider: ((LspServerRequest) -> Map<String, Any?>)?,
+    configurationProvider: ((LspServerRequest) -> Map<String, Any?>)?
 ): Disposable {
     require(id.isNotBlank()) { "LSP id must not be blank" }
     require(displayName.isNotBlank()) { "Display name must not be blank" }
-    require(command.isNotBlank()) { "Command must not be blank" }
+    require(command.isNotBlank() || commandProvider != null) { "Command must not be blank" }
     require(fileExtensions.isNotEmpty()) { "File extensions must not be empty" }
 
     val processes = services.require(IdeServices.TOOL_PROCESS)
@@ -212,7 +274,12 @@ fun PluginContext.registerLspServer(
         initializationTimeoutMillis = initializationTimeoutMillis,
         priority = priority,
         processes = processes,
-        context = this
+        context = this,
+        supportsPredicate = supportsPredicate,
+        commandProvider = commandProvider,
+        argsProvider = argsProvider,
+        initializationOptionsProvider = initializationOptionsProvider,
+        configurationProvider = configurationProvider
     )
     return register(EditorExtensionPoints.LSP_SERVER_PROVIDER, provider, priority)
 }
@@ -263,14 +330,22 @@ private class ProcessLspServerProvider(
     private val initializationTimeoutMillis: Int,
     override val priority: Int,
     private val processes: ToolProcessService,
-    private val context: PluginContext
+    private val context: PluginContext,
+    private val supportsPredicate: ((LspServerRequest) -> Boolean)? = null,
+    private val commandProvider: ((LspServerRequest) -> String)? = null,
+    private val argsProvider: ((LspServerRequest) -> List<String>)? = null,
+    private val initializationOptionsProvider: ((LspServerRequest) -> Map<String, Any?>)? = null,
+    private val configurationProvider: ((LspServerRequest) -> Map<String, Any?>)? = null
 ) : LspServerProvider {
 
     override fun supports(request: LspServerRequest): Boolean {
-        return request.extension.lowercase() in fileExtensions
+        if (request.extension.lowercase() !in fileExtensions) return false
+        return supportsPredicate?.invoke(request) ?: true
     }
 
     override fun createDefinition(request: LspServerRequest): LspServerDefinition {
+        val resolvedCommand = commandProvider?.invoke(request) ?: command
+        val resolvedArgs = argsProvider?.invoke(request) ?: args
         return LspServerDefinition(
             id = id,
             fileExtensions = fileExtensions,
@@ -279,8 +354,8 @@ private class ProcessLspServerProvider(
                 ProcessLspConnection(
                     processes = processes,
                     request = req,
-                    command = command,
-                    args = args,
+                    command = commandProvider?.invoke(req) ?: resolvedCommand,
+                    args = argsProvider?.invoke(req) ?: resolvedArgs,
                     environment = environmentBuilder(req),
                     logger = context.logger
                 )
@@ -290,7 +365,9 @@ private class ProcessLspServerProvider(
             treeSitterHighlightQueries = treeSitterHighlightQueries,
             enableInlayHints = enableInlayHints,
             enableSignatureHelp = enableSignatureHelp,
-            initializationTimeoutMillis = initializationTimeoutMillis
+            initializationTimeoutMillis = initializationTimeoutMillis,
+            initializationOptions = initializationOptionsProvider?.invoke(request),
+            configuration = configurationProvider?.invoke(request)
         )
     }
 }

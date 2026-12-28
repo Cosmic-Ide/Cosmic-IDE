@@ -6,8 +6,10 @@
 package org.cosmicide.plugin.runtime
 
 import android.content.ContextWrapper
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.cosmicide.plugin.api.DefaultExtensionRegistry
 import org.cosmicide.plugin.api.DefaultServiceRegistry
 import org.cosmicide.plugin.api.ExtensionPoint
@@ -42,8 +44,10 @@ class ModernPluginServicesTest {
         val events = DefaultPluginEvents()
         val flow = events.observe<TestEvent>()
 
+        val deferred = async { flow.first() }
+        yield()
         events.emit(TestEvent("Hello Modern Plugins!"))
-        val received = flow.first()
+        val received = deferred.await()
         assertEquals("Hello Modern Plugins!", received.message)
     }
 
@@ -74,19 +78,27 @@ class ModernPluginServicesTest {
     fun `context automatically resolves modern services`() {
         val descriptor = testDescriptor("org.example.modern")
         val baseServices = DefaultServiceRegistry()
-        val contextStub = ContextWrapper(null)
-        baseServices.register(AndroidPluginServices.APPLICATION_CONTEXT, contextStub)
+        val tempRoot = java.nio.file.Files.createTempDirectory("cosmic-modern-ctx").toFile()
+        val contextStub = object : ContextWrapper(null) {
+            override fun getFilesDir() = tempRoot
+            override fun getCacheDir() = tempRoot
+        }
+        try {
+            baseServices.register(AndroidPluginServices.APPLICATION_CONTEXT, contextStub)
 
-        val context = DefaultPluginContext(descriptor, DefaultExtensionRegistry(), baseServices)
+            val context = DefaultPluginContext(descriptor, DefaultExtensionRegistry(), baseServices)
 
-        val events = context.services.get(PluginEvents.KEY)
-        assertNotNull(events)
+            val events = context.services.get(PluginEvents.KEY)
+            assertNotNull(events)
 
-        val settings = context.services.get(PluginSettings.KEY)
-        assertNotNull(settings)
+            val settings = context.services.get(PluginSettings.KEY)
+            assertNotNull(settings)
 
-        val storage = context.services.get(PluginStorage.KEY)
-        assertNotNull(storage)
-        assertEquals("org.example.modern", storage?.dataDir?.name)
+            val storage = context.services.get(PluginStorage.KEY)
+            assertNotNull(storage)
+            assertEquals("org.example.modern", storage?.dataDir?.name)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }

@@ -511,7 +511,12 @@ class LspEditorCoordinator(
 
         if (serverTokens != null) {
             withContext(mainDispatcher) {
-                LspSemanticTokensAdapter.applySemanticTokens(serverTokens, legend, state.spanManager)
+                LspSemanticTokensAdapter.applySemanticTokens(
+                    tokens = serverTokens,
+                    legend = legend,
+                    spanManager = state.spanManager,
+                    priority = LspSemanticTokensAdapter.SEMANTIC_TOKENS_PRIORITY
+                )
             }
             return@withContext
         }
@@ -526,7 +531,12 @@ class LspEditorCoordinator(
         }
 
         withContext(mainDispatcher) {
-            LspSemanticTokensAdapter.applySemanticTokens(tokens, legend, state.spanManager)
+            LspSemanticTokensAdapter.applySemanticTokens(
+                tokens = tokens,
+                legend = legend,
+                spanManager = state.spanManager,
+                priority = LspSemanticTokensAdapter.BASELINE_LEXICAL_PRIORITY
+            )
         }
     }
 

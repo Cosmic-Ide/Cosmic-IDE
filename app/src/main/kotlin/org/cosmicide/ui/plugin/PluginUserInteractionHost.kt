@@ -7,16 +7,22 @@
 
 package org.cosmicide.ui.plugin
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +44,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.cosmicide.plugin.CosmicPluginHost
@@ -67,7 +76,11 @@ fun PluginUserInteractionHost(
                     duration = duration
                 )
                 if (result == SnackbarResult.ActionPerformed) {
-                    event.onAction?.invoke()
+                    org.cosmicide.plugin.runPluginSafely(
+                        pluginId = "userInteraction",
+                        operation = "notificationAction",
+                        fallback = Unit
+                    ) { event.onAction?.invoke() }
                 }
             }
         }
@@ -86,34 +99,26 @@ fun PluginUserInteractionHost(
         is PendingPluginPrompt.QuickPick -> {
             PluginQuickPickDialog(prompt = currentPrompt)
         }
+        is PendingPluginPrompt.DiffApproval -> {
+            PluginDiffApprovalDialog(prompt = currentPrompt)
+        }
         null -> { /* No prompt active */ }
     }
 }
 
 @Composable
 private fun PluginConfirmDialog(prompt: PendingPluginPrompt.Confirm) {
-    AlertDialog(
+    AppDialog(
+        title = prompt.title,
         onDismissRequest = { prompt.response.complete(false) },
-        title = { Text(text = prompt.title, style = MaterialTheme.typography.titleLarge) },
-        text = { Text(text = prompt.message, style = MaterialTheme.typography.bodyMedium) },
-        confirmButton = {
-            Button(
-                onClick = { prompt.response.complete(true) },
-                colors = if (prompt.destructive) {
-                    ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                } else {
-                    ButtonDefaults.buttonColors()
-                }
-            ) {
-                Text(prompt.confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { prompt.response.complete(false) }) {
-                Text(prompt.cancelLabel)
-            }
-        }
-    )
+        confirmLabel = prompt.confirmLabel,
+        onConfirm = { prompt.response.complete(true) },
+        destructive = prompt.destructive,
+        dismissLabel = prompt.cancelLabel,
+        onDismissClick = { prompt.response.complete(false) },
+    ) {
+        Text(text = prompt.message, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable
@@ -123,7 +128,11 @@ private fun PluginInputDialog(prompt: PendingPluginPrompt.Input) {
 
     fun validate(input: String) {
         textValue = input
-        errorText = prompt.validator?.invoke(input)
+        errorText = org.cosmicide.plugin.runPluginSafely(
+            pluginId = "userInteraction",
+            operation = "inputValidator",
+            fallback = "Validation failed"
+        ) { prompt.validator?.invoke(input) }
     }
 
     AppDialog(
@@ -210,7 +219,7 @@ private fun PluginQuickPickDialog(prompt: PendingPluginPrompt.QuickPick) {
                         .heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(filteredItems, key = { it.id }) { item ->
+                    itemsIndexed(filteredItems, key = { index, item -> "$index:${item.id}" }) { _, item ->
                         ListItem(
                             onClick = { prompt.response.complete(item) },
                             supportingContent = if (item.description.isNotBlank() || item.detail.isNotBlank()) {
@@ -230,6 +239,75 @@ private fun PluginQuickPickDialog(prompt: PendingPluginPrompt.QuickPick) {
                             Text(item.label)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginDiffApprovalDialog(prompt: PendingPluginPrompt.DiffApproval) {
+    AppDialog(
+        title = prompt.title,
+        icon = Icons.Rounded.Difference,
+        onDismissRequest = { prompt.response.complete(false) },
+        confirmLabel = "Apply",
+        onConfirm = { prompt.response.complete(true) },
+        dismissLabel = "Reject",
+        onDismissClick = { prompt.response.complete(false) }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = prompt.filePath,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (prompt.description.isNotBlank()) {
+                Text(
+                    text = prompt.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            val lines = remember(prompt.unifiedDiff) { prompt.unifiedDiff.lines() }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState())
+                    .padding(8.dp)
+            ) {
+                lines.forEach { line ->
+                    val bg = when {
+                        line.startsWith("+") && !line.startsWith("+++") ->
+                            Color(0x282E7D32)
+                        line.startsWith("-") && !line.startsWith("---") ->
+                            Color(0x28C62828)
+                        else -> Color.Transparent
+                    }
+                    val fg = when {
+                        line.startsWith("+") && !line.startsWith("+++") ->
+                            Color(0xFF4CAF50)
+                        line.startsWith("-") && !line.startsWith("---") ->
+                            Color(0xFFEF5350)
+                        line.startsWith("@@") -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Text(
+                        text = line.ifEmpty { " " },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = fg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(bg)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
                 }
             }
         }

@@ -54,6 +54,14 @@ sealed interface PendingPluginPrompt {
         val placeholder: String,
         val response: CompletableDeferred<QuickPickItem?>
     ) : PendingPluginPrompt
+
+    data class DiffApproval(
+        val title: String,
+        val description: String,
+        val filePath: String,
+        val unifiedDiff: String,
+        val response: CompletableDeferred<Boolean>
+    ) : PendingPluginPrompt
 }
 
 /**
@@ -149,6 +157,28 @@ class HostUserInteractionService : UserInteractionService {
             title = title,
             items = items,
             placeholder = placeholder,
+            response = deferred
+        )
+        _activePrompt.value = prompt
+        try {
+            deferred.await()
+        } finally {
+            if (_activePrompt.value === prompt) _activePrompt.value = null
+        }
+    }
+
+    suspend fun confirmDiff(
+        title: String,
+        description: String,
+        filePath: String,
+        unifiedDiff: String
+    ): Boolean = promptMutex.withLock {
+        val deferred = CompletableDeferred<Boolean>()
+        val prompt = PendingPluginPrompt.DiffApproval(
+            title = title,
+            description = description,
+            filePath = filePath,
+            unifiedDiff = unifiedDiff,
             response = deferred
         )
         _activePrompt.value = prompt

@@ -28,6 +28,11 @@ class CodeEditorOptionsBuilder {
     var spaceWidthMultiplier: Float = 1.0f
     var showSelectionMenu: Boolean = true
     var enableBreakpoints: Boolean = true
+    var highlightCurrentLine: Boolean = true
+    var relativeLineNumbers: Boolean = false
+    var printMarginColumn: Int = 0
+    var autoIndent: Boolean = true
+    var pinchToZoom: Boolean = true
     var customSelectionActions: List<SelectionAction> = emptyList()
     var customKeyActions: List<EditorKeyAction> = emptyList()
     var keyBindingManager: KeyBindingManager? = null
@@ -70,6 +75,11 @@ class CodeEditorOptionsBuilder {
         spaceWidthMultiplier = spaceWidthMultiplier,
         showSelectionMenu = showSelectionMenu,
         enableBreakpoints = enableBreakpoints,
+        highlightCurrentLine = highlightCurrentLine,
+        relativeLineNumbers = relativeLineNumbers,
+        printMarginColumn = printMarginColumn,
+        autoIndent = autoIndent,
+        pinchToZoom = pinchToZoom,
         customSelectionActions = customSelectionActions,
         customKeyActions = customKeyActions + mutableKeyActions,
         keyBindingManager = keyBindingManager

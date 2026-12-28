@@ -32,12 +32,14 @@ class EditorState(
     val gutterManager: org.cosmicide.core.editor.gutter.GutterManager = org.cosmicide.core.editor.gutter.GutterManager(buffer),
 ) {
     val completionManager = org.cosmicide.core.editor.completion.CompletionManager(this)
+    val snippetSessionManager = org.cosmicide.core.editor.completion.SnippetSessionManager(this)
     val diagnosticManager = org.cosmicide.core.editor.diagnostic.DiagnosticManager(this)
     val inlayHintManager = org.cosmicide.core.editor.inlay.InlayHintManager(this)
     val keyBindingManager = org.cosmicide.core.editor.key.KeyBindingManager()
 
     init {
-        buffer.addListener {
+        buffer.addListener { event ->
+            snippetSessionManager.onBufferChanged(event)
             completionManager.onCursorOrBufferChanged()
         }
     }
@@ -117,23 +119,27 @@ class EditorState(
         }
         val ch = text[0]
         if (hasSelection) {
-            val closing = org.cosmicide.core.editor.model.BracketMatcher.closingCharFor(ch)
-            if (closing != null) {
-                val norm = selection.normalized
-                val selected = buffer.getText(norm)
-                val wrapped = "$ch$selected$closing"
-                buffer.replace(norm, wrapped)
-                val startOffset = buffer.positionToOffset(norm.start) + 1
-                val endOffset = startOffset + selected.length
-                selection = TextRange(
-                    buffer.offsetToPosition(startOffset),
-                    buffer.offsetToPosition(endOffset)
-                )
-                cursorPosition = selection.end
+            if (snippetSessionManager.isActive) {
+                deleteSelection()
+            } else {
+                val closing = org.cosmicide.core.editor.model.BracketMatcher.closingCharFor(ch)
+                if (closing != null) {
+                    val norm = selection.normalized
+                    val selected = buffer.getText(norm)
+                    val wrapped = "$ch$selected$closing"
+                    buffer.replace(norm, wrapped)
+                    val startOffset = buffer.positionToOffset(norm.start) + 1
+                    val endOffset = startOffset + selected.length
+                    selection = TextRange(
+                        buffer.offsetToPosition(startOffset),
+                        buffer.offsetToPosition(endOffset)
+                    )
+                    cursorPosition = selection.end
+                    return
+                }
+                insertText(text)
                 return
             }
-            insertText(text)
-            return
         }
 
         val line = cursorPosition.line.coerceIn(0, (buffer.lineCount - 1).coerceAtLeast(0))
@@ -434,8 +440,24 @@ class EditorState(
             TextRange(clamped, clamped)
         }
         isCursorBlinkingOn = true
+        snippetSessionManager.onCursorChanged(clamped)
         completionManager.onCursorOrBufferChanged()
         diagnosticManager.onCursorPositionChanged(clamped)
+    }
+
+    /**
+     * Selects [range] and positions [cursorPosition] at its normalized end without
+     * cancelling an active snippet session.
+     */
+    fun setSelectionRange(range: TextRange) {
+        val norm = range.normalized
+        val start = buffer.clampPosition(norm.start)
+        val end = buffer.clampPosition(norm.end)
+        selection = TextRange(start, end)
+        cursorPosition = end
+        isCursorBlinkingOn = true
+        completionManager.onCursorOrBufferChanged()
+        diagnosticManager.onCursorPositionChanged(end)
     }
 
     fun selectAll() {

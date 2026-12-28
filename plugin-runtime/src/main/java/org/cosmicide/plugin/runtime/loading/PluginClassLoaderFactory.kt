@@ -109,9 +109,16 @@ class PluginClassLoaderFactory(
 
     private fun computeContentHash(artifacts: List<File>): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
         artifacts.sortedBy { it.absolutePath }.forEach { file ->
             digest.update(file.name.toByteArray(Charsets.UTF_8))
-            digest.update(file.readBytes())
+            file.inputStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
@@ -141,14 +148,21 @@ class PluginClassLoaderFactory(
     private fun resolveNativeLibraryPath(
         pluginDir: File
     ): String? {
-        val libraryRoot = pluginDir.resolve("lib").takeIf(File::isDirectory) ?: return null
+        val canonicalPluginDir = pluginDir.canonicalFile
+        val libraryRoot = canonicalPluginDir.resolve("lib").takeIf(File::isDirectory) ?: return null
+        val canonicalLibRoot = libraryRoot.canonicalFile
+        if (!canonicalLibRoot.toPath().startsWith(canonicalPluginDir.toPath())) return null
 
         val directories = buildList {
             Build.SUPPORTED_ABIS.forEach { abi ->
-                libraryRoot.resolve(abi).takeIf(File::isDirectory)?.let(::add)
+                libraryRoot.resolve(abi)
+                    .takeIf(File::isDirectory)
+                    ?.canonicalFile
+                    ?.takeIf { it.toPath().startsWith(canonicalPluginDir.toPath()) }
+                    ?.let(::add)
             }
 
-            add(libraryRoot)
+            add(canonicalLibRoot)
         }.distinctBy {
             it.absolutePath
         }
@@ -256,7 +270,6 @@ class DelegatingPluginClassLoader(
                 } catch (_: ClassNotFoundException) {
                 }
             }
-            e.printStackTrace()
             throw e
         }
     }

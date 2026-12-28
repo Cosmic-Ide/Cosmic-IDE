@@ -42,6 +42,9 @@ object PluginCapabilities {
     const val PROCESS_EXECUTE = "process.execute"
     const val TERMINAL_OPEN = "terminal.open"
     const val HOOKS_RUNTIME = "hooks.runtime"
+    const val MCP_CLIENT = "mcp.client"
+    const val MCP_SERVER = "mcp.server"
+    const val MCP_TOOLS_REGISTER = "mcp.tools.register"
 
     val KNOWN_CAPABILITIES: Set<String> = setOf(
         EDITOR_LSP,
@@ -71,7 +74,10 @@ object PluginCapabilities {
         VCS_PROVIDER,
         PROCESS_EXECUTE,
         TERMINAL_OPEN,
-        HOOKS_RUNTIME
+        HOOKS_RUNTIME,
+        MCP_CLIENT,
+        MCP_SERVER,
+        MCP_TOOLS_REGISTER
     )
 }
 

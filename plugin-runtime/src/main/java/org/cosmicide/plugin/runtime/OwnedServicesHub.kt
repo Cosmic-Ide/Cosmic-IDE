@@ -91,6 +91,7 @@ internal class OwnedServicesHub {
                         if (entry.token === token) {
                             entry.instance = null
                             entry.versionFlow.value = entry.versionFlow.value + 1
+                            publications.remove(key, entry)
                         }
                     }
                 }

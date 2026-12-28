@@ -69,8 +69,8 @@ object PluginManifestReader {
             }
             SUPPORTED_SCHEMA_VERSION
         } else null
-        // Unversioned manifests retain their old treatment of unknown fields.
-        val requirements = if (schemaVersion == SUPPORTED_SCHEMA_VERSION && json.has("compatibility")) {
+        // Enforce compatibility whenever declared, even if schemaVersion is omitted.
+        val requirements = if (json.has("compatibility")) {
             val compatibility = json.get("compatibility")
             require(compatibility is JSONObject) { "compatibility must be an object" }
             PluginApiRequirements(

@@ -22,9 +22,6 @@ import org.cosmicide.core.editor.syntax.textmate.TextMateGrammarRegistry
 import org.cosmicide.editor.EditorExtensionPoints
 import org.cosmicide.editor.TextMateGrammarProvider
 import org.cosmicide.plugin.api.DefaultExtensionRegistry
-import org.cosmicide.plugin.git.GitFileStatus
-import org.cosmicide.plugin.git.GitStatus
-import org.cosmicide.plugin.git.toVcsRepositoryStatus
 import org.cosmicide.plugin.runtime.DefaultPluginDiagnosticsService
 import org.cosmicide.project.Language
 import org.cosmicide.project.Project
@@ -33,7 +30,6 @@ import org.cosmicide.project.RunConfiguration
 import org.cosmicide.project.RunConfigurationProvider
 import org.cosmicide.ui.NotificationSeverity
 import org.cosmicide.ui.QuickPickItem
-import org.cosmicide.vcs.VcsFileChangeKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -156,28 +152,6 @@ class HostPluginServicesTest {
         val p2 = ui.activePrompt.first { it is PendingPluginPrompt.Confirm && it.title == "Second" } as PendingPluginPrompt.Confirm
         p2.response.complete(false)
         assertFalse(second.await())
-    }
-
-    @Test
-    fun `GitStatus converts cleanly into VcsRepositoryStatus`() {
-        val gitStatus = GitStatus(
-            branch = "main",
-            tracking = "origin/main",
-            ahead = 2,
-            behind = 1,
-            staged = listOf(GitFileStatus("src/A.kt", 'A', ' ')),
-            unstaged = listOf(GitFileStatus("src/B.kt", ' ', 'M')),
-            untracked = listOf(GitFileStatus("README.tmp", '?', '?'))
-        )
-        val vcs = gitStatus.toVcsRepositoryStatus()
-        assertEquals("main", vcs.branch)
-        assertEquals(2, vcs.ahead)
-        assertEquals(1, vcs.behind)
-        assertEquals(3, vcs.changedCount)
-        assertEquals(VcsFileChangeKind.ADDED, vcs.files["src/A.kt"]?.changeKind)
-        assertTrue(vcs.files["src/A.kt"]?.staged == true)
-        assertEquals(VcsFileChangeKind.MODIFIED, vcs.files["src/B.kt"]?.changeKind)
-        assertEquals(VcsFileChangeKind.UNTRACKED, vcs.files["README.tmp"]?.changeKind)
     }
 
     @Test

@@ -15,6 +15,9 @@ object PreferenceKeys {
     const val THEME_MODE = Prefs.KEY_THEME_MODE
     const val DYNAMIC_COLOR = Prefs.KEY_DYNAMIC_COLOR
     const val AUTO_SAVE_ENABLED = Prefs.KEY_AUTO_SAVE_ENABLED
+    const val AUTO_SAVE_DELAY_MS = Prefs.KEY_AUTO_SAVE_DELAY_MS
+    const val TRIM_TRAILING_WHITESPACE = Prefs.KEY_TRIM_TRAILING_WHITESPACE
+    const val INSERT_FINAL_NEWLINE = Prefs.KEY_INSERT_FINAL_NEWLINE
     const val CODE_ACCESSORY_BAR_ENABLED = Prefs.KEY_CODE_ACCESSORY_BAR_ENABLED
     const val EDITOR_SHOW_STATUS_BAR = Prefs.KEY_EDITOR_SHOW_STATUS_BAR
 
@@ -35,6 +38,15 @@ object PreferenceKeys {
     const val SHOW_MINIMAP = "minimap"
     const val EDITOR_THEME = "editor_theme"
     const val EDITOR_THEME_AUTO = "auto"
+    const val EDITOR_AUTO_INDENT = Prefs.KEY_AUTO_INDENT
+    const val EDITOR_CODE_FOLDING = Prefs.KEY_CODE_FOLDING
+    const val EDITOR_INDENT_GUIDES = Prefs.KEY_INDENT_GUIDES
+    const val EDITOR_BRACKET_MATCHING = Prefs.KEY_BRACKET_MATCHING
+    const val EDITOR_HIGHLIGHT_CURRENT_LINE = Prefs.KEY_HIGHLIGHT_CURRENT_LINE
+    const val EDITOR_RELATIVE_LINE_NUMBERS = Prefs.KEY_RELATIVE_LINE_NUMBERS
+    const val EDITOR_LINE_SPACING = Prefs.KEY_LINE_SPACING
+    const val EDITOR_PRINT_MARGIN_COLUMN = Prefs.KEY_PRINT_MARGIN_COLUMN
+    const val EDITOR_PINCH_TO_ZOOM = Prefs.KEY_PINCH_TO_ZOOM
 
     const val PLUGIN_REPOSITORY = "plugin_repository"
     const val CUSTOM_LSP_CONFIGURATIONS = "custom_lsp_configurations"

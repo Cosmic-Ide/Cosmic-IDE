@@ -77,20 +77,31 @@ fun EditorSettingsScreen(
     }
 
     var fontSize by remember { mutableFloatStateOf(Prefs.editorFontSize) }
+    var lineSpacing by remember { mutableFloatStateOf(Prefs.lineSpacingMultiplier) }
     var tabSize by remember { mutableFloatStateOf(Prefs.tabSize.toFloat()) }
     var editorTheme by remember { mutableStateOf(Prefs.editorTheme) }
     var themeRefresh by remember { mutableIntStateOf(0) }
     var themeImportError by remember { mutableStateOf<String?>(null) }
     var editorFont by remember { mutableStateOf(Prefs.editorFont) }
     var fontSelectionError by remember { mutableStateOf<String?>(null) }
+    var autoSaveEnabled by remember { mutableStateOf(Prefs.autoSaveEnabled) }
+    var autoSaveDelayMs by remember { mutableStateOf(Prefs.autoSaveDelayMs.toString()) }
+    var trimTrailingWhitespace by remember { mutableStateOf(Prefs.trimTrailingWhitespaceOnSave) }
+    var insertFinalNewline by remember { mutableStateOf(Prefs.insertFinalNewlineOnSave) }
     var useSpaces by remember { mutableStateOf(Prefs.useSpaces) }
-    var ligatures by remember { mutableStateOf(Prefs.useLigatures) }
-    var wordWrap by remember { mutableStateOf(Prefs.wordWrap) }
+    var autoIndent by remember { mutableStateOf(Prefs.autoIndent) }
     var bracketAutocomplete by remember { mutableStateOf(Prefs.bracketPairAutocomplete) }
+    var bracketMatching by remember { mutableStateOf(Prefs.bracketMatching) }
+    var ligatures by remember { mutableStateOf(Prefs.useLigatures) }
+    var pinchToZoom by remember { mutableStateOf(Prefs.pinchToZoom) }
     var lineNumbers by remember { mutableStateOf(Prefs.lineNumbers) }
+    var relativeLineNumbers by remember { mutableStateOf(Prefs.relativeLineNumbers) }
+    var highlightCurrentLine by remember { mutableStateOf(Prefs.highlightCurrentLine) }
+    var codeFolding by remember { mutableStateOf(Prefs.codeFolding) }
+    var indentGuides by remember { mutableStateOf(Prefs.indentGuides) }
+    var printMarginColumn by remember { mutableStateOf(Prefs.printMarginColumn.toString()) }
     var scrollbar by remember { mutableStateOf(Prefs.scrollbarEnabled) }
     var nonPrintable by remember { mutableStateOf(Prefs.nonPrintableCharacters) }
-    var autoSaveEnabled by remember { mutableStateOf(Prefs.autoSaveEnabled) }
 
     val themeStore = remember(context) { CustomEditorThemeStore(context.filesDir) }
 
@@ -211,7 +222,7 @@ fun EditorSettingsScreen(
                             prefs.edit { putString(PreferenceKeys.EDITOR_THEME, value) }
                         },
                         index = 0,
-                        count = 5,
+                        count = 6,
                     )
 
                     SliderPreference(
@@ -232,7 +243,23 @@ fun EditorSettingsScreen(
                             }
                         },
                         index = 1,
-                        count = 5,
+                        count = 6,
+                    )
+
+                    SliderPreference(
+                        title = "Line spacing",
+                        summary = "Vertical spacing multiplier between lines",
+                        value = ((lineSpacing * 10f).roundToInt() / 10f),
+                        valueRange = 1.0f..2.0f,
+                        steps = 9,
+                        valueSuffix = "x",
+                        onValueChange = {
+                            val snapped = (it * 10f).roundToInt() / 10f
+                            lineSpacing = snapped
+                            Prefs.lineSpacingMultiplier = snapped
+                        },
+                        index = 2,
+                        count = 6,
                     )
 
                     SliderPreference(
@@ -248,8 +275,8 @@ fun EditorSettingsScreen(
                                 putInt(PreferenceKeys.EDITOR_TAB_SIZE, rounded.toInt())
                             }
                         },
-                        index = 2,
-                        count = 5,
+                        index = 3,
+                        count = 6,
                     )
 
                     PreferenceItem(
@@ -285,8 +312,8 @@ fun EditorSettingsScreen(
                                 ),
                             )
                         },
-                        index = 3,
-                        count = 5,
+                        index = 4,
+                        count = 6,
                     )
 
                     PreferenceItem(
@@ -320,8 +347,76 @@ fun EditorSettingsScreen(
                             themeImportError = null
                             themePicker.launch(arrayOf("*/*"))
                         },
-                        index = 4,
-                        count = 5,
+                        index = 5,
+                        count = 6,
+                    )
+                }
+            }
+
+            item(key = "saving_and_formatting") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    PreferenceSectionHeader(title = "Saving & Formatting")
+
+                    SwitchPreference(
+                        title = "Auto-save files",
+                        summary = "Automatically save modified documents after a short delay",
+                        checked = autoSaveEnabled,
+                        onCheckedChange = {
+                            autoSaveEnabled = it
+                            Prefs.autoSaveEnabled = it
+                        },
+                        index = 0,
+                        count = 4,
+                    )
+
+                    val delayOptions = remember {
+                        listOf(
+                            "500" to "500 ms",
+                            "1000" to "1 second",
+                            "2000" to "2 seconds",
+                            "5000" to "5 seconds",
+                        )
+                    }
+                    val currentDelayLabel = delayOptions
+                        .firstOrNull { it.first == autoSaveDelayMs }
+                        ?.second
+                        ?: "${autoSaveDelayMs} ms"
+
+                    SingleChoicePreference(
+                        title = "Auto-save delay",
+                        summary = currentDelayLabel,
+                        selectedItem = autoSaveDelayMs,
+                        items = delayOptions,
+                        onItemSelected = { value ->
+                            autoSaveDelayMs = value
+                            Prefs.autoSaveDelayMs = value.toLongOrNull() ?: 1000L
+                        },
+                        index = 1,
+                        count = 4,
+                    )
+
+                    SwitchPreference(
+                        title = "Trim trailing whitespace",
+                        summary = "Remove trailing spaces and tabs on each line when saving",
+                        checked = trimTrailingWhitespace,
+                        onCheckedChange = {
+                            trimTrailingWhitespace = it
+                            Prefs.trimTrailingWhitespaceOnSave = it
+                        },
+                        index = 2,
+                        count = 4,
+                    )
+
+                    SwitchPreference(
+                        title = "Insert final newline",
+                        summary = "Ensure saved files end with a trailing newline",
+                        checked = insertFinalNewline,
+                        onCheckedChange = {
+                            insertFinalNewline = it
+                            Prefs.insertFinalNewlineOnSave = it
+                        },
+                        index = 3,
+                        count = 4,
                     )
                 }
             }
@@ -331,18 +426,6 @@ fun EditorSettingsScreen(
                     PreferenceSectionHeader(title = "Code Editing")
 
                     SwitchPreference(
-                        title = "Auto-save files",
-                        summary = "Automatically save modified documents as you edit",
-                        checked = autoSaveEnabled,
-                        onCheckedChange = {
-                            autoSaveEnabled = it
-                            Prefs.autoSaveEnabled = it
-                        },
-                        index = 0,
-                        count = 5,
-                    )
-
-                    SwitchPreference(
                         title = "Use spaces instead of tabs",
                         summary = "Insert space characters when indenting code",
                         checked = useSpaces,
@@ -350,32 +433,20 @@ fun EditorSettingsScreen(
                             useSpaces = it
                             prefs.edit { putBoolean(PreferenceKeys.EDITOR_USE_SPACES, it) }
                         },
+                        index = 0,
+                        count = 6,
+                    )
+
+                    SwitchPreference(
+                        title = "Auto-indent on newline",
+                        summary = "Preserve indentation and indent after opening braces",
+                        checked = autoIndent,
+                        onCheckedChange = {
+                            autoIndent = it
+                            Prefs.autoIndent = it
+                        },
                         index = 1,
-                        count = 5,
-                    )
-
-                    SwitchPreference(
-                        title = "Font ligatures",
-                        summary = "Render programming ligatures when supported by the editor font",
-                        checked = ligatures,
-                        onCheckedChange = {
-                            ligatures = it
-                            prefs.edit { putBoolean(PreferenceKeys.EDITOR_LIGATURES_ENABLE, it) }
-                        },
-                        index = 2,
-                        count = 5,
-                    )
-
-                    SwitchPreference(
-                        title = "Word wrap",
-                        summary = "Wrap long lines within the editor viewport",
-                        checked = wordWrap,
-                        onCheckedChange = {
-                            wordWrap = it
-                            prefs.edit { putBoolean(PreferenceKeys.EDITOR_WORDWRAP_ENABLE, it) }
-                        },
-                        index = 3,
-                        count = 5,
+                        count = 6,
                     )
 
                     SwitchPreference(
@@ -386,8 +457,44 @@ fun EditorSettingsScreen(
                             bracketAutocomplete = it
                             prefs.edit { putBoolean(PreferenceKeys.BRACKET_PAIR_AUTOCOMPLETE, it) }
                         },
+                        index = 2,
+                        count = 6,
+                    )
+
+                    SwitchPreference(
+                        title = "Bracket pair matching",
+                        summary = "Highlight matching brackets around the cursor",
+                        checked = bracketMatching,
+                        onCheckedChange = {
+                            bracketMatching = it
+                            Prefs.bracketMatching = it
+                        },
+                        index = 3,
+                        count = 6,
+                    )
+
+                    SwitchPreference(
+                        title = "Font ligatures",
+                        summary = "Render programming ligatures when supported by the editor font",
+                        checked = ligatures,
+                        onCheckedChange = {
+                            ligatures = it
+                            prefs.edit { putBoolean(PreferenceKeys.EDITOR_LIGATURES_ENABLE, it) }
+                        },
                         index = 4,
-                        count = 5,
+                        count = 6,
+                    )
+
+                    SwitchPreference(
+                        title = "Pinch to zoom",
+                        summary = "Allow two-finger pinch gestures to resize editor text",
+                        checked = pinchToZoom,
+                        onCheckedChange = {
+                            pinchToZoom = it
+                            Prefs.pinchToZoom = it
+                        },
+                        index = 5,
+                        count = 6,
                     )
                 }
             }
@@ -405,7 +512,81 @@ fun EditorSettingsScreen(
                             prefs.edit { putBoolean(PreferenceKeys.EDITOR_LINE_NUMBERS_SHOW, it) }
                         },
                         index = 0,
-                        count = 3,
+                        count = 8,
+                    )
+
+                    SwitchPreference(
+                        title = "Relative line numbers",
+                        summary = "Show line offsets relative to the active cursor line",
+                        checked = relativeLineNumbers,
+                        onCheckedChange = {
+                            relativeLineNumbers = it
+                            Prefs.relativeLineNumbers = it
+                        },
+                        index = 1,
+                        count = 8,
+                    )
+
+                    SwitchPreference(
+                        title = "Highlight current line",
+                        summary = "Subtly highlight the line containing the cursor",
+                        checked = highlightCurrentLine,
+                        onCheckedChange = {
+                            highlightCurrentLine = it
+                            Prefs.highlightCurrentLine = it
+                        },
+                        index = 2,
+                        count = 8,
+                    )
+
+                    SwitchPreference(
+                        title = "Code folding",
+                        summary = "Show fold controls for blocks and regions in the gutter",
+                        checked = codeFolding,
+                        onCheckedChange = {
+                            codeFolding = it
+                            Prefs.codeFolding = it
+                        },
+                        index = 3,
+                        count = 8,
+                    )
+
+                    SwitchPreference(
+                        title = "Indent guides",
+                        summary = "Draw vertical indentation guide lines",
+                        checked = indentGuides,
+                        onCheckedChange = {
+                            indentGuides = it
+                            Prefs.indentGuides = it
+                        },
+                        index = 4,
+                        count = 8,
+                    )
+
+                    val marginOptions = remember {
+                        listOf(
+                            "0" to "Off",
+                            "80" to "80 columns",
+                            "100" to "100 columns",
+                            "120" to "120 columns",
+                        )
+                    }
+                    val currentMarginLabel = marginOptions
+                        .firstOrNull { it.first == printMarginColumn }
+                        ?.second
+                        ?: "${printMarginColumn} columns"
+
+                    SingleChoicePreference(
+                        title = "Right margin guide",
+                        summary = currentMarginLabel,
+                        selectedItem = printMarginColumn,
+                        items = marginOptions,
+                        onItemSelected = { value ->
+                            printMarginColumn = value
+                            Prefs.printMarginColumn = value.toIntOrNull() ?: 0
+                        },
+                        index = 5,
+                        count = 8,
                     )
 
                     SwitchPreference(
@@ -416,8 +597,8 @@ fun EditorSettingsScreen(
                             scrollbar = it
                             prefs.edit { putBoolean(PreferenceKeys.EDITOR_SCROLLBAR_SHOW, it) }
                         },
-                        index = 1,
-                        count = 3,
+                        index = 6,
+                        count = 8,
                     )
 
                     SwitchPreference(
@@ -430,8 +611,8 @@ fun EditorSettingsScreen(
                                 putBoolean(PreferenceKeys.EDITOR_NON_PRINTABLE_SYMBOLS_SHOW, it)
                             }
                         },
-                        index = 2,
-                        count = 3,
+                        index = 7,
+                        count = 8,
                     )
                 }
             }

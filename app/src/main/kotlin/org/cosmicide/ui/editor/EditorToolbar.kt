@@ -313,72 +313,83 @@ internal fun EditorToolbar(
                     }
 
                     if (contributedActions.isNotEmpty()) {
-                        contributedActions.forEach { action ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(action.label) },
-                                onClick = {
-                                    onRunEditorAction(action)
-                                    showMenu = false
+                        val groupedActions = contributedActions.groupBy { action ->
+                            action.group?.takeIf { it.isNotBlank() }
+                                ?: inferEditorActionGroup(action)
+                        }
+                        groupedActions.forEach { (groupName, groupActions) ->
+                            DropdownMenuItem(
+                                text = { Text(groupName) },
+                                children = {
+                                    groupActions.forEach { action ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(action.label) },
+                                            onClick = {
+                                                onRunEditorAction(action)
+                                                showMenu = false
+                                            }
+                                        )
+                                    }
                                 }
                             )
                         }
                     }
 
                     DropdownMenuItem(
-                        text = { Text("Find in File") },
+                        text = { Text("Editor") },
                         leadingIcon = {
                             Icon(Icons.Rounded.FindInPage, contentDescription = null)
                         },
-                        onClick = {
-                            onFindInFile()
-                            showMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (editorState?.hasSelection == true) "Format Selection" else "Format Document") },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, contentDescription = null)
-                        },
-                        onClick = {
-                            showMenu = false
-                            if (editorState != null && file != null) {
-                                coroutineScope.launch {
-                                    val formatted = EditorFormatters.formatAsync(
-                                        project = project,
-                                        file = file,
-                                        state = editorState,
-                                        range = if (editorState.hasSelection) editorState.selection else null
-                                    )
-                                    if (!formatted) {
-                                        onShowMessage?.invoke("No formatter available for ${file.name}")
+                        children = {
+                            DropdownMenuItem(
+                                text = { Text("Find in File") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.FindInPage, contentDescription = null)
+                                },
+                                onClick = {
+                                    onFindInFile()
+                                    showMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (editorState?.hasSelection == true) "Format Selection" else "Format Document") },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    if (editorState != null && file != null) {
+                                        coroutineScope.launch {
+                                            val formatted = EditorFormatters.formatAsync(
+                                                project = project,
+                                                file = file,
+                                                state = editorState,
+                                                range = if (editorState.hasSelection) editorState.selection else null
+                                            )
+                                            if (!formatted) {
+                                                onShowMessage?.invoke("No formatter available for ${file.name}")
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Expand Selection") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = null)
-                        },
-                        onClick = {
-                            showMenu = false
-                            if (activeCoordinator != null && activeCoordinator.isConnected) {
-                                coroutineScope.launch {
-                                    val expanded = activeCoordinator.expandSelection()
-                                    if (!expanded) editorState?.expandSelection()
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Expand Selection") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.ZoomOutMap, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    if (activeCoordinator != null && activeCoordinator.isConnected) {
+                                        coroutineScope.launch {
+                                            val expanded = activeCoordinator.expandSelection()
+                                            if (!expanded) editorState?.expandSelection()
+                                        }
+                                    } else {
+                                        editorState?.expandSelection()
+                                    }
                                 }
-                            } else {
-                                editorState?.expandSelection()
-                            }
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Code Folding") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
-                        },
-                        children = {
+                            )
                             DropdownMenuItem(
                                 text = { Text("Fold All") },
                                 leadingIcon = {
@@ -399,16 +410,16 @@ internal fun EditorToolbar(
                                     showMenu = false
                                 }
                             )
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Go To Line") },
-                        leadingIcon = {
-                            Icon(Icons.Filled.KeyboardDoubleArrowRight, contentDescription = null)
-                        },
-                        onClick = {
-                            showGoToLineDialog = true
-                            showMenu = false
+                            DropdownMenuItem(
+                                text = { Text("Go To Line") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.KeyboardDoubleArrowRight, contentDescription = null)
+                                },
+                                onClick = {
+                                    showGoToLineDialog = true
+                                    showMenu = false
+                                }
+                            )
                         }
                     )
                 }
@@ -449,7 +460,7 @@ private fun CascadeColumnScope.ProjectCommandMenuItems(
 ) {
     commands.forEach { command ->
         if (command.children.isNotEmpty()) {
-            DropdownMenuItem(text = { Text(command.label) }, children = {
+                DropdownMenuItem(text = { Text(command.label) }, children = {
                 ProjectCommandMenuItems(
                     commands = command.children,
                     onRunProjectCommand = onRunProjectCommand,
@@ -465,5 +476,15 @@ private fun CascadeColumnScope.ProjectCommandMenuItems(
                 }
             )
         }
+    }
+}
+
+private fun inferEditorActionGroup(action: EditorAction): String {
+    val key = "${action.id} ${action.label}".lowercase()
+    return when {
+        "git" in key || "vcs" in key -> "VCS"
+        "dap" in key || "debug" in key || "breakpoint" in key -> "Debug"
+        "http" in key || "rest" in key -> "HTTP"
+        else -> "Tools"
     }
 }

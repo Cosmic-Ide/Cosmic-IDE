@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,7 +64,8 @@ fun PluginStatusBar(
     project: Project,
     activeFile: File?,
     onNavigateToPluginScreen: (String, Map<String, String>) -> Unit = { _, _ -> },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null
 ) {
     val statusProviders by remember {
         CosmicPluginHost.observeEnabledExtensions(UiExtensionPoints.STATUS_BAR_ITEM)
@@ -79,7 +81,18 @@ fun PluginStatusBar(
         )
     }
 
-    val activeItemsMap = remember { mutableStateMapOf<String, StatusBarItem>() }
+    val activeItemsMap = remember(project.root.absolutePath) {
+        mutableStateMapOf<String, StatusBarItem>()
+    }
+
+    val activeProviderIds = remember(statusProviders) { statusProviders.mapTo(mutableSetOf()) { it.id } }
+    LaunchedEffect(activeProviderIds) {
+        activeItemsMap.keys.toList().forEach { id ->
+            if (id !in activeProviderIds) {
+                activeItemsMap.remove(id)
+            }
+        }
+    }
 
     statusProviders.forEach { provider ->
         LaunchedEffect(provider.id, statusContext) {
@@ -96,13 +109,12 @@ fun PluginStatusBar(
     }
 
     val allItems = activeItemsMap.values.toList()
-    if (allItems.isEmpty()) return
+    if (allItems.isEmpty() && trailingContent == null) return
 
-    val startItems = remember(allItems) {
-        allItems.filter { it.alignment == StatusBarAlignment.START }.sortedByDescending { it.priority }
-    }
-    val endItems = remember(allItems) {
-        allItems.filter { it.alignment == StatusBarAlignment.END }.sortedByDescending { it.priority }
+    val orderedItems = remember(allItems) {
+        val start = allItems.filter { it.alignment == StatusBarAlignment.START }.sortedByDescending { it.priority }
+        val end = allItems.filter { it.alignment == StatusBarAlignment.END }.sortedByDescending { it.priority }
+        start + end
     }
 
     Surface(
@@ -116,32 +128,26 @@ fun PluginStatusBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
-                    .weight(1f, fill = false)
+                    .weight(1f)
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                startItems.forEach { item ->
+                orderedItems.forEach { item ->
                     StatusBarItemPill(item = item)
                 }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                endItems.forEach { item ->
-                    StatusBarItemPill(item = item)
-                }
+            if (trailingContent != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = trailingContent
+                )
             }
         }
     }
@@ -172,7 +178,13 @@ private fun StatusBarItemPill(item: StatusBarItem) {
         .background(toneBg)
         .then(
             if (onClick != null) {
-                Modifier.clickable { onClick() }
+                Modifier.clickable {
+                    org.cosmicide.plugin.runPluginSafely(
+                        pluginId = "statusBar:${item.id}",
+                        operation = "onClick",
+                        fallback = Unit
+                    ) { onClick() }
+                }
             } else Modifier
         )
         .padding(horizontal = 6.dp, vertical = 2.dp)

@@ -192,6 +192,72 @@ fun DocumentBreadcrumbBar(
     }
 }
 
+@Composable
+fun DocumentOutlineActionButton(
+    project: Project,
+    file: File,
+    editorState: EditorState?,
+    modifier: Modifier = Modifier,
+) {
+    var symbols by remember(file.absolutePath) { mutableStateOf<List<LspDocumentSymbolItem>>(emptyList()) }
+    var showOutlineDialog by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    suspend fun refreshSymbols() {
+        val session = LspSessionManager.getSessionAsync(project, file) ?: return
+        val queried = LspNavigationService.queryDocumentSymbols(session, file)
+        if (queried.isNotEmpty()) {
+            symbols = queried
+        }
+    }
+
+    LaunchedEffect(file.absolutePath) {
+        delay(300.milliseconds)
+        refreshSymbols()
+    }
+
+    LaunchedEffect(editorState?.contentVersion) {
+        delay(1000.milliseconds)
+        refreshSymbols()
+    }
+
+    IconButton(
+        onClick = {
+            showOutlineDialog = true
+            if (symbols.isEmpty()) {
+                coroutineScope.launch {
+                    refreshSymbols()
+                }
+            }
+        },
+        modifier = modifier.size(26.dp),
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.List,
+            contentDescription = "Document Outline",
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (showOutlineDialog) {
+        DocumentOutlineDialog(
+            fileName = file.name,
+            symbols = symbols,
+            onSelectSymbol = { sym ->
+                if (editorState != null) {
+                    val targetLine = sym.selectionRange.start.line.coerceIn(0, (editorState.buffer.lineCount - 1).coerceAtLeast(0))
+                    val targetCol = sym.selectionRange.start.character.coerceIn(0, editorState.buffer.getLineLength(targetLine))
+                    editorState.setCursor(TextPosition(targetLine, targetCol))
+                    editorState.scrollToPosition(TextPosition(targetLine, targetCol), center = true)
+                }
+                showOutlineDialog = false
+            },
+            onDismissRequest = { showOutlineDialog = false },
+        )
+    }
+}
+
 fun findEnclosingSymbolPath(
     symbols: List<LspDocumentSymbolItem>,
     line: Int,

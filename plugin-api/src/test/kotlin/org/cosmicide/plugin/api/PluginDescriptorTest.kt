@@ -24,9 +24,11 @@ class PluginDescriptorTest {
 
     @Test
     fun `descriptor rejects malformed required fields`() {
-        listOf("", " ", "org/example/plugin", "plugin!").forEach { id ->
+        listOf("", " ", "org/example/plugin", "plugin!", ".", "..", ".hidden", "org..plugin", "org.plugin.").forEach { id ->
             assertFails<IllegalArgumentException> { descriptor(id = id) }
         }
+        assertFails<IllegalArgumentException> { PluginDependency("..") }
+        assertFails<IllegalArgumentException> { PluginDependency(".hidden") }
         assertFails<IllegalArgumentException> { descriptor(name = " ") }
         assertFails<IllegalArgumentException> { descriptor(version = "") }
         assertFails<IllegalArgumentException> { descriptor(entryClass = " ") }

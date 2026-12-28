@@ -23,6 +23,11 @@ data class CodeEditorOptions(
     val spaceWidthMultiplier: Float = 1.0f,
     val showSelectionMenu: Boolean = true,
     val enableBreakpoints: Boolean = true,
+    val highlightCurrentLine: Boolean = true,
+    val relativeLineNumbers: Boolean = false,
+    val printMarginColumn: Int = 0,
+    val autoIndent: Boolean = true,
+    val pinchToZoom: Boolean = true,
     val customSelectionActions: List<SelectionAction> = emptyList(),
     val customKeyActions: List<EditorKeyAction> = emptyList(),
     val keyBindingManager: KeyBindingManager? = null

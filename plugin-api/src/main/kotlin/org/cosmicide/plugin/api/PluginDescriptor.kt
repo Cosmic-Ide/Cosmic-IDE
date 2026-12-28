@@ -15,7 +15,13 @@ data class PluginDependency(
     val id: String,
     val minVersion: String? = null,
     val optional: Boolean = false
-)
+) {
+    init {
+        require(PluginDescriptor.PLUGIN_ID.matches(id)) {
+            "Dependency id '$id' must use reverse-domain characters: letters, numbers, '.', '_' or '-'"
+        }
+    }
+}
 
 data class PluginDescriptor(
     val id: String,
@@ -40,6 +46,6 @@ data class PluginDescriptor(
     }
 
     companion object {
-        private val PLUGIN_ID = Regex("[A-Za-z0-9_.-]+")
+        internal val PLUGIN_ID = Regex("^[A-Za-z0-9][A-Za-z0-9_-]*(\\.[A-Za-z0-9][A-Za-z0-9_-]*)*$")
     }
 }

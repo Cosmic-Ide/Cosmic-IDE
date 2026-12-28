@@ -10,6 +10,7 @@ package org.cosmicide.core.editor.treesitter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import org.cosmicide.core.editor.span.SpanStyle
 import org.cosmicide.core.editor.syntax.textmate.styleForTreeSitterCapture
 import org.cosmicide.core.editor.theme.EditorTheme
@@ -104,11 +105,27 @@ object TreeSitterThemeScopeMapper {
             "attribute", "decorator", "annotation", "label" ->
                 SpanStyle(color = palette.annotation)
 
-            // Markup & Tags (HTML, XML)
+            // Markup & Tags (HTML, XML, Markdown)
             "tag", "tag.delimiter" ->
                 SpanStyle(color = palette.keyword)
             "tag.attribute" ->
                 SpanStyle(color = palette.property)
+            "text.title", "markup.heading", "title" ->
+                SpanStyle(color = palette.keyword, fontWeight = FontWeight.Bold)
+            "text.literal", "markup.raw", "markup.raw.block", "markup.raw.inline" ->
+                SpanStyle(color = palette.string)
+            "text.uri", "markup.link.url", "markup.link" ->
+                SpanStyle(color = palette.type, textDecoration = TextDecoration.Underline)
+            "text.reference", "markup.link.label" ->
+                SpanStyle(color = palette.constant)
+            "text.emphasis", "markup.italic" ->
+                SpanStyle(color = theme.text, fontStyle = FontStyle.Italic)
+            "text.strong", "markup.bold" ->
+                SpanStyle(color = theme.text, fontWeight = FontWeight.Bold)
+            "markup.list", "markup.quote" ->
+                SpanStyle(color = palette.comment)
+            "none" ->
+                SpanStyle.Default
 
             else -> null
         }

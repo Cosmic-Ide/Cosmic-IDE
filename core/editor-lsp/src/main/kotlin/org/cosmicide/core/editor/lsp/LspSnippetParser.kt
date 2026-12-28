@@ -7,16 +7,22 @@
 
 package org.cosmicide.core.editor.lsp
 
+import org.cosmicide.core.editor.completion.SnippetTabstop
+
 /**
  * Result of parsing an LSP/TextMate snippet string.
  *
  * @property cleanText The plain text with placeholders substituted by their default values.
  * @property cursorOffset The 0-based character offset within [cleanText] where the cursor
  *                         should be placed (pointing at the first tabstop, e.g. $1 or $0).
+ * @property tabstops Ordered list of non-zero tabstops/placeholders relative to [cleanText].
+ * @property exitOffset The 0-based character offset for $0 (or end of [cleanText] if no $0).
  */
 data class ParsedSnippet(
     val cleanText: String,
-    val cursorOffset: Int
+    val cursorOffset: Int,
+    val tabstops: List<SnippetTabstop> = emptyList(),
+    val exitOffset: Int = cleanText.length
 )
 
 /**
@@ -27,9 +33,8 @@ object LspSnippetParser {
 
     fun parse(snippet: String): ParsedSnippet {
         val sb = StringBuilder()
-        var cursorOffset: Int? = null
-        var lowestTabstop = Int.MAX_VALUE
         var exitOffset: Int? = null
+        val collectedTabstops = mutableListOf<SnippetTabstop>()
 
         var i = 0
         val len = snippet.length
@@ -55,9 +60,8 @@ object LspSnippetParser {
                     val currentPos = sb.length
                     if (num == 0) {
                         exitOffset = currentPos
-                    } else if (num < lowestTabstop) {
-                        lowestTabstop = num
-                        cursorOffset = currentPos
+                    } else {
+                        collectedTabstops.add(SnippetTabstop(num, currentPos, currentPos))
                     }
                     i = numEnd
                     continue
@@ -88,12 +92,12 @@ object LspSnippetParser {
                         val parsedDefault = if (defaultVal.contains('$')) parse(defaultVal) else ParsedSnippet(defaultVal, defaultVal.length)
                         val startPos = sb.length
                         sb.append(parsedDefault.cleanText)
+                        val endPos = sb.length
 
                         if (num == 0) {
                             if (exitOffset == null) exitOffset = startPos
-                        } else if (num < lowestTabstop) {
-                            lowestTabstop = num
-                            cursorOffset = startPos
+                        } else {
+                            collectedTabstops.add(SnippetTabstop(num, startPos, endPos))
                         }
 
                         i = closeBrace + 1
@@ -106,8 +110,16 @@ object LspSnippetParser {
             i++
         }
 
-        val finalOffset = cursorOffset ?: exitOffset ?: sb.length
-        return ParsedSnippet(sb.toString(), finalOffset.coerceIn(0, sb.length))
+        val sortedTabstops = collectedTabstops
+            .sortedWith(compareBy<SnippetTabstop> { it.index }.thenBy { it.startOffset })
+        val resolvedExit = (exitOffset ?: sb.length).coerceIn(0, sb.length)
+        val finalOffset = sortedTabstops.firstOrNull()?.startOffset ?: resolvedExit
+        return ParsedSnippet(
+            cleanText = sb.toString(),
+            cursorOffset = finalOffset.coerceIn(0, sb.length),
+            tabstops = sortedTabstops,
+            exitOffset = resolvedExit
+        )
     }
 
     private fun findClosingBrace(str: String, openBraceIdx: Int): Int {

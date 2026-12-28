@@ -70,6 +70,7 @@ dependencies {
 
     api(projects.core.editor)
     api(projects.core.editorTreesitter)
+    api(projects.core.markdown)
 
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)

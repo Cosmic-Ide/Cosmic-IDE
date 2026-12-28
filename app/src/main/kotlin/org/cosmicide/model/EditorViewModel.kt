@@ -47,6 +47,13 @@ class EditorViewModel(
     private val autoSaveDelayMs: Long = DEFAULT_AUTO_SAVE_DELAY_MS,
     private val isAutoSaveEnabled: () -> Boolean = {
         runCatching { Prefs.autoSaveEnabled }.getOrDefault(true)
+    },
+    private val autoSaveDelayMsProvider: () -> Long = { autoSaveDelayMs },
+    private val trimTrailingWhitespace: () -> Boolean = {
+        runCatching { Prefs.trimTrailingWhitespaceOnSave }.getOrDefault(false)
+    },
+    private val insertFinalNewline: () -> Boolean = {
+        runCatching { Prefs.insertFinalNewlineOnSave }.getOrDefault(false)
     }
 ) : ViewModel() {
 
@@ -54,7 +61,16 @@ class EditorViewModel(
     constructor() : this(
         ioDispatcher = Dispatchers.IO,
         autoSaveDelayMs = DEFAULT_AUTO_SAVE_DELAY_MS,
-        isAutoSaveEnabled = { runCatching { Prefs.autoSaveEnabled }.getOrDefault(true) }
+        isAutoSaveEnabled = { runCatching { Prefs.autoSaveEnabled }.getOrDefault(true) },
+        autoSaveDelayMsProvider = {
+            runCatching { Prefs.autoSaveDelayMs }.getOrDefault(DEFAULT_AUTO_SAVE_DELAY_MS)
+        },
+        trimTrailingWhitespace = {
+            runCatching { Prefs.trimTrailingWhitespaceOnSave }.getOrDefault(false)
+        },
+        insertFinalNewline = {
+            runCatching { Prefs.insertFinalNewlineOnSave }.getOrDefault(false)
+        }
     )
 
     var openFiles by mutableStateOf(emptyList<File>())
@@ -76,6 +92,7 @@ class EditorViewModel(
     private val documents = mutableStateMapOf<File, EditorDocument>()
     private val editorStates = mutableStateMapOf<File, EditorState>()
     private val pendingAutoSaveJobs = ConcurrentHashMap<File, Job>()
+    private val savingFiles = ConcurrentHashMap.newKeySet<File>()
 
     val dirtyFiles: Set<File>
         get() = documents.values.filter { it.isDirty }.mapTo(LinkedHashSet()) { it.file }
@@ -211,6 +228,7 @@ class EditorViewModel(
     }
 
     fun onDocumentContentChanged(file: File, content: String) {
+        if (file in savingFiles) return
         val existing = documents[file]
         if (existing != null && existing.content == content) return
 
@@ -226,10 +244,15 @@ class EditorViewModel(
     }
 
     suspend fun saveFileAsync(file: File): Boolean {
-        pendingAutoSaveJobs.remove(file)?.cancel()
+        val currentJob = kotlin.coroutines.coroutineContext[Job]
+        val pending = pendingAutoSaveJobs.remove(file)
+        if (pending != null && pending != currentJob) {
+            pending.cancel()
+        }
         val doc = documents[file] ?: return false
         if (!doc.isDirty) return true
-        val contentToWrite = doc.content
+        val rawContent = doc.content
+        val contentToWrite = applySaveFormatting(rawContent)
         val wrote = withContext(ioDispatcher) {
             runCatching {
                 file.parentFile?.mkdirs()
@@ -239,8 +262,11 @@ class EditorViewModel(
         }
         if (wrote) {
             val latest = documents[file]
-            if (latest != null && latest.content == contentToWrite) {
-                documents[file] = latest.markSaved()
+            if (latest != null && latest.content == rawContent) {
+                documents[file] = latest.withContent(contentToWrite).markSaved()
+                if (contentToWrite != rawContent) {
+                    syncFormattedBufferIfUnchanged(file, rawContent, contentToWrite)
+                }
             }
             onDocumentSaved?.invoke(file, contentToWrite)
         }
@@ -394,12 +420,13 @@ class EditorViewModel(
 
     private fun scheduleAutoSave(file: File) {
         pendingAutoSaveJobs.remove(file)?.cancel()
-        if (autoSaveDelayMs <= 0L) {
+        val delayMs = autoSaveDelayMsProvider().coerceAtLeast(0L)
+        if (delayMs == 0L) {
             saveDocumentSync(file)
             return
         }
         val job = viewModelScope.launch {
-            delay(autoSaveDelayMs)
+            delay(delayMs)
             saveFileAsync(file)
             pendingAutoSaveJobs.remove(file)
         }
@@ -420,13 +447,42 @@ class EditorViewModel(
 
     private fun saveDocumentSync(file: File): Boolean {
         val document = documents[file] ?: return false
+        val rawContent = document.content
+        val contentToWrite = applySaveFormatting(rawContent)
         return runCatching {
             file.parentFile?.mkdirs()
-            file.writeText(document.content)
-            documents[file] = document.markSaved()
-            onDocumentSaved?.invoke(file, document.content)
+            file.writeText(contentToWrite)
+            documents[file] = document.withContent(contentToWrite).markSaved()
+            if (contentToWrite != rawContent) {
+                syncFormattedBufferIfUnchanged(file, rawContent, contentToWrite)
+            }
+            onDocumentSaved?.invoke(file, contentToWrite)
             true
         }.getOrDefault(false)
+    }
+
+    internal fun applySaveFormatting(content: String): String {
+        var result = content
+        if (trimTrailingWhitespace()) {
+            result = result.split('\n').joinToString("\n") { it.trimEnd(' ', '\t') }
+        }
+        if (insertFinalNewline() && result.isNotEmpty() && !result.endsWith('\n')) {
+            result += '\n'
+        }
+        return result
+    }
+
+    private fun syncFormattedBufferIfUnchanged(file: File, expectedRaw: String, formatted: String) {
+        val state = editorStates[file] ?: return
+        if (state.buffer.getText() != expectedRaw) return
+        val cursor = state.cursorPosition
+        savingFiles.add(file)
+        try {
+            state.buffer.setText(formatted)
+            state.setCursor(state.buffer.clampPosition(cursor))
+        } finally {
+            savingFiles.remove(file)
+        }
     }
 
     private fun pushRecentlyClosed(file: File) {

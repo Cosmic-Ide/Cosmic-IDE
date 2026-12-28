@@ -91,6 +91,16 @@
                     android:host="install" />
             </intent-filter>
 
+            <!-- Deeplink callback for MCP OAuth 2.1 PKCE -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="cosmic"
+                    android:host="mcp-oauth" />
+            </intent-filter>
+
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />

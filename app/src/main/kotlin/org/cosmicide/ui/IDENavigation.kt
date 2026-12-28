@@ -19,10 +19,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -122,6 +124,9 @@ fun IDENavigation(
                         backStack.add(Editor(project))
                     },
                     onNavigateToSettings = { backStack.add(Settings) },
+                    onOpenPluginScreen = { pluginId, screenId ->
+                        backStack.add(PluginScreen(pluginId, screenId))
+                    },
                 )
             }
 
@@ -131,6 +136,7 @@ fun IDENavigation(
                     onNavigateToPluginScreen = { pluginId, screenId, args ->
                         backStack.add(PluginScreen(pluginId, screenId, args))
                     },
+                    onCloseProject = { backStack.removeLastOrNull() },
                 )
             }
 
@@ -231,7 +237,23 @@ fun IDENavigation(
                     }
                 }
                 when {
-                    uiExtension != null -> uiExtension.Content()
+                    uiExtension != null -> {
+                        val screenScope = remember(backStack) {
+                            object : PluginScreenScope {
+                                override fun navigateBack() {
+                                    backStack.removeLastOrNull()
+                                }
+                            }
+                        }
+                        CompositionLocalProvider(LocalPluginScreenScope provides screenScope) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.surfaceContainer
+                            ) {
+                                uiExtension.Content()
+                            }
+                        }
+                    }
                     schemaExtension != null -> PluginSettingsSchemaScreen(
                         provider = schemaExtension,
                         onBack = { backStack.removeLastOrNull() },
@@ -250,6 +272,9 @@ fun IDENavigation(
                     screenId = key.screenId,
                     args = key.args,
                     onBack = { backStack.removeLastOrNull() },
+                    onNavigateToPluginScreen = { screenId, args ->
+                        backStack.add(PluginScreen(key.pluginId, screenId, args))
+                    },
                 )
             }
 
@@ -266,6 +291,9 @@ fun IDENavigation(
     activeInstallRequest?.let { req ->
         val marketplace = remember {
             PluginMarketplace(context.applicationContext) { CosmicPluginHost.pluginManager }
+        }
+        androidx.compose.runtime.DisposableEffect(marketplace) {
+            onDispose { marketplace.close() }
         }
         PluginDeeplinkInstallDialog(
             request = req,

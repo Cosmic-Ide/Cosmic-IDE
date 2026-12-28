@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +98,15 @@ fun CustomComposeEditorContent(
     var scrollbarPref by remember { mutableStateOf(Prefs.scrollbarEnabled) }
     var nonPrintablePref by remember { mutableStateOf(Prefs.nonPrintableCharacters) }
     var useLigaturesPref by remember { mutableStateOf(Prefs.useLigatures) }
+    var autoIndentPref by remember { mutableStateOf(Prefs.autoIndent) }
+    var codeFoldingPref by remember { mutableStateOf(Prefs.codeFolding) }
+    var indentGuidesPref by remember { mutableStateOf(Prefs.indentGuides) }
+    var bracketMatchingPref by remember { mutableStateOf(Prefs.bracketMatching) }
+    var highlightCurrentLinePref by remember { mutableStateOf(Prefs.highlightCurrentLine) }
+    var relativeLineNumbersPref by remember { mutableStateOf(Prefs.relativeLineNumbers) }
+    var lineSpacingPref by remember { mutableFloatStateOf(Prefs.lineSpacingMultiplier) }
+    var printMarginColumnPref by remember { mutableIntStateOf(Prefs.printMarginColumn) }
+    var pinchToZoomPref by remember { mutableStateOf(Prefs.pinchToZoom) }
 
     var pendingLocationsPicker by remember { mutableStateOf<Pair<String, List<Location>>?>(null) }
 
@@ -127,6 +137,19 @@ fun CustomComposeEditorContent(
                 PreferenceKeys.EDITOR_NON_PRINTABLE_SYMBOLS_SHOW -> nonPrintablePref =
                     Prefs.nonPrintableCharacters
                 PreferenceKeys.EDITOR_LIGATURES_ENABLE -> useLigaturesPref = Prefs.useLigatures
+                PreferenceKeys.EDITOR_AUTO_INDENT -> autoIndentPref = Prefs.autoIndent
+                PreferenceKeys.EDITOR_CODE_FOLDING -> codeFoldingPref = Prefs.codeFolding
+                PreferenceKeys.EDITOR_INDENT_GUIDES -> indentGuidesPref = Prefs.indentGuides
+                PreferenceKeys.EDITOR_BRACKET_MATCHING -> bracketMatchingPref =
+                    Prefs.bracketMatching
+                PreferenceKeys.EDITOR_HIGHLIGHT_CURRENT_LINE -> highlightCurrentLinePref =
+                    Prefs.highlightCurrentLine
+                PreferenceKeys.EDITOR_RELATIVE_LINE_NUMBERS -> relativeLineNumbersPref =
+                    Prefs.relativeLineNumbers
+                PreferenceKeys.EDITOR_LINE_SPACING -> lineSpacingPref = Prefs.lineSpacingMultiplier
+                PreferenceKeys.EDITOR_PRINT_MARGIN_COLUMN -> printMarginColumnPref =
+                    Prefs.printMarginColumn
+                PreferenceKeys.EDITOR_PINCH_TO_ZOOM -> pinchToZoomPref = Prefs.pinchToZoom
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -220,6 +243,7 @@ fun CustomComposeEditorContent(
                     "number" -> SpanStyle(color = palette.number)
                     "comment" -> SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic)
                     "enumMember", "constant" -> SpanStyle(color = palette.number)
+                    "variable" -> SpanStyle.Default
                     else -> null
                 }
             }
@@ -299,6 +323,15 @@ fun CustomComposeEditorContent(
         scrollbarPref,
         nonPrintablePref,
         useLigaturesPref,
+        autoIndentPref,
+        codeFoldingPref,
+        indentGuidesPref,
+        bracketMatchingPref,
+        highlightCurrentLinePref,
+        relativeLineNumbersPref,
+        lineSpacingPref,
+        printMarginColumnPref,
+        pinchToZoomPref,
         isReadOnly,
         pluginSelectionActions
     ) {
@@ -307,13 +340,19 @@ fun CustomComposeEditorContent(
             wordWrap = wordWrapPref
             tabSize = tabSizePref
             useSpaces = useSpacesPref
-            codeFolding = true
-            indentGuides = true
-            bracketMatching = true
+            codeFolding = codeFoldingPref
+            indentGuides = indentGuidesPref
+            bracketMatching = bracketMatchingPref
             autoCloseBrackets = bracketPairAutocompletePref
             showScrollbar = scrollbarPref
             showNonPrintableCharacters = nonPrintablePref
             useLigatures = useLigaturesPref
+            lineSpacingMultiplier = lineSpacingPref
+            highlightCurrentLine = highlightCurrentLinePref
+            relativeLineNumbers = relativeLineNumbersPref
+            printMarginColumn = printMarginColumnPref
+            autoIndent = autoIndentPref
+            pinchToZoom = pinchToZoomPref
             showSelectionMenu = true
             enableBreakpoints = org.cosmicide.editor.EditorDebuggerBridge.onStartDebugging != null
             readOnly = isReadOnly
@@ -426,27 +465,42 @@ fun CustomComposeEditorContent(
         }
     }
 
+    val treeSitterProviders by remember {
+        CosmicPluginHost.observeEnabledExtensions(EditorExtensionPoints.TREE_SITTER_PROVIDER)
+    }.collectAsState(initial = emptyList())
+    var hasTreeSitter by remember(file) { mutableStateOf(false) }
+
     // Real-time Tree-sitter AST syntax highlighting
-    DisposableEffect(state, file, theme) {
+    DisposableEffect(state, file, theme, treeSitterProviders) {
+        CosmicPluginHost.syncPluginTreeSitterGrammars()
         val highlighter = state.attachTreeSitterForFile(file.name, theme)
             ?: state.attachTreeSitter(languageIdFromExtension(file.extension), theme)
+        hasTreeSitter = highlighter != null
         onDispose {
+            hasTreeSitter = false
             highlighter?.dispose()
         }
     }
 
-    // Fallback baseline semantic token highlighting when LSP server is not connected
-    LaunchedEffect(state.contentVersion, coordinator?.connectionStatus, editorThemePref, isDark) {
-        if (coordinator == null || !coordinator.isConnected) {
-            val tokens = withContext(Dispatchers.Default) {
-                LspSemanticTokensGenerator.generateSemanticTokens(
-                    buffer = state.buffer,
-                    languageId = languageIdFromExtension(file.extension)
-                )
-            }
-            if (tokens.data.isNotEmpty()) {
-                LspSemanticTokensAdapter.applySemanticTokens(tokens, null, state.spanManager)
-            }
+    // Fallback baseline lexical highlighting only when no Tree-sitter grammar is attached
+    LaunchedEffect(state.contentVersion, hasTreeSitter, editorThemePref, isDark) {
+        if (hasTreeSitter) {
+            state.spanManager.clearSpansWithPriority(LspSemanticTokensAdapter.BASELINE_LEXICAL_PRIORITY)
+            return@LaunchedEffect
+        }
+        val tokens = withContext(Dispatchers.Default) {
+            LspSemanticTokensGenerator.generateSemanticTokens(
+                buffer = state.buffer,
+                languageId = languageIdFromExtension(file.extension)
+            )
+        }
+        if (tokens.data.isNotEmpty()) {
+            LspSemanticTokensAdapter.applySemanticTokens(
+                tokens = tokens,
+                legend = null,
+                spanManager = state.spanManager,
+                priority = LspSemanticTokensAdapter.BASELINE_LEXICAL_PRIORITY
+            )
         }
     }
 

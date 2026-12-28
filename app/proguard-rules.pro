@@ -15,12 +15,19 @@
 -adaptresourcefilecontents
 -keepattributes SourceFile,LineNumberTable
 
--keep class org.cosmicide.util.*
--keep class org.cosmicide.editor.*
--keep class org.cosmicide.plugin.api.*
--keep class org.cosmicide.plugin.runtime.*
--keep class org.cosmicide.plugin.runtime.hook.*
--keep class org.cosmicide.plugin.runtime.loading.*
+-keep class org.cosmicide.plugin.api.** { *; }
+-keep class org.cosmicide.plugin.runtime.** { *; }
+-keep class org.cosmicide.editor.** { *; }
+-keep class org.cosmicide.project.** { *; }
+-keep class org.cosmicide.command.** { *; }
+-keep class org.cosmicide.ui.** { *; }
+-keep class org.cosmicide.vcs.** { *; }
+-keep class org.cosmicide.workspace.** { *; }
+-keep class org.cosmicide.mcp.** { *; }
+-keep class org.cosmicide.plugins.** { *; }
+-keep class org.cosmicide.core.editor.** { *; }
+-keep class org.cosmicide.core.markdown.** { *; }
+-keep class org.cosmicide.util.** { *; }
 
 -keep class com.github.luben.zstd.** { *; }
 

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -70,8 +71,10 @@ import org.cosmicide.R
 import org.cosmicide.app.LocalAppContainer
 import org.cosmicide.common.Analytics
 import org.cosmicide.model.ProjectViewModel
+import org.cosmicide.plugin.CosmicPluginHost
 import org.cosmicide.project.Project
 import org.cosmicide.project.ProjectCreationProvider
+import org.cosmicide.ui.UiExtensionPoints
 import org.cosmicide.ui.components.EmptyStateView
 import org.cosmicide.ui.components.LoadingStateView
 import org.cosmicide.ui.components.SearchInputBar
@@ -86,6 +89,7 @@ import java.io.File
 fun HomeScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToEditor: (Project) -> Unit,
+    onOpenPluginScreen: (pluginId: String, screenId: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val container = LocalAppContainer.current
@@ -216,6 +220,19 @@ fun HomeScreen(
                 },
                 scrollBehavior = scrollBehavior,
                 actions = {
+                    val aiScreenPluginId = remember {
+                        CosmicPluginHost.enabledRegistrations(UiExtensionPoints.PLUGIN_SCREEN)
+                            .firstOrNull { it.extension.screenId == "ai_agent" }
+                            ?.ownerPluginId
+                    }
+                    if (aiScreenPluginId != null) {
+                        IconButton(
+                            onClick = { onOpenPluginScreen(aiScreenPluginId, "ai_agent") },
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "AI Agent")
+                        }
+                    }
                     IconButton(
                         onClick = onNavigateToSettings,
                         shapes = IconButtonDefaults.shapes(),

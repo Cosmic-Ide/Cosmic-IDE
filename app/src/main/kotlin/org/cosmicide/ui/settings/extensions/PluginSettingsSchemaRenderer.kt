@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import org.cosmicide.plugin.api.PluginSettings
 import org.cosmicide.ui.PluginSettingSpec
 import org.cosmicide.ui.SettingsSchemaProvider
+import org.cosmicide.ui.components.AppDialog
 import kotlin.math.roundToInt
 
 /**
@@ -184,44 +184,37 @@ private fun PluginSettingSpecRow(
 
             if (editing) {
                 var draft by remember(current) { mutableStateOf(current) }
-                AlertDialog(
+                AppDialog(
+                    title = spec.title,
                     onDismissRequest = { editing = false },
-                    title = { Text(spec.title) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (spec.summary.isNotBlank()) {
-                                Text(spec.summary, style = MaterialTheme.typography.bodyMedium)
-                            }
-                            OutlinedTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                placeholder = spec.placeholder.takeIf(String::isNotBlank)?.let {
-                                    { Text(it) }
-                                },
-                                visualTransformation = if (spec.secret) {
-                                    PasswordVisualTransformation()
-                                } else {
-                                    VisualTransformation.None
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                    confirmLabel = "Save",
+                    onConfirm = {
+                        settings.putString(spec.key, draft)
+                        editing = false
                     },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            settings.putString(spec.key, draft)
-                            editing = false
-                        }) {
-                            Text("Save")
+                    dismissLabel = "Cancel",
+                    onDismissClick = { editing = false },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (spec.summary.isNotBlank()) {
+                            Text(spec.summary, style = MaterialTheme.typography.bodyMedium)
                         }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { editing = false }) {
-                            Text("Cancel")
-                        }
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = spec.placeholder.takeIf(String::isNotBlank)?.let {
+                                { Text(it) }
+                            },
+                            visualTransformation = if (spec.secret) {
+                                PasswordVisualTransformation()
+                            } else {
+                                VisualTransformation.None
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                )
+                }
             }
         }
 
@@ -303,51 +296,47 @@ private fun PluginSettingSpecRow(
             )
 
             if (picking) {
-                AlertDialog(
+                AppDialog(
+                    title = spec.title,
                     onDismissRequest = { picking = false },
-                    title = { Text(spec.title) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            spec.options.forEach { option ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable {
-                                            settings.putString(spec.key, option.value)
-                                            picking = false
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    RadioButton(
-                                        selected = option.value == selected,
-                                        onClick = {
-                                            settings.putString(spec.key, option.value)
-                                            picking = false
-                                        }
-                                    )
-                                    Column {
-                                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
-                                        if (option.description.isNotBlank()) {
-                                            Text(
-                                                option.description,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                    dismissLabel = "Close",
+                    onDismissClick = { picking = false },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        spec.options.forEach { option ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        settings.putString(spec.key, option.value)
+                                        picking = false
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RadioButton(
+                                    selected = option.value == selected,
+                                    onClick = {
+                                        settings.putString(spec.key, option.value)
+                                        picking = false
+                                    }
+                                )
+                                Column {
+                                    Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                                    if (option.description.isNotBlank()) {
+                                        Text(
+                                            option.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { picking = false }) {
-                            Text("Close")
-                        }
                     }
-                )
+                }
             }
         }
     }

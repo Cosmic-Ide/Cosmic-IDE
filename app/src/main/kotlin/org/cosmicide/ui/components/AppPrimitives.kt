@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
@@ -219,10 +220,9 @@ fun WavyProgressBar(
 }
 
 /**
- * Standardized Material 3 Expressive dialog adhering to M3 width constraints (280dp..560dp),
- * 28dp corners, `surfaceContainerHigh`, expressive button shapes, and destructive CTA styling.
+ * Standardized Material 3 dialog using natural [AlertDialogDefaults] corner rounding and surface
+ * colors, clean action buttons, and destructive CTA styling.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppDialog(
     title: String,
@@ -244,8 +244,6 @@ fun AppDialog(
             if (dismissible) onDismissRequest()
         },
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         icon = icon?.let { vector ->
             {
                 Icon(
@@ -259,7 +257,7 @@ fun AppDialog(
         title = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall,
             )
         },
         text = {
@@ -274,7 +272,6 @@ fun AppDialog(
                     Button(
                         onClick = onConfirm,
                         enabled = confirmEnabled,
-                        shapes = ButtonDefaults.shapes(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError,
@@ -286,7 +283,6 @@ fun AppDialog(
                     Button(
                         onClick = onConfirm,
                         enabled = confirmEnabled,
-                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text(confirmLabel)
                     }
@@ -295,10 +291,7 @@ fun AppDialog(
         },
         dismissButton = {
             if (dismissLabel != null && onDismissClick != null) {
-                TextButton(
-                    onClick = onDismissClick,
-                    shapes = ButtonDefaults.shapes(),
-                ) {
+                TextButton(onClick = onDismissClick) {
                     Text(dismissLabel)
                 }
             }
@@ -721,16 +714,16 @@ fun CommandModalDialog(
                 .widthIn(max = 520.dp)
                 .heightIn(min = 180.dp, max = 420.dp)
                 .imePadding(),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 0.dp,
+            shape = AlertDialogDefaults.shape,
+            color = AlertDialogDefaults.containerColor,
+            tonalElevation = AlertDialogDefaults.TonalElevation,
             shadowElevation = 6.dp,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(

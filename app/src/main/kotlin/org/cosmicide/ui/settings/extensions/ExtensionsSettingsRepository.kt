@@ -1,6 +1,7 @@
 package org.cosmicide.ui.settings.extensions
 
 import android.content.Context
+import android.net.Uri
 import androidx.core.content.edit
 import org.cosmicide.common.Prefs
 import org.cosmicide.editor.lsp.CustomLspConfiguration
@@ -10,6 +11,7 @@ import org.cosmicide.plugin.ExtensionSettingsItem
 import org.cosmicide.plugin.PluginInstallResult
 import org.cosmicide.plugin.PluginMarketplace
 import org.cosmicide.plugin.PluginRepositoryEntry
+import org.cosmicide.plugin.api.PluginDescriptor
 import org.cosmicide.plugin.api.PluginHandle
 import org.cosmicide.plugin.customproject.CustomProjectTypeConfiguration
 import org.cosmicide.plugin.customproject.CustomProjectTypeStore
@@ -67,6 +69,16 @@ internal class ExtensionsSettingsRepository(context: Context) {
 
     suspend fun installPlugin(plugin: PluginRepositoryEntry): PluginInstallResult =
         pluginMarketplace.install(plugin)
+
+    suspend fun inspectLocalPlugin(uri: Uri): PluginDescriptor =
+        pluginMarketplace.inspectLocalArchive(uri)
+
+    suspend fun importLocalPlugin(
+        uri: Uri,
+        expectedPluginId: String? = null,
+        expectedVersion: String? = null
+    ): PluginInstallResult =
+        pluginMarketplace.installFromLocalArchive(uri, expectedPluginId, expectedVersion)
 
     suspend fun uninstallPlugin(pluginId: String) {
         pluginMarketplace.uninstall(pluginId)

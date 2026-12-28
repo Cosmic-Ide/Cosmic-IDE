@@ -75,3 +75,48 @@ fun PluginContext.registerTreeSitterGrammar(
     }
     return registerDisposable(composite)
 }
+
+/**
+ * Registers a Tree-sitter grammar by loading its highlight query from a classpath resource
+ * and safely resolving its native language pointer (returning 0L if native loading fails).
+ */
+fun PluginContext.registerTreeSitterFromResource(
+    id: String,
+    displayName: String,
+    languageId: String,
+    resourcePath: String = "tree-sitter/highlights.scm",
+    ownerClass: Class<*>,
+    fileExtensions: Set<String>,
+    priority: Int = 350,
+    pointerProvider: () -> Long = { 0L }
+): Disposable {
+    val cleanPath = resourcePath.removePrefix("/")
+    val query = runCatching {
+        val stream = ownerClass.classLoader?.getResourceAsStream(cleanPath)
+            ?: ownerClass.getResourceAsStream("/$cleanPath")
+        stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+    }.onFailure { error ->
+        logger.warn("Failed to read Tree-sitter query resource '$resourcePath' for $id", error)
+    }.getOrDefault("")
+
+    if (query.isBlank()) {
+        logger.warn("Tree-sitter query resource '$resourcePath' is missing or empty for $id")
+        return Disposable {}
+    }
+
+    val pointer = runCatching(pointerProvider)
+        .onFailure { error ->
+            logger.warn("Native Tree-sitter parser unavailable for $languageId; falling back to query only", error)
+        }
+        .getOrDefault(0L)
+
+    return registerTreeSitterGrammar(
+        id = id,
+        displayName = displayName,
+        languageId = languageId,
+        highlightQuery = query,
+        languagePointer = pointer,
+        priority = priority,
+        fileExtensions = fileExtensions.toTypedArray()
+    )
+}

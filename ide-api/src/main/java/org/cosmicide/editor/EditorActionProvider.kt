@@ -36,6 +36,7 @@ data class EditorAction(
     val description: String = "",
     val icon: String? = null,
     val placement: EditorActionPlacement = EditorActionPlacement.OVERFLOW,
+    val group: String? = null,
     val onClick: (EditorActionContext) -> Unit
 )
 

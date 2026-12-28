@@ -131,6 +131,45 @@ class PluginMarketplaceTest {
         }
     }
 
+    @Test
+    fun `validateStagedArtifacts accepts package relative artifact and rejects escape`() {
+        withTemporaryDirectory { root ->
+            val staging = root.resolve("staging").apply { mkdirs() }
+            staging.resolve("plugin.apk").writeText("apk")
+            val valid = org.cosmicide.plugin.api.PluginDescriptor(
+                id = "org.example.local",
+                name = "Local",
+                version = "1.0.0",
+                entryClass = "org.example.LocalPlugin",
+                classPath = listOf("plugin.apk")
+            )
+            val resolved = validateStagedArtifacts(valid, staging)
+            assertEquals(1, resolved.size)
+            assertEquals("plugin.apk", resolved.single().name)
+
+            val escaped = valid.copy(classPath = listOf("../outside.apk"))
+            assertThrows(IllegalArgumentException::class.java) {
+                validateStagedArtifacts(escaped, staging)
+            }
+        }
+    }
+
+    @Test
+    fun `validateStagedArtifacts rejects package with no loadable artifact`() {
+        withTemporaryDirectory { root ->
+            val staging = root.resolve("staging").apply { mkdirs() }
+            val descriptor = org.cosmicide.plugin.api.PluginDescriptor(
+                id = "org.example.empty",
+                name = "Empty",
+                version = "1.0.0",
+                entryClass = "org.example.EmptyPlugin"
+            )
+            assertThrows(IllegalArgumentException::class.java) {
+                validateStagedArtifacts(descriptor, staging)
+            }
+        }
+    }
+
     private fun withTemporaryDirectory(block: (File) -> Unit) {
         val root = Files.createTempDirectory("cosmic-plugin-test").toFile()
         try {

@@ -67,13 +67,48 @@ fun PluginContext.registerEditorAction(
     description: String = "",
     priority: Int = 350,
     placement: EditorActionPlacement = EditorActionPlacement.OVERFLOW,
+    group: String? = null,
+    onClick: (EditorActionContext) -> Unit
+): Disposable = registerEditorAction(
+    id = id,
+    label = label,
+    icon = icon,
+    description = description,
+    priority = priority,
+    placement = placement,
+    group = group,
+    fileExtensions = emptySet(),
+    supports = null,
+    onClick = onClick
+)
+
+/**
+ * Registers an editor toolbar action optionally filtered by file extensions or predicate.
+ */
+fun PluginContext.registerEditorAction(
+    id: String,
+    label: String,
+    icon: String? = null,
+    description: String = "",
+    priority: Int = 350,
+    placement: EditorActionPlacement = EditorActionPlacement.OVERFLOW,
+    group: String? = null,
+    fileExtensions: Set<String> = emptySet(),
+    supports: ((project: Project, file: File?) -> Boolean)? = null,
     onClick: (EditorActionContext) -> Unit
 ): Disposable {
+    val normalizedExts = fileExtensions.map { it.lowercase().removePrefix(".") }.toSet()
     val provider = object : EditorActionProvider {
         override val id: String = id
         override val displayName: String = label
 
         override fun actions(project: Project, file: File?): List<EditorAction> {
+            if (normalizedExts.isNotEmpty() && file?.extension?.lowercase() !in normalizedExts) {
+                return emptyList()
+            }
+            if (supports != null && !supports(project, file)) {
+                return emptyList()
+            }
             return listOf(
                 EditorAction(
                     id = id,
@@ -81,6 +116,7 @@ fun PluginContext.registerEditorAction(
                     description = description,
                     icon = icon,
                     placement = placement,
+                    group = group,
                     onClick = onClick
                 )
             )
@@ -98,12 +134,40 @@ fun PluginContext.registerContextMenuAction(
     icon: String? = null,
     priority: Int = 350,
     onClick: (EditorContextMenuContext) -> Unit
+): Disposable = registerContextMenuAction(
+    id = id,
+    label = label,
+    icon = icon,
+    priority = priority,
+    fileExtensions = emptySet(),
+    supports = null,
+    onClick = onClick
+)
+
+/**
+ * Registers a context menu action optionally filtered by file extensions or predicate.
+ */
+fun PluginContext.registerContextMenuAction(
+    id: String,
+    label: String,
+    icon: String? = null,
+    priority: Int = 350,
+    fileExtensions: Set<String> = emptySet(),
+    supports: ((EditorContextMenuContext) -> Boolean)? = null,
+    onClick: (EditorContextMenuContext) -> Unit
 ): Disposable {
+    val normalizedExts = fileExtensions.map { it.lowercase().removePrefix(".") }.toSet()
     val provider = object : EditorContextMenuProvider {
         override val id: String = id
         override val displayName: String = label
 
         override fun menuItems(context: EditorContextMenuContext): List<EditorContextMenuItem> {
+            if (normalizedExts.isNotEmpty() && context.file.extension.lowercase() !in normalizedExts) {
+                return emptyList()
+            }
+            if (supports != null && !supports(context)) {
+                return emptyList()
+            }
             return listOf(
                 EditorContextMenuItem(
                     id = id,
@@ -125,12 +189,38 @@ fun PluginContext.registerTextAction(
     label: String,
     priority: Int = 350,
     onClick: (EditorTextActionContext) -> Unit
+): Disposable = registerTextAction(
+    id = id,
+    label = label,
+    priority = priority,
+    fileExtensions = emptySet(),
+    supports = null,
+    onClick = onClick
+)
+
+/**
+ * Registers a floating text action optionally filtered by file extensions or predicate.
+ */
+fun PluginContext.registerTextAction(
+    id: String,
+    label: String,
+    priority: Int = 350,
+    fileExtensions: Set<String> = emptySet(),
+    supports: ((EditorTextActionContext) -> Boolean)? = null,
+    onClick: (EditorTextActionContext) -> Unit
 ): Disposable {
+    val normalizedExts = fileExtensions.map { it.lowercase().removePrefix(".") }.toSet()
     val provider = object : EditorTextActionProvider {
         override val id: String = id
         override val displayName: String = label
 
         override fun textActions(context: EditorTextActionContext): List<EditorTextActionItem> {
+            if (normalizedExts.isNotEmpty() && context.file.extension.lowercase() !in normalizedExts) {
+                return emptyList()
+            }
+            if (supports != null && !supports(context)) {
+                return emptyList()
+            }
             return listOf(
                 EditorTextActionItem(
                     id = id,

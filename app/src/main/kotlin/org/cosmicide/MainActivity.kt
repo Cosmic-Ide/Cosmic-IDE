@@ -28,6 +28,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import org.cosmicide.app.AppContainer
 import org.cosmicide.app.LocalAppContainer
 import org.cosmicide.editor.lsp.LspEditorLanguageProvider
@@ -99,6 +101,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleInstallDeeplink(intent: Intent?) {
         val uri: Uri = intent?.data ?: return
+        if (uri.scheme.equals("cosmic", ignoreCase = true) && uri.host.equals("mcp-oauth", ignoreCase = true)) {
+            lifecycleScope.launch {
+                org.cosmicide.plugin.CosmicPluginHost.mcpClient.handleOAuthCallback(uri)
+            }
+            return
+        }
         if (uri.scheme.equals("cosmic", ignoreCase = true) && uri.host.equals("install", ignoreCase = true)) {
             val license = uri.getQueryParameter("license") ?: uri.getQueryParameter("licenseKey")
             val token = uri.getQueryParameter("token").orEmpty()

@@ -185,13 +185,13 @@ class PluginManifestReaderTest {
     }
 
     @Test
-    fun `legacy manifests ignore compatibility object and keep unchecked mode`() {
-        val metadata = PluginManifestReader.readMetadata(
-            manifest("\"compatibility\":{\"pluginApi\":{\"minInclusive\":\"99.0.0\",\"maxExclusive\":\"99.0.1\"}}")
-        )
-        assertNull(metadata.schemaVersion)
-        assertTrue(metadata.requirements.hasUncheckedApi)
-        assertTrue(metadata.requireCompatible() === Unit)
+    fun `manifests without schemaVersion still enforce declared compatibility object`() {
+        val failure = assertFails<org.cosmicide.plugin.api.PluginCompatibilityException> {
+            PluginManifestReader.readMetadata(
+                manifest("\"compatibility\":{\"pluginApi\":{\"minInclusive\":\"99.0.0\",\"maxExclusive\":\"99.0.1\"}}")
+            )
+        }
+        assertTrue(failure.message!!.contains("plugin API: host 1.1.0"))
     }
 
     @Test

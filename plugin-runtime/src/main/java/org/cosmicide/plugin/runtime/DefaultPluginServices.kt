@@ -31,7 +31,7 @@ class DefaultPluginEvents : PluginEvents {
     private fun getOrCreateFlow(eventClass: Class<*>): MutableSharedFlow<Any> {
         return flows.getOrPut(eventClass) {
             MutableSharedFlow(
-                replay = 1,
+                replay = 0,
                 extraBufferCapacity = 64,
                 onBufferOverflow = BufferOverflow.DROP_OLDEST
             )
@@ -41,7 +41,7 @@ class DefaultPluginEvents : PluginEvents {
     private fun getOrCreateTopicFlow(topic: String): MutableSharedFlow<Any> {
         return topicFlows.getOrPut(topic) {
             MutableSharedFlow(
-                replay = 1,
+                replay = 0,
                 extraBufferCapacity = 64,
                 onBufferOverflow = BufferOverflow.DROP_OLDEST
             )
@@ -59,7 +59,6 @@ class DefaultPluginEvents : PluginEvents {
 
     override fun emit(topic: String, event: Any) {
         getOrCreateTopicFlow(topic).tryEmit(event)
-        super.emit(topic, event)
     }
 
     override fun observe(topic: String): Flow<Any> {
@@ -210,23 +209,28 @@ class DefaultPluginStorage(
     context: Context,
     pluginId: String
 ) : PluginStorage {
-    private val safeId = pluginId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-
-    override val dataDir: File = run {
-        val root = try {
-            context.filesDir
-        } catch (_: Exception) {
-            null
-        } ?: File("/tmp")
-        File(root, "plugin_data/$safeId").also { runCatching { it.mkdirs() } }
+    private val safeId: String = run {
+        require(pluginId.isNotBlank() && pluginId != "." && pluginId != ".." && !pluginId.contains("..")) {
+            "Invalid plugin storage id: $pluginId"
+        }
+        pluginId.replace(Regex("[^A-Za-z0-9_.-]"), "_").also {
+            require(it.isNotBlank() && it != "." && it != ".." && !it.startsWith(".")) {
+                "Invalid sanitized plugin storage id: $it"
+            }
+        }
     }
 
-    override val cacheDir: File = run {
-        val root = try {
-            context.cacheDir
-        } catch (_: Exception) {
-            null
-        } ?: File("/tmp")
-        File(root, "plugin_cache/$safeId").also { runCatching { it.mkdirs() } }
+    override val dataDir: File = resolveConfinedDir(context.filesDir, "plugin_data")
+
+    override val cacheDir: File = resolveConfinedDir(context.cacheDir, "plugin_cache")
+
+    private fun resolveConfinedDir(rootDir: File?, subdir: String): File {
+        val root = checkNotNull(rootDir) { "Storage root is unavailable for plugin $safeId" }
+        val base = File(root, subdir).canonicalFile
+        val target = File(base, safeId).canonicalFile
+        require(target.toPath().startsWith(base.toPath()) && target != base) {
+            "Plugin storage directory escapes root: $safeId"
+        }
+        return target.also { runCatching { it.mkdirs() } }
     }
 }

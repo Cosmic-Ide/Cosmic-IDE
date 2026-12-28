@@ -162,6 +162,15 @@ private val TREE_SITTER_SCOPE_ALIASES = mapOf(
     "annotation" to listOf("entity.other.attribute-name"),
     "tag" to listOf("entity.name.tag"),
     "tag.attribute" to listOf("entity.other.attribute-name"),
+    "text.title" to listOf("markup.heading", "entity.name.section", "keyword"),
+    "markup.heading" to listOf("markup.heading", "entity.name.section", "keyword"),
+    "text.literal" to listOf("markup.raw", "markup.inline.raw", "string"),
+    "markup.raw" to listOf("markup.raw", "markup.inline.raw", "string"),
+    "text.uri" to listOf("markup.underline.link", "string.other.link", "support.type"),
+    "markup.link" to listOf("markup.underline.link", "string.other.link", "support.type"),
+    "text.reference" to listOf("string.other.link.title", "constant"),
+    "text.emphasis" to listOf("markup.italic"),
+    "text.strong" to listOf("markup.bold"),
 )
 
 private val SEMANTIC_SCOPE_ALIASES = mapOf(

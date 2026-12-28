@@ -35,8 +35,59 @@ class PrefsTest {
         assertEquals("system", Prefs.themeMode)
         assertTrue(Prefs.dynamicColor)
         assertTrue(Prefs.autoSaveEnabled)
+        assertEquals(1000L, Prefs.autoSaveDelayMs)
+        assertFalse(Prefs.trimTrailingWhitespaceOnSave)
+        assertFalse(Prefs.insertFinalNewlineOnSave)
+        assertTrue(Prefs.autoIndent)
+        assertTrue(Prefs.codeFolding)
+        assertTrue(Prefs.indentGuides)
+        assertTrue(Prefs.bracketMatching)
+        assertTrue(Prefs.highlightCurrentLine)
+        assertFalse(Prefs.relativeLineNumbers)
+        assertEquals(1.0f, Prefs.lineSpacingMultiplier, 0.001f)
+        assertEquals(0, Prefs.printMarginColumn)
+        assertTrue(Prefs.pinchToZoom)
         assertTrue(Prefs.codeAccessoryBarEnabled)
         assertTrue(Prefs.editorShowStatusBar)
+    }
+
+    @Test
+    fun `new editor preferences persist and clamp bounds`() {
+        Prefs.autoSaveDelayMs = 100L
+        assertEquals(250L, Prefs.autoSaveDelayMs)
+        Prefs.autoSaveDelayMs = 2000L
+        assertEquals(2000L, Prefs.autoSaveDelayMs)
+
+        Prefs.trimTrailingWhitespaceOnSave = true
+        assertTrue(Prefs.trimTrailingWhitespaceOnSave)
+        Prefs.insertFinalNewlineOnSave = true
+        assertTrue(Prefs.insertFinalNewlineOnSave)
+
+        Prefs.autoIndent = false
+        assertFalse(Prefs.autoIndent)
+        Prefs.codeFolding = false
+        assertFalse(Prefs.codeFolding)
+        Prefs.indentGuides = false
+        assertFalse(Prefs.indentGuides)
+        Prefs.bracketMatching = false
+        assertFalse(Prefs.bracketMatching)
+        Prefs.highlightCurrentLine = false
+        assertFalse(Prefs.highlightCurrentLine)
+        Prefs.relativeLineNumbers = true
+        assertTrue(Prefs.relativeLineNumbers)
+
+        Prefs.lineSpacingMultiplier = 1.5f
+        assertEquals(1.5f, Prefs.lineSpacingMultiplier, 0.001f)
+        Prefs.lineSpacingMultiplier = 5.0f
+        assertEquals(2.0f, Prefs.lineSpacingMultiplier, 0.001f)
+
+        Prefs.printMarginColumn = 100
+        assertEquals(100, Prefs.printMarginColumn)
+        Prefs.printMarginColumn = 999
+        assertEquals(200, Prefs.printMarginColumn)
+
+        Prefs.pinchToZoom = false
+        assertFalse(Prefs.pinchToZoom)
     }
 
     @Test

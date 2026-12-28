@@ -188,8 +188,14 @@ class AndroidPluginManager(
                 create = {
                     // Revalidate immediately before class loading, even for dependency-driven activation.
                     validateInstalledPlugin(pluginRoot, descriptor)
-                    classLoaderFactory.create(directory, descriptor).loadClass(descriptor.entryClass)
-                        .getDeclaredConstructor().newInstance() as CosmicPlugin
+                    val loader = classLoaderFactory.create(directory, descriptor)
+                    try {
+                        loader.loadClass(descriptor.entryClass)
+                            .getDeclaredConstructor().newInstance() as CosmicPlugin
+                    } catch (error: Throwable) {
+                        classLoaderFactory.unregisterClassLoader(descriptor.id)
+                        throw error
+                    }
                 },
                 context = {
                     val localServices = LayeredServiceRegistry(serviceRegistry).apply {

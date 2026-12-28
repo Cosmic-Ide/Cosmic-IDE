@@ -43,8 +43,27 @@ class CodeEditorRenderer(
 ) {
     var spaceWidthMultiplier: Float = 1.0f
     var useLigatures: Boolean = true
-    val lineLayoutCache = HashMap<Int, androidx.compose.ui.text.TextLayoutResult>()
     val lineInlayMaps = HashMap<Int, LineInlayMap>()
+    val lineLayoutCache: MutableMap<Int, androidx.compose.ui.text.TextLayoutResult> =
+        object : LinkedHashMap<Int, androidx.compose.ui.text.TextLayoutResult>(256, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<Int, androidx.compose.ui.text.TextLayoutResult>?,
+            ): Boolean {
+                val shouldEvict = size > MAX_LINE_LAYOUT_CACHE_SIZE
+                if (shouldEvict && eldest != null) {
+                    lineInlayMaps.remove(eldest.key)
+                }
+                return shouldEvict
+            }
+        }
+    private val lineNumberLayoutCache =
+        object : LinkedHashMap<Int, androidx.compose.ui.text.TextLayoutResult>(256, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<Int, androidx.compose.ui.text.TextLayoutResult>?,
+            ): Boolean = size > MAX_LINE_NUMBER_CACHE_SIZE
+        }
+    private var cachedGutterNormalStyle: androidx.compose.ui.text.TextStyle? = null
+    private var cachedGutterActiveStyle: androidx.compose.ui.text.TextStyle? = null
 
     private var lastContentVersion = -1
     private var lastSpanVersion = -1
@@ -81,25 +100,17 @@ class CodeEditorRenderer(
         state: EditorState,
         activeTextStyle: androidx.compose.ui.text.TextStyle = getActiveTextStyle(state),
     ): androidx.compose.ui.text.TextLayoutResult? {
-        val lineText = state.buffer.getLine(pLine)
-        if (lineText.isEmpty()) return null
-
-        val hints = state.inlayHintManager.getHintsForLine(pLine).sortedBy { it.position.column }
-        val hasInlayMap = lineInlayMaps[pLine] != null
-
         if (lastInlayHintsVersion != state.inlayHintManager.version) {
             lineLayoutCache.clear()
             lineInlayMaps.clear()
             lastInlayHintsVersion = state.inlayHintManager.version
         } else {
-            lineLayoutCache[pLine]?.let { cached ->
-                val cachedHasHints = hasInlayMap
-                val currentHasHints = hints.isNotEmpty()
-                if (cachedHasHints == currentHasHints && cached.layoutInput.text.text.startsWith(lineText)) {
-                    return cached
-                }
-            }
+            lineLayoutCache[pLine]?.let { return it }
         }
+
+        if (state.buffer.getLineLength(pLine) == 0) return null
+        val lineText = state.buffer.getLine(pLine)
+        val hints = state.inlayHintManager.getHintsForLine(pLine).sortedBy { it.position.column }
 
         val spans = state.spanManager.getSpansForLine(pLine)
         val isRegionCollapsed = state.foldingModel.isLineFolded(pLine)
@@ -308,6 +319,8 @@ class CodeEditorRenderer(
         showNonPrintable: Boolean = false,
         showCursor: Boolean = true,
         highlightCurrentLine: Boolean = true,
+        relativeLineNumbers: Boolean = false,
+        printMarginColumn: Int = 0,
         zoomScale: Float = 1f,
     ) {
         val safeScale = zoomScale.coerceAtLeast(0.01f)
@@ -328,7 +341,9 @@ class CodeEditorRenderer(
                     showScrollbar = showScrollbar,
                     showNonPrintable = showNonPrintable,
                     showCursor = showCursor,
-                    highlightCurrentLine = highlightCurrentLine
+                    highlightCurrentLine = highlightCurrentLine,
+                    relativeLineNumbers = relativeLineNumbers,
+                    printMarginColumn = printMarginColumn
                 )
             }
         } else {
@@ -347,7 +362,9 @@ class CodeEditorRenderer(
                 showScrollbar = showScrollbar,
                 showNonPrintable = showNonPrintable,
                 showCursor = showCursor,
-                highlightCurrentLine = highlightCurrentLine
+                highlightCurrentLine = highlightCurrentLine,
+                relativeLineNumbers = relativeLineNumbers,
+                printMarginColumn = printMarginColumn
             )
         }
     }
@@ -368,6 +385,8 @@ class CodeEditorRenderer(
         showNonPrintable: Boolean,
         showCursor: Boolean,
         highlightCurrentLine: Boolean,
+        relativeLineNumbers: Boolean,
+        printMarginColumn: Int,
     ) {
 
         val lineHeight = metrics.lineHeight
@@ -376,14 +395,20 @@ class CodeEditorRenderer(
         val scrollX = state.scrollX
 
         // Invalidate layout cache whenever document content, spans, folding, font, theme, or hints change
-        if (lastContentVersion != state.contentVersion ||
-            lastSpanVersion != state.spanManager.version ||
-            lastFoldingVersion != state.foldingModel.version ||
-            lastFontSize != state.fontSize ||
+        val typographyOrThemeChanged = lastFontSize != state.fontSize ||
             lastFontFamily != state.fontFamily ||
             lastUseLigatures != useLigatures ||
-            lastInlayHintsVersion != state.inlayHintManager.version ||
             lastTheme != theme
+        if (typographyOrThemeChanged) {
+            lineNumberLayoutCache.clear()
+            cachedGutterNormalStyle = null
+            cachedGutterActiveStyle = null
+        }
+        if (typographyOrThemeChanged ||
+            lastContentVersion != state.contentVersion ||
+            lastSpanVersion != state.spanManager.version ||
+            lastFoldingVersion != state.foldingModel.version ||
+            lastInlayHintsVersion != state.inlayHintManager.version
         ) {
             lineLayoutCache.clear()
             lineInlayMaps.clear()
@@ -424,6 +449,18 @@ class CodeEditorRenderer(
                         color = theme.currentLineBackground,
                         topLeft = Offset(gutterWidth, cursorY),
                         size = Size(width - gutterWidth, lineHeight)
+                    )
+                }
+            }
+
+            if (printMarginColumn > 0) {
+                val marginX = textStartX + printMarginColumn * charWidth - scrollX
+                if (marginX in gutterWidth..width) {
+                    drawLine(
+                        color = theme.gutterText.copy(alpha = 0.22f),
+                        start = Offset(marginX, 0f),
+                        end = Offset(marginX, height),
+                        strokeWidth = 1f
                     )
                 }
             }
@@ -794,6 +831,13 @@ class CodeEditorRenderer(
                 val hasItems = state.gutterManager.items.isNotEmpty()
                 val itemAreaWidth = with(drawScope) { if (showLineNumbers || hasItems) 12.dp.toPx() else 0f }
                 val foldIconAreaWidth = with(drawScope) { if (showFoldingGutter) 12.dp.toPx() else 0f }
+                val normalGutterStyle = cachedGutterNormalStyle ?: activeTextStyle.copy(
+                    color = theme.gutterText
+                ).also { cachedGutterNormalStyle = it }
+                val activeGutterStyle = cachedGutterActiveStyle ?: activeTextStyle.copy(
+                    color = theme.gutterActiveText
+                ).also { cachedGutterActiveStyle = it }
+                val numberRightMarginPx = with(drawScope) { 3.dp.toPx() }
 
                 for (vLine in firstVisibleVLine..lastVisibleVLine) {
                     val pLine = state.foldingModel.visualToPhysical(vLine)
@@ -821,14 +865,25 @@ class CodeEditorRenderer(
 
                     // 3b. Line Number
                     if (showLineNumbers) {
-                        val lineNumStr = (pLine + 1).toString()
-                        val numLayout = textMeasurer.measure(
-                            text = AnnotatedString(lineNumStr),
-                            style = activeTextStyle.copy(
-                                color = if (isCurrent) theme.gutterActiveText else theme.gutterText
+                        val displayNumber = if (relativeLineNumbers && pLine != state.cursorPosition.line) {
+                            kotlin.math.abs(pLine - state.cursorPosition.line)
+                        } else {
+                            pLine + 1
+                        }
+                        val numLayout = if (isCurrent) {
+                            textMeasurer.measure(
+                                text = AnnotatedString(displayNumber.toString()),
+                                style = activeGutterStyle
                             )
-                        )
-                        val numX = gutterWidth - foldIconAreaWidth - numLayout.size.width - with(drawScope) { 3.dp.toPx() }
+                        } else {
+                            lineNumberLayoutCache.getOrPut(displayNumber) {
+                                textMeasurer.measure(
+                                    text = AnnotatedString(displayNumber.toString()),
+                                    style = normalGutterStyle
+                                )
+                            }
+                        }
+                        val numX = gutterWidth - foldIconAreaWidth - numLayout.size.width - numberRightMarginPx
                         val numY = lineY + (lineHeight - numLayout.size.height.toFloat()) / 2f
                         drawText(
                             textLayoutResult = numLayout,
@@ -900,6 +955,9 @@ class CodeEditorRenderer(
     }
 
     companion object {
+        private const val MAX_LINE_LAYOUT_CACHE_SIZE = 320
+        private const val MAX_LINE_NUMBER_CACHE_SIZE = 512
+
         /**
          * Calculates leading indent spaces for a line, including empty/blank lines by
          * inferring the enclosing indentation level from surrounding non-blank lines.

@@ -28,12 +28,14 @@ object UiExtensionPoints {
         StatusBarItemProvider::class.java
     )
 
+    @Deprecated("Use EditorExtensionPoints.TOOL_WINDOW_PROVIDER instead")
     @JvmField
     val TOOL_WINDOW_PROVIDER = ExtensionPoint(
         "org.cosmicide.editor.toolWindowProvider",
         EditorToolWindowProvider::class.java
     )
 
+    @Deprecated("Use EditorExtensionPoints.OVERLAY_PROVIDER instead")
     @JvmField
     val OVERLAY_PROVIDER = ExtensionPoint(
         "org.cosmicide.editor.overlayProvider",

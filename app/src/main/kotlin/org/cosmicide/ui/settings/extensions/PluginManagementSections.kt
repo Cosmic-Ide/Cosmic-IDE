@@ -1,6 +1,9 @@
 package org.cosmicide.ui.settings.extensions
 
 import android.content.ClipData
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +67,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
+import org.cosmicide.plugin.api.PluginState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -90,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import me.saket.cascade.CascadeDropdownMenu
 import org.cosmicide.plugin.PluginRepositoryEntry
+import org.cosmicide.plugin.api.PluginDescriptor
 import org.cosmicide.plugin.api.PluginHandle
 import org.cosmicide.plugin.api.PluginSetupAction
 import org.cosmicide.plugin.getMarketplaceWebUrl
@@ -125,7 +131,7 @@ internal fun PluginMarketplaceSection(
     var showInstalledOnly by remember { mutableStateOf(false) }
     var filterOnlyUpdates by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    var operatingPluginId by remember { mutableStateOf<String?>(null) }
+    var operatingPluginIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedPlugin by remember { mutableStateOf<PluginRepositoryEntry?>(null) }
     var pendingSetup by remember { mutableStateOf<PendingPluginSetup?>(null) }
     var pendingUninstall by remember { mutableStateOf<PluginRepositoryEntry?>(null) }
@@ -133,6 +139,25 @@ internal fun PluginMarketplaceSection(
     var showLicenseDialog by remember { mutableStateOf(false) }
     var manualLicenseInput by remember { mutableStateOf("") }
     var activeDeeplinkRequest by remember { mutableStateOf<DeeplinkInstallRequest?>(null) }
+    var pendingLocalImport by remember { mutableStateOf<Pair<Uri, PluginDescriptor>?>(null) }
+    var isImportingLocal by remember { mutableStateOf(false) }
+
+    val localImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        errorMessage = null
+        scope.launch {
+            runCatching { repository.inspectLocalPlugin(uri) }
+                .onSuccess { descriptor ->
+                    pendingLocalImport = uri to descriptor
+                }
+                .onFailure {
+                    it.printStackTrace()
+                    errorMessage = it.message ?: "Could not inspect selected plugin archive"
+                }
+        }
+    }
 
     val categories = remember(available) {
         available.orEmpty().map { it.category }.filter { it.isNotBlank() }.distinct().sorted()
@@ -153,7 +178,8 @@ internal fun PluginMarketplaceSection(
     }
 
     fun install(plugin: PluginRepositoryEntry) {
-        operatingPluginId = plugin.id
+        if (plugin.id in operatingPluginIds) return
+        operatingPluginIds = operatingPluginIds + plugin.id
         errorMessage = null
         scope.launch {
             runCatching { repository.installPlugin(plugin) }
@@ -167,12 +193,13 @@ internal fun PluginMarketplaceSection(
                     it.printStackTrace()
                     errorMessage = it.message ?: "Could not install ${plugin.name}"
                 }
-            operatingPluginId = null
+            operatingPluginIds = operatingPluginIds - plugin.id
         }
     }
 
     fun uninstall(plugin: PluginRepositoryEntry) {
-        operatingPluginId = plugin.id
+        if (plugin.id in operatingPluginIds) return
+        operatingPluginIds = operatingPluginIds + plugin.id
         errorMessage = null
         scope.launch {
             runCatching { repository.uninstallPlugin(plugin.id) }
@@ -184,21 +211,48 @@ internal fun PluginMarketplaceSection(
                     it.printStackTrace()
                     errorMessage = it.message ?: "Could not uninstall ${plugin.name}"
                 }
-            operatingPluginId = null
+            operatingPluginIds = operatingPluginIds - plugin.id
         }
     }
 
-    LaunchedEffect(refreshVersion, repository.pluginRepository()) {
+    var marketplaceRefreshVersion by remember { mutableStateOf(0) }
+    LaunchedEffect(marketplaceRefreshVersion, repository.pluginRepository()) {
         refresh()
     }
 
+    val allEntries = remember(available, installed) {
+        val remote = available.orEmpty()
+        val remoteIds = remote.mapTo(mutableSetOf()) { it.id }
+        val localOnly = installed.values
+            .filter { it.descriptor.id !in remoteIds }
+            .map { handle ->
+                PluginRepositoryEntry(
+                    id = handle.descriptor.id,
+                    name = handle.descriptor.name,
+                    version = handle.descriptor.version,
+                    author = handle.descriptor.author,
+                    shortDescription = handle.descriptor.description.ifBlank {
+                        if (handle.state == PluginState.FAILED) "Failed to load" else "Installed locally"
+                    },
+                    detailedDescription = handle.descriptor.description,
+                    source = handle.descriptor.source,
+                    downloadUrl = "",
+                    sha256 = "",
+                    category = "Local",
+                    capabilities = handle.descriptor.capabilities.toList()
+                )
+            }
+        remote + localOnly
+    }
+
     val normalizedQuery = query.trim()
-    val visiblePlugins = available.orEmpty().filter { plugin ->
+    val visiblePlugins = allEntries.filter { plugin ->
         val isInstalled = plugin.id in installed
         val matchesFilter = when {
             showInstalledOnly && filterOnlyUpdates -> {
                 val inst = installed[plugin.id]
-                inst != null && (inst.descriptor.version != plugin.version)
+                inst != null && plugin.downloadUrl.isNotBlank() &&
+                    comparePluginVersion(plugin.version, inst.descriptor.version) > 0
             }
             showInstalledOnly -> isInstalled
             else -> true
@@ -303,6 +357,31 @@ internal fun PluginMarketplaceSection(
                         DropdownMenuItem(
                             text = {
                                 Text(
+                                    "Import local plugin (.zip)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                localImportLauncher.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                        "application/octet-stream"
+                                    )
+                                )
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
                                     "Marketplace repository",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
@@ -325,10 +404,11 @@ internal fun PluginMarketplaceSection(
         )
 
         // Streamlined Single-Row Filter Strip
-        val installedCount = available.orEmpty().count { it.id in installed }
+        val installedCount = installed.size
         val updateCount = available.orEmpty().count { plugin ->
             val inst = installed[plugin.id]
-            inst != null && (inst.descriptor.version != plugin.version)
+            inst != null && plugin.downloadUrl.isNotBlank() &&
+                comparePluginVersion(plugin.version, inst.descriptor.version) > 0
         }
 
         LazyRow(
@@ -488,7 +568,7 @@ internal fun PluginMarketplaceSection(
                         index = index,
                         totalCount = visiblePlugins.size,
                         installedPlugin = installed[plugin.id],
-                        isOperating = operatingPluginId == plugin.id,
+                        isOperating = plugin.id in operatingPluginIds,
                         onInstall = { install(plugin) },
                         onClick = { selectedPlugin = plugin }
                     )
@@ -503,7 +583,7 @@ internal fun PluginMarketplaceSection(
             installedPlugin = installed[plugin.id],
             installedMap = installed,
             repositoryUrl = repository.pluginRepository(),
-            operating = operatingPluginId == plugin.id,
+            operating = plugin.id in operatingPluginIds,
             onDismiss = { selectedPlugin = null },
             onInstall = { install(plugin) },
             onUninstall = { pendingUninstall = plugin },
@@ -553,7 +633,7 @@ internal fun PluginMarketplaceSection(
             onSave = {
                 repository.setPluginRepository(it)
                 editRepository = false
-                refresh()
+                marketplaceRefreshVersion++
             },
         )
     }
@@ -572,7 +652,7 @@ internal fun PluginMarketplaceSection(
                 activeDeeplinkRequest = DeeplinkInstallRequest(
                     licenseKey = key,
                     token = "",
-                    marketplaceUrl = repository.pluginRepository(),
+                    marketplaceUrl = getMarketplaceWebUrl(repository.pluginRepository()),
                 )
             },
             dismissLabel = "Cancel",
@@ -592,6 +672,81 @@ internal fun PluginMarketplaceSection(
                     singleLine = true,
                     placeholder = { Text("e.g. LIC-xxxx-xxxx") },
                     shape = MaterialTheme.shapes.medium,
+                )
+            }
+        }
+    }
+
+    pendingLocalImport?.let { (uri, descriptor) ->
+        AppDialog(
+            title = "Import Local Plugin?",
+            icon = Icons.Rounded.UploadFile,
+            onDismissRequest = { if (!isImportingLocal) pendingLocalImport = null },
+            confirmLabel = if (isImportingLocal) "Importing…" else "Import",
+            confirmEnabled = !isImportingLocal,
+            onConfirm = {
+                isImportingLocal = true
+                errorMessage = null
+                scope.launch {
+                    runCatching {
+                        repository.importLocalPlugin(
+                            uri = uri,
+                            expectedPluginId = descriptor.id,
+                            expectedVersion = descriptor.version
+                        )
+                    }.onSuccess { result ->
+                        pendingLocalImport = null
+                        if (result.setupActions.isNotEmpty()) {
+                            pendingSetup = PendingPluginSetup(descriptor.name, result.setupActions)
+                        }
+                        showInstalledOnly = true
+                        onChanged()
+                    }.onFailure {
+                        it.printStackTrace()
+                        pendingLocalImport = null
+                        errorMessage = it.message ?: "Could not import ${descriptor.name}"
+                    }
+                    isImportingLocal = false
+                }
+            },
+            dismissLabel = "Cancel",
+            onDismissClick = { if (!isImportingLocal) pendingLocalImport = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${descriptor.name} v${descriptor.version}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = buildString {
+                        append(descriptor.id)
+                        if (descriptor.author.isNotBlank()) {
+                            append(" • ")
+                            append(descriptor.author)
+                        }
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (descriptor.description.isNotBlank()) {
+                    Text(
+                        text = descriptor.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (descriptor.capabilities.isNotEmpty()) {
+                    Text(
+                        text = "Capabilities: ${descriptor.capabilities.sorted().joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "Local plugins execute code inside Cosmic IDE. Only import packages you built or trust.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
         }
@@ -628,8 +783,8 @@ private fun PluginSegmentedItem(
     onInstall: () -> Unit,
     onClick: () -> Unit
 ) {
-    val hasUpdate = installedPlugin != null &&
-            (installedPlugin.descriptor.version != plugin.version)
+    val hasUpdate = installedPlugin != null && plugin.downloadUrl.isNotBlank() &&
+            comparePluginVersion(plugin.version, installedPlugin.descriptor.version) > 0
     val isPaid = isPluginPaid(plugin)
 
     SegmentedListItem(
@@ -861,8 +1016,8 @@ private fun PluginDetailsSheet(
     val toolbarColor = MaterialTheme.colorScheme.surface.toArgb()
     val webPluginUrl = getPluginWebUrl(repositoryUrl, plugin.id)
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
-    val hasUpdate = installedPlugin != null &&
-            (installedPlugin.descriptor.version != plugin.version)
+    val hasUpdate = installedPlugin != null && plugin.downloadUrl.isNotBlank() &&
+            comparePluginVersion(plugin.version, installedPlugin.descriptor.version) > 0
     var copiedId by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -1453,12 +1608,18 @@ private fun PluginRepositoryDialog(
     onSave: (String) -> Unit,
 ) {
     var value by remember(currentRepository) { mutableStateOf(currentRepository) }
+    val isValidHttps = remember(value) {
+        runCatching {
+            val uri = java.net.URI(value.trim())
+            uri.isAbsolute && uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+        }.getOrDefault(false)
+    }
     AppDialog(
         title = "Marketplace Repository",
         icon = Icons.Rounded.Settings,
         onDismissRequest = onDismiss,
         confirmLabel = "Save",
-        confirmEnabled = value.isNotBlank(),
+        confirmEnabled = isValidHttps,
         onConfirm = { onSave(value.trim()) },
         dismissLabel = "Cancel",
         onDismissClick = onDismiss,
@@ -1474,9 +1635,25 @@ private fun PluginRepositoryDialog(
                 onValueChange = { value = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("HTTPS Index URL") },
+                isError = value.isNotBlank() && !isValidHttps,
+                supportingText = if (value.isNotBlank() && !isValidHttps) {
+                    { Text("Must be a valid https:// URL without credentials") }
+                } else null,
                 minLines = 2,
                 shape = MaterialTheme.shapes.medium,
             )
         }
     }
+}
+
+private fun comparePluginVersion(a: String, b: String): Int {
+    val cleanA = a.substringBefore('-').substringBefore('+').split('.').map { it.toIntOrNull() ?: 0 }
+    val cleanB = b.substringBefore('-').substringBefore('+').split('.').map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(cleanA.size, cleanB.size)
+    for (i in 0 until maxLen) {
+        val partA = cleanA.getOrElse(i) { 0 }
+        val partB = cleanB.getOrElse(i) { 0 }
+        if (partA != partB) return partA.compareTo(partB)
+    }
+    return 0
 }

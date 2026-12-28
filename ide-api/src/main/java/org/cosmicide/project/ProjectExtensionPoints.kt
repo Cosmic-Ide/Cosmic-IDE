@@ -382,4 +382,16 @@ object IdeServices {
         "org.cosmicide.ide.debugger",
         org.cosmicide.editor.EditorDebuggerService::class.java
     )
+
+    @JvmField
+    val MCP_CLIENT = ServiceKey(
+        "org.cosmicide.ide.mcpClient",
+        org.cosmicide.mcp.McpClientService::class.java
+    )
+
+    @JvmField
+    val MCP_SERVER = ServiceKey(
+        "org.cosmicide.ide.mcpServer",
+        org.cosmicide.mcp.McpServerService::class.java
+    )
 }

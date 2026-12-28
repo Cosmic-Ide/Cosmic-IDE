@@ -11,8 +11,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -49,6 +52,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.rememberDrawerState
@@ -72,6 +76,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.window.core.layout.WindowSizeClass
@@ -97,6 +104,7 @@ import org.cosmicide.editor.navigation.NavigationTarget
 import org.cosmicide.editor.preview.EditorPreviews
 import org.cosmicide.model.EditorViewModel
 import org.cosmicide.plugin.CosmicPluginHost
+import org.cosmicide.plugin.WorkspaceEditorBridge
 import org.cosmicide.project.Project
 import org.cosmicide.project.ProjectCommand
 import org.cosmicide.project.ProjectTask
@@ -105,6 +113,9 @@ import org.cosmicide.ui.StatusBarContext
 import org.cosmicide.ui.StatusBarItem
 import org.cosmicide.ui.StatusBarTone
 import org.cosmicide.ui.UiExtensionPoints
+import org.cosmicide.ui.components.AppDialog
+import org.cosmicide.workspace.EditorDiagnosticSnapshot
+import org.cosmicide.workspace.EditorSelectionSnapshot
 import org.cosmicide.ui.components.ConnectedToggleGroup
 import org.cosmicide.ui.components.WavyProgressBar
 import org.cosmicide.ui.components.ToggleOption
@@ -116,7 +127,8 @@ import java.io.File
 fun EditorScreen(
     project: Project,
     viewModel: EditorViewModel = viewModel(),
-    onNavigateToPluginScreen: (String, String, Map<String, String>) -> Unit
+    onNavigateToPluginScreen: (String, String, Map<String, String>) -> Unit,
+    onCloseProject: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val projectSessionServices = LocalAppContainer.current.projectSessionServices
@@ -134,6 +146,7 @@ fun EditorScreen(
     var showGoToLineDialog by remember { mutableStateOf(false) }
     var problemsFilter by remember { mutableStateOf(ProblemSeverityFilter.ALL) }
     var activeCoordinator by remember { mutableStateOf<LspEditorCoordinator?>(null) }
+    var showCloseProjectDialog by remember { mutableStateOf(false) }
 
     var toolWindowHeightDp by rememberSaveable(project.root.absolutePath) {
         mutableFloatStateOf(CollapsedEditorToolWindowHeightDp)
@@ -201,23 +214,122 @@ fun EditorScreen(
             viewModel.onDocumentSaved = null
             viewModel.onDocumentClosed = null
             viewModel.onSessionChanged = null
-            viewModel.saveAll()
+            if (Prefs.autoSaveEnabled) {
+                viewModel.saveAll()
+            }
+            if (CosmicPluginHost.workspace.activeProject.value?.root == project.root) {
+                CosmicPluginHost.workspace.updateSession(null, null, emptyList())
+            }
             LspSessionManager.closeSessionsForProject(project)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && Prefs.autoSaveEnabled) {
+                viewModel.saveAll()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
     val openFiles = viewModel.openFiles
     val activeFile = viewModel.activeFile
+    var cursorLineCol by remember(activeFile?.absolutePath) { mutableStateOf(0 to 0) }
+
+    LaunchedEffect(project.root.absolutePath, activeFile?.absolutePath, openFiles.size) {
+        CosmicPluginHost.workspace.updateSession(project, activeFile, openFiles)
+    }
+
+    DisposableEffect(project.root.absolutePath, viewModel) {
+        val bridge = object : WorkspaceEditorBridge {
+            override fun openFile(file: File, line: Int, column: Int): Boolean {
+                viewModel.openFile(file)
+                if (line > 0 || column > 0) {
+                    val state = viewModel.getOrCreateState(file)
+                    val target = state.buffer.clampPosition(
+                        TextPosition(line.coerceAtLeast(0), column.coerceAtLeast(0))
+                    )
+                    state.setCursor(target)
+                }
+                return true
+            }
+
+            override fun saveFile(file: File): Boolean = viewModel.saveFile(file)
+
+            override fun saveAll(): Boolean = viewModel.saveAll() >= 0
+
+            override fun readLiveBuffer(file: File): String? =
+                viewModel.stateFor(file)?.buffer?.getText() ?: viewModel.cachedContent(file)
+
+            override fun writeLiveBuffer(file: File, content: String): Boolean {
+                val state = viewModel.stateFor(file) ?: return false
+                val cursor = state.cursorPosition
+                state.buffer.setText(content)
+                state.setCursor(state.buffer.clampPosition(cursor))
+                return true
+            }
+
+            override fun getActiveSelection(): EditorSelectionSnapshot? {
+                val currentFile = viewModel.activeFile ?: return null
+                val state = viewModel.stateFor(currentFile) ?: return null
+                val norm = state.selection.normalized
+                return EditorSelectionSnapshot(
+                    file = currentFile,
+                    startLine = norm.start.line,
+                    startColumn = norm.start.column,
+                    endLine = norm.end.line,
+                    endColumn = norm.end.column,
+                    selectedText = if (state.hasSelection) state.selectedText else ""
+                )
+            }
+
+            override fun getDiagnostics(file: File?): List<EditorDiagnosticSnapshot> {
+                val targetFiles = if (file != null) listOf(file) else viewModel.openFiles
+                return targetFiles.flatMap { openFile ->
+                    val state = viewModel.stateFor(openFile) ?: return@flatMap emptyList()
+                    state.diagnosticManager.diagnostics.map { diag ->
+                        EditorDiagnosticSnapshot(
+                            file = openFile,
+                            startLine = diag.range.start.line,
+                            startColumn = diag.range.start.column,
+                            endLine = diag.range.end.line,
+                            endColumn = diag.range.end.column,
+                            severity = diag.severity.name,
+                            message = diag.message,
+                            source = diag.source
+                        )
+                    }
+                }
+            }
+        }
+        val disposable = CosmicPluginHost.workspace.attachEditorBridge(bridge)
+        onDispose { disposable.dispose() }
+    }
+
+    BackHandler(
+        enabled = !drawerState.isOpen &&
+            !showInFileSearch &&
+            commandPaletteInitialQuery == null &&
+            !showGoToLineDialog
+    ) {
+        showCloseProjectDialog = true
+    }
     val activePreviewProvider = activeFile?.let { EditorPreviews.providerFor(project, it) }
-    val activeCustomTabProvider = remember(project.root.absolutePath, activeFile?.absolutePath) {
+    val activeCustomTabRegistration = remember(project.root.absolutePath, activeFile?.absolutePath) {
         activeFile?.let { file ->
             runCatching {
-                CosmicPluginHost.enabledExtensions(EditorExtensionPoints.CUSTOM_EDITOR_TAB_PROVIDER)
-                    .sortedByDescending { it.priority }
-                    .firstOrNull { runCatching { it.supports(project, file) }.getOrDefault(false) }
+                CosmicPluginHost.enabledRegistrations(EditorExtensionPoints.CUSTOM_EDITOR_TAB_PROVIDER)
+                    .sortedByDescending { it.extension.priority }
+                    .firstOrNull { runCatching { it.extension.supports(project, file) }.getOrDefault(false) }
             }.getOrNull()
         }
     }
+    val activeCustomTabProvider = activeCustomTabRegistration?.extension
     val isPreviewOnly =
         activeCustomTabProvider?.presentation == EditorPreviewPresentation.PREVIEW_ONLY ||
             activePreviewProvider?.presentation == EditorPreviewPresentation.PREVIEW_ONLY
@@ -836,22 +948,31 @@ fun EditorScreen(
                         HorizontalDivider(thickness = 0.5.dp)
                     }
 
-                    if (activeFile != null && !isPreviewOnly) {
-                        DocumentBreadcrumbBar(
-                            project = project,
-                            file = activeFile,
-                            editorState = activeEditorState
-                        )
-                        HorizontalDivider(thickness = 0.5.dp)
-                    }
-
                     PluginStatusBar(
                         project = project,
                         activeFile = activeFile,
                         onNavigateToPluginScreen = { screenId, args ->
                             val pluginId = contributedActions.firstOrNull()?.second ?: ""
                             onNavigateToPluginScreen(pluginId, screenId, args)
-                        }
+                        },
+                        trailingContent = if (activeFile != null && !isPreviewOnly) {
+                            {
+                                Text(
+                                    text = "Ln ${cursorLineCol.first + 1}, Col ${cursorLineCol.second + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clickable { showGoToLineDialog = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                                DocumentOutlineActionButton(
+                                    project = project,
+                                    file = activeFile,
+                                    editorState = activeEditorState
+                                )
+                            }
+                        } else null
                     )
                 }
             },
@@ -896,16 +1017,37 @@ fun EditorScreen(
                             if (activeFile != null) {
                                 if (isPreviewOnly) {
                                     if (activeCustomTabProvider != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(bottom = additionalBottomPadding.dp)
+                                        val tabOwnerId = activeCustomTabRegistration.ownerPluginId
+                                        val tabScope = remember(tabOwnerId, project.root.absolutePath) {
+                                            object : org.cosmicide.ui.PluginScreenScope {
+                                                override fun navigateBack() {
+                                                    viewModel.closeTab(activeFile, null)
+                                                }
+                                                override fun navigateToPluginScreen(
+                                                    screenId: String,
+                                                    args: Map<String, String>
+                                                ) {
+                                                    onNavigateToPluginScreen(tabOwnerId, screenId, args)
+                                                }
+                                                override fun openFile(file: File, line: Int, column: Int) {
+                                                    viewModel.openFile(file)
+                                                }
+                                            }
+                                        }
+                                        androidx.compose.runtime.CompositionLocalProvider(
+                                            org.cosmicide.ui.LocalPluginScreenScope provides tabScope
                                         ) {
-                                            activeCustomTabProvider.Content(
-                                                project = project,
-                                                file = activeFile,
-                                                textContent = null
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(bottom = additionalBottomPadding.dp)
+                                            ) {
+                                                activeCustomTabProvider.Content(
+                                                    project = project,
+                                                    file = activeFile,
+                                                    textContent = null
+                                                )
+                                            }
                                         }
                                     } else if (activePreviewProvider != null) {
                                         PreviewProviderContent(
@@ -926,7 +1068,9 @@ fun EditorScreen(
                                         customTabProvider = activeCustomTabProvider,
                                         initialContent = viewModel.cachedContent(activeFile),
                                         additionalBottomPadding = additionalBottomPadding,
-                                        onPositionChange = { _, _ -> },
+                                        onPositionChange = { line, col ->
+                                            cursorLineCol = line to col
+                                        },
                                         onContentChange = { newText ->
                                             viewModel.onDocumentContentChanged(activeFile, newText)
                                         },
@@ -1027,6 +1171,31 @@ fun EditorScreen(
                 showGoToLineDialog = false
             }
         )
+    }
+
+    if (showCloseProjectDialog) {
+        AppDialog(
+            title = "Close project?",
+            onDismissRequest = { showCloseProjectDialog = false },
+            confirmLabel = "Close",
+            onConfirm = {
+                showCloseProjectDialog = false
+                if (Prefs.autoSaveEnabled) {
+                    viewModel.saveAll()
+                }
+                CosmicPluginHost.workspace.updateSession(null, null, emptyList())
+                LspSessionManager.closeSessionsForProject(project)
+                viewModel.closeAllTabs()
+                onCloseProject()
+            },
+            dismissLabel = "Cancel",
+            onDismissClick = { showCloseProjectDialog = false },
+        ) {
+            Text(
+                text = "Close ${project.name}? Open files will be saved.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 

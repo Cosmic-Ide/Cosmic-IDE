@@ -36,6 +36,7 @@ import org.cosmicide.app.LocalAppContainer
 import org.cosmicide.ui.settings.extensions.CustomLspSettingsSection
 import org.cosmicide.ui.settings.extensions.CustomProjectTypesSettingsSection
 import org.cosmicide.ui.settings.extensions.ExtensionProvidersSection
+import org.cosmicide.ui.settings.extensions.McpSettingsSection
 import org.cosmicide.ui.settings.extensions.PluginMarketplaceSection
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -129,6 +130,8 @@ fun ExtensionsSettingsScreen(
                     refreshVersion = refreshVersion,
                     onChanged = notifyChanged,
                 )
+
+                ExtensionsSettingsTab.MCP -> McpSettingsSection()
             }
         }
     }
@@ -139,4 +142,5 @@ enum class ExtensionsSettingsTab(val label: String) {
     PROVIDERS("Providers"),
     LANGUAGES("Languages"),
     PROJECTS("Projects"),
+    MCP("MCP"),
 }

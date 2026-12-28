@@ -1,3 +1,12 @@
 # Consumer rules for ide-api consumers (plugins)
+-keep class org.cosmicide.editor.** { *; }
+-keep class org.cosmicide.project.** { *; }
+-keep class org.cosmicide.command.** { *; }
+-keep class org.cosmicide.ui.** { *; }
+-keep class org.cosmicide.vcs.** { *; }
+-keep class org.cosmicide.workspace.** { *; }
+-keep class org.cosmicide.mcp.** { *; }
+-keep class org.cosmicide.plugins.** { *; }
+-keep class org.cosmicide.plugin.api.** { *; }
 -dontwarn org.cosmicide.core.editor.**
 -dontwarn io.github.treesitter.ktreesitter.**

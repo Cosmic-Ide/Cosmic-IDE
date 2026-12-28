@@ -14,17 +14,21 @@ import org.eclipse.lsp4j.SemanticTokensLegend
  */
 object LspSemanticTokensAdapter {
 
+    const val BASELINE_LEXICAL_PRIORITY = 40
+    const val SEMANTIC_TOKENS_PRIORITY = 50
+
     @Volatile
     var customStyleProvider: ((type: String) -> SpanStyle?)? = null
 
     fun applySemanticTokens(
         tokens: SemanticTokens,
         legend: SemanticTokensLegend?,
-        spanManager: SpanManager
+        spanManager: SpanManager,
+        priority: Int = SEMANTIC_TOKENS_PRIORITY
     ) {
         val data = tokens.data ?: return
         if (data.isEmpty()) {
-            spanManager.clearSpansWithPriority(50)
+            spanManager.clearSpansWithPriority(priority)
             return
         }
         if (data.size % 5 != 0) return
@@ -53,19 +57,19 @@ object LspSemanticTokensAdapter {
 
             val typeName = tokenTypes.getOrNull(tokenTypeIdx) ?: "variable"
             val style = styleForTokenType(typeName)
-
-            val span = Span(
-                startColumn = currentColumn,
-                endColumn = currentColumn + length,
-                style = style,
-                priority = 50
-            )
-
-            lineSpans.getOrPut(currentLine) { ArrayList() }.add(span)
+            if (style != SpanStyle.Default && length > 0) {
+                val span = Span(
+                    startColumn = currentColumn,
+                    endColumn = currentColumn + length,
+                    style = style,
+                    priority = priority
+                )
+                lineSpans.getOrPut(currentLine) { ArrayList() }.add(span)
+            }
             i += 5
         }
 
-        spanManager.setPrioritySpans(50, lineSpans)
+        spanManager.setPrioritySpans(priority, lineSpans)
     }
 
     private fun styleForTokenType(type: String): SpanStyle {

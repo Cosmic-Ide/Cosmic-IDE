@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -13,6 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -226,6 +228,17 @@ fun CodeEditor(
         }
     }
 
+    val initialMaxLineLen = remember(state.contentVersion) {
+        var maxLen = 0
+        val totalLines = state.buffer.lineCount
+        val initialEnd = minOf(totalLines, 500)
+        for (i in 0 until initialEnd) {
+            val len = state.buffer.getLineLength(i)
+            if (len > maxLen) maxLen = len
+        }
+        maxLen
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -259,9 +272,27 @@ fun CodeEditor(
                     val endPos = state.buffer.offsetToPosition(diff.replaceEnd)
 
                     if (diff.insertedText == "\n" || diff.insertedText == "\r\n") {
+                        if (state.snippetSessionManager.isActive && state.snippetSessionManager.nextTabstop()) {
+                            val fullText = state.buffer.getText()
+                            val selNorm = state.selection.normalized
+                            val sOff = state.buffer.positionToOffset(selNorm.start)
+                            val eOff = state.buffer.positionToOffset(selNorm.end)
+                            textFieldValue = TextFieldValue(
+                                text = fullText,
+                                selection = ComposeTextRange(sOff, eOff),
+                                composition = null
+                            )
+                            state.scrollToCursor(gutterWidth, renderer)
+                            return@BasicTextField
+                        }
                         state.selection = TextRange(startPos, endPos)
                         state.cursorPosition = endPos
-                        state.insertNewline(options.tabSize, options.useSpaces)
+                        if (options.autoIndent) {
+                            state.insertNewline(options.tabSize, options.useSpaces)
+                        } else {
+                            val newPos = state.buffer.replace(TextRange(startPos, endPos), "\n")
+                            state.setCursor(newPos)
+                        }
                         val fullText = state.buffer.getText()
                         val newCursorOffset =
                             state.buffer.positionToOffset(state.cursorPosition)
@@ -558,6 +589,7 @@ fun CodeEditor(
                         },
                         onFling = performFling,
                         onPinchStart = {
+                            if (!currentOptions.pinchToZoom) return@detectEditorGestures
                             flingJob?.cancel()
                             flingJob = null
                             val st = currentState
@@ -568,6 +600,7 @@ fun CodeEditor(
                             isPinching = true
                         },
                         onPinchZoom = { zoomFactor, panDelta, centroid ->
+                            if (!currentOptions.pinchToZoom) return@detectEditorGestures
                             flingJob?.cancel()
                             lastPinchCentroid = centroid
                             pinchScale = EditorGestureHandler.handlePinchTransform(
@@ -582,6 +615,11 @@ fun CodeEditor(
                             )
                         },
                         onPinchEnd = {
+                            if (!currentOptions.pinchToZoom) {
+                                isPinching = false
+                                pinchScale = 1f
+                                return@detectEditorGestures
+                            }
                             val finalScale = pinchScale
                             val st = currentState
                             if (abs(finalScale - 1f) > 0.001f) {
@@ -656,13 +694,8 @@ fun CodeEditor(
             state.debugInlineValues
 
             // Calculate max line width for horizontal scrolling across initial, visible, and cursor lines
-            var maxLen = 0
+            var maxLen = initialMaxLineLen
             val totalLines = state.buffer.lineCount
-            val initialEnd = minOf(totalLines, 500)
-            for (i in 0 until initialEnd) {
-                val len = state.buffer.getLineLength(i)
-                if (len > maxLen) maxLen = len
-            }
             if (totalLines > 500) {
                 val firstVis = (state.scrollY / metrics.lineHeight).toInt().coerceIn(0, totalLines - 1)
                 val lastVis = ((state.scrollY + (state.viewportHeight / activeZoomScale)) / metrics.lineHeight).toInt()
@@ -684,10 +717,13 @@ fun CodeEditor(
             val textStartOffset = gutterWidth + 8.dp.toPx()
             val rightPadding = if (options.readOnly) 24.dp.toPx() else 100.dp.toPx()
             val computedWidth = textStartOffset + maxLen * maxCharSpan + rightPadding
-            state.maxContentWidth = if (options.readOnly) {
+            val targetMaxWidth = if (options.readOnly) {
                 computedWidth
             } else {
                 max(state.maxContentWidth, computedWidth)
+            }
+            if (state.maxContentWidth != targetMaxWidth) {
+                state.maxContentWidth = targetMaxWidth
             }
 
             renderer.draw(
@@ -700,10 +736,12 @@ fun CodeEditor(
                 showIndentGuides = options.indentGuides,
                 tabSize = options.tabSize,
                 showBracketMatching = options.bracketMatching,
-                showScrollbar = options.showScrollbar,
+                showScrollbar = false,
                 showNonPrintable = options.showNonPrintableCharacters,
                 showCursor = !options.readOnly,
-                highlightCurrentLine = !options.readOnly,
+                highlightCurrentLine = options.highlightCurrentLine && !options.readOnly,
+                relativeLineNumbers = options.relativeLineNumbers,
+                printMarginColumn = options.printMarginColumn,
                 zoomScale = activeZoomScale
             )
         }
@@ -784,6 +822,19 @@ fun CodeEditor(
             )
         }
 
+        // Interactive Fast Scroller
+        if (options.showScrollbar && !isPinching) {
+            EditorFastScroller(
+                state = state,
+                theme = theme,
+                metrics = state.lineMetrics ?: metrics,
+                onFastScrollStart = {
+                    flingJob?.cancel()
+                    flingJob = null
+                }
+            )
+        }
+
         // Native Completion Suggestion Popup
         CompletionPopup(
             state = state,
@@ -792,20 +843,39 @@ fun CodeEditor(
         )
 
         // Native Diagnostic Tooltip / Banner placed away from the active cursor line
-        val curMetricsForDiag = state.lineMetrics ?: metrics
-        val diagCursorVLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
-        val diagCursorCenterY = diagCursorVLine * curMetricsForDiag.lineHeight - state.scrollY + (curMetricsForDiag.lineHeight / 2f)
-        val diagCursorInUpperHalf = state.viewportHeight <= 0f || diagCursorCenterY < state.viewportHeight / 2f
-        DiagnosticTooltip(
+        DiagnosticTooltipOverlay(
             state = state,
             theme = theme,
-            modifier = Modifier
-                .align(if (diagCursorInUpperHalf) Alignment.BottomEnd else Alignment.TopEnd)
-                .padding(
-                    top = if (diagCursorInUpperHalf) 0.dp else 8.dp,
-                    bottom = if (diagCursorInUpperHalf) 8.dp else 0.dp,
-                    end = 8.dp
-                )
+            metrics = state.lineMetrics ?: metrics,
         )
     }
+}
+
+@Composable
+private fun BoxScope.DiagnosticTooltipOverlay(
+    state: EditorState,
+    theme: EditorTheme,
+    metrics: LineMetrics,
+) {
+    if (state.diagnosticManager.activeDiagnostic == null) return
+
+    val diagCursorInUpperHalf by remember(state, metrics) {
+        derivedStateOf {
+            val vLine = state.foldingModel.physicalToVisual(state.cursorPosition.line)
+            val centerY = vLine * metrics.lineHeight - state.scrollY + (metrics.lineHeight / 2f)
+            state.viewportHeight <= 0f || centerY < state.viewportHeight / 2f
+        }
+    }
+
+    DiagnosticTooltip(
+        state = state,
+        theme = theme,
+        modifier = Modifier
+            .align(if (diagCursorInUpperHalf) Alignment.BottomEnd else Alignment.TopEnd)
+            .padding(
+                top = if (diagCursorInUpperHalf) 0.dp else 8.dp,
+                bottom = if (diagCursorInUpperHalf) 8.dp else 0.dp,
+                end = 8.dp
+            )
+    )
 }

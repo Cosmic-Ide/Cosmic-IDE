@@ -12,6 +12,32 @@ import org.cosmicide.project.Project
 import java.io.File
 
 /**
+ * Snapshot of the active editor's selection or cursor range.
+ */
+data class EditorSelectionSnapshot(
+    val file: File,
+    val startLine: Int,
+    val startColumn: Int,
+    val endLine: Int,
+    val endColumn: Int,
+    val selectedText: String
+)
+
+/**
+ * Snapshot of a diagnostic reported in an open editor.
+ */
+data class EditorDiagnosticSnapshot(
+    val file: File,
+    val startLine: Int,
+    val startColumn: Int,
+    val endLine: Int,
+    val endColumn: Int,
+    val severity: String,
+    val message: String,
+    val source: String? = null
+)
+
+/**
  * Host workspace & virtual-filesystem service providing safe, project-confined file operations
  * and reactive editor session state to plugins.
  */
@@ -52,4 +78,35 @@ interface WorkspaceService {
         extensions: Set<String> = emptySet(),
         maxResults: Int = 200
     ): List<File>
+
+    /**
+     * Returns the active editor selection/cursor snapshot, or null if no editor is active.
+     */
+    fun getActiveSelection(): EditorSelectionSnapshot? = null
+
+    /**
+     * Returns diagnostics for [file], or across all open files if [file] is null.
+     */
+    fun getDiagnostics(file: File? = null): List<EditorDiagnosticSnapshot> = emptyList()
+
+    /**
+     * Proposes an edit to [file] with a diff preview and user approval dialog.
+     * Returns `true` if approved and written, `false` if rejected by the user.
+     */
+    suspend fun proposeEditWithDiff(
+        file: File,
+        newContent: String,
+        title: String = "Apply Edit",
+        description: String = ""
+    ): Result<Boolean> = writeFile(file, newContent).map { true }
+
+    /**
+     * Lists available Cosmic IDE projects in the workspace root.
+     */
+    fun listProjects(): List<Project> = emptyList()
+
+    /**
+     * Sets the active project when operating outside an open editor screen.
+     */
+    fun selectProject(project: Project?) = Unit
 }

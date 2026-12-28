@@ -418,12 +418,21 @@ class PluginMarketplace(
         pluginManager.withPackageTransaction {
             val target =
                 org.cosmicide.plugin.runtime.installedPluginDirectory(FileUtil.pluginDir, pluginId)
-            require(target.isDirectory) {
-                "Bundled plugin $pluginId cannot be uninstalled"
+            val existingHandle = pluginManager.plugins.firstOrNull {
+                it.descriptor.id == pluginId
+            }
+            if (!target.isDirectory) {
+                if (existingHandle?.state == PluginState.FAILED) {
+                    pluginManager.forget(pluginId)
+                    CosmicPluginHost.refreshRuntimeGrammars()
+                    return@withPackageTransaction
+                }
+                throw IllegalArgumentException("Bundled plugin $pluginId cannot be uninstalled")
             }
             val descriptor = PluginManifestReader.read(target)
-                ?: error("Installed plugin $pluginId has no valid manifest")
-            require(descriptor.id == pluginId) { "Installed plugin id does not match its directory" }
+            if (descriptor != null && existingHandle?.state != PluginState.FAILED) {
+                require(descriptor.id == pluginId) { "Installed plugin id does not match its directory" }
+            }
 
             val token = UUID.randomUUID().toString()
             val removing = FileUtil.pluginDir.resolve(".remove-$pluginId-$token")
@@ -438,7 +447,7 @@ class PluginMarketplace(
                 if (removing.exists() && !target.exists()) {
                     removing.renameTo(target)
                 }
-                if (target.isDirectory) {
+                if (target.isDirectory && descriptor != null) {
                     pluginManager.load(descriptor)
                 }
                 throw error
@@ -482,6 +491,8 @@ class PluginMarketplace(
             if (target.exists()) target.deleteRecursively()
             if (backup.exists() && backup.renameTo(target)) {
                 PluginManifestReader.read(target)?.let(manager::load)
+            } else {
+                manager.forget(descriptor.id)
             }
             throw error
         }

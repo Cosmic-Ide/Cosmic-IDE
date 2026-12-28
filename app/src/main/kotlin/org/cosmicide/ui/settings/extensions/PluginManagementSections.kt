@@ -790,6 +790,7 @@ private fun PluginSegmentedItem(
 ) {
     val hasUpdate = installedPlugin != null && plugin.downloadUrl.isNotBlank() &&
             comparePluginVersion(plugin.version, installedPlugin.descriptor.version) > 0
+    val isFailed = installedPlugin?.state == PluginState.FAILED
     val isPaid = isPluginPaid(plugin)
 
     SegmentedListItem(
@@ -863,6 +864,58 @@ private fun PluginSegmentedItem(
                                         "Update",
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                     )
+                                }
+                            }
+                        } else if (isFailed) {
+                            if (plugin.downloadUrl.isNotBlank() && !isPaid) {
+                                FilledTonalButton(
+                                    onClick = onInstall,
+                                    enabled = !isOperating,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 36.dp),
+                                    shapes = ButtonDefaults.shapes(),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                ) {
+                                    if (isOperating) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Text(
+                                            "Retry",
+                                            style = MaterialTheme.typography.labelMediumEmphasized,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = MaterialTheme.shapes.extraLarge
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(12.dp),
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Text(
+                                            text = "Failed",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -1023,6 +1076,7 @@ private fun PluginDetailsSheet(
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
     val hasUpdate = installedPlugin != null && plugin.downloadUrl.isNotBlank() &&
             comparePluginVersion(plugin.version, installedPlugin.descriptor.version) > 0
+    val isFailed = installedPlugin?.state == PluginState.FAILED
     var copiedId by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -1131,6 +1185,41 @@ private fun PluginDetailsSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (installedPlugin != null) {
+                    if (isFailed) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Failed to load",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val errMsg = installedPlugin.errorMessage
+                                    if (!errMsg.isNullOrBlank()) {
+                                        Text(
+                                            text = errMsg,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (hasUpdate) {
                         Button(
                             modifier = Modifier
@@ -1147,6 +1236,42 @@ private fun PluginDetailsSheet(
                             )
                             Spacer(Modifier.width(8.dp))
                             OperationContent(operating = operating, label = "Update to v${plugin.version}")
+                        }
+                    } else if (plugin.downloadUrl.isNotBlank() && !isPaid) {
+                        if (isFailed) {
+                            Button(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                enabled = !operating,
+                                onClick = onInstall,
+                                shapes = ButtonDefaults.shapes()
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                OperationContent(operating = operating, label = "Reinstall")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                enabled = !operating,
+                                onClick = onInstall,
+                                shapes = ButtonDefaults.shapes()
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                OperationContent(operating = operating, label = "Reinstall")
+                            }
                         }
                     }
 

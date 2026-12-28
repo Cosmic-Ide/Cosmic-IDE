@@ -1,0 +1,6 @@
+Full rewrite since v2.0.3:
+- Arch Linux ARM environment with pacman for real compilers, SDKs, and language servers
+- New Compose code editor with Tree-sitter, LSP, Command Palette, Problems panel, project search, and VS Code/TextMate themes
+- New built-in Compose terminal with PTY support and bottom tool windows
+- Plugin marketplace, custom LSP/project types, and built-in MCP server and client
+- Requires Android 9+ (arm64-v8a) and 4 GB free space. Back up v2 projects first.

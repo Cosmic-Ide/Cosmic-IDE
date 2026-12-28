@@ -5,7 +5,7 @@ compileSdk = "37"
 compileSdkMinor = "2"
 minSdk = "28"
 targetSdk = "37"
-ideVersion = "3.0.1-SNAPSHOT"
+ideVersion = "3.0.1"
 ideVersionCode = "301"
 
 # Build Plugins & Tools

@@ -110,7 +110,7 @@ Core language support and the custom stdio LSP runner are built in. Most additio
 ## Requirements
 
 - **Architecture**: `arm64-v8a` Android device (universal APK generation is disabled).
-- **Android Version**: Android 8.0 (API 26) or newer.
+- **Android Version**: Android 9.0 (API 28) or newer.
 - **Storage**: At least **4 GB of free storage** before setup to accommodate the Arch Linux ARM userland, SDKs, language servers, and build caches.
 
 ## Quick Start

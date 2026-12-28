@@ -57,6 +57,7 @@ import org.cosmicide.ui.theme.LocalReducedMotion
 import org.cosmicide.ui.theme.expressiveNavPopTransitionSpec
 import org.cosmicide.ui.theme.expressiveNavPredictivePopTransitionSpec
 import org.cosmicide.ui.theme.expressiveNavTransitionSpec
+import org.cosmicide.exec.linux.ShellEnvironment
 import org.cosmicide.util.ResourceUtil
 import java.io.File
 
@@ -95,6 +96,8 @@ fun IDENavigation(
             TerminalSession(
                 command = commandWithExit(command),
                 workingDirectory = context.filesDir.absolutePath,
+                title = "Plugin Setup",
+                showCompletionOnSuccess = true,
             ),
         )
     }
@@ -220,6 +223,13 @@ fun IDENavigation(
                     onNavigateBack = { backStack.removeLastOrNull() },
                     initialCommand = key.command,
                     workingDir = File(key.workingDirectory),
+                    initialTitle = key.title,
+                    showCompletionOnSuccess = key.showCompletionOnSuccess,
+                    onProcessExit = { exitCode ->
+                        if (key.showCompletionOnSuccess && exitCode == 0) {
+                            ShellEnvironment.invalidate()
+                        }
+                    },
                 )
             }
 

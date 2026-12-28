@@ -123,6 +123,17 @@ class ProcessExecutorAndShellEnvTest {
             )
         }
 
+    @Test
+    fun `getPathEntries includes home local bin when present`() =
+        withTempDirectory { root ->
+            val localBin = root.resolve("home/.local/bin").apply { mkdirs() }
+            val bin = root.resolve("bin").apply { mkdirs() }
+            val usrBin = root.resolve("usr/bin").apply { mkdirs() }
+
+            val entries = LinuxProcessRunner.getPathEntries(root)
+            assertEquals(listOf(localBin, bin, usrBin), entries)
+        }
+
     private fun withTempDirectory(block: (File) -> Unit) {
         val root = Files.createTempDirectory("cosmic-exec-extra-test").toFile()
         try {

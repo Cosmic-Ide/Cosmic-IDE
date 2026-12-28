@@ -128,17 +128,20 @@ class CompletionManager(private val state: EditorState) {
         val anchor = anchorPosition ?: state.cursorPosition
         val cursor = state.cursorPosition
 
-        if (cursor.line != anchor.line || cursor.column < anchor.column) {
+        if (cursor.line !in 0 until state.buffer.lineCount ||
+            cursor.line != anchor.line ||
+            cursor.column < anchor.column
+        ) {
             dismiss()
             return
         }
 
         val lineText = state.buffer.getLine(cursor.line)
-        prefix = if (cursor.column <= lineText.length && anchor.column <= cursor.column) {
-            lineText.substring(anchor.column, cursor.column)
-        } else {
-            ""
+        if (anchor.column !in 0..lineText.length || cursor.column !in anchor.column..lineText.length) {
+            dismiss()
+            return
         }
+        prefix = lineText.substring(anchor.column, cursor.column)
 
         val filtered = if (prefix.isEmpty()) {
             rawItems

@@ -2,6 +2,7 @@ package org.cosmicide.core.editor.completion
 
 import org.cosmicide.core.editor.model.TextBuffer
 import org.cosmicide.core.editor.model.TextPosition
+import org.cosmicide.core.editor.model.TextRange
 import org.cosmicide.core.editor.state.EditorState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,5 +103,21 @@ class CompletionManagerTest {
         assertEquals(2, manager.selectedIndex)
         assertTrue(manager.isVisible)
         assertEquals("foo3", manager.filteredItems[2].label)
+    }
+
+    @Test
+    fun testBufferDeleteRemovingCursorLineDismissesWithoutCrash() {
+        val buffer = TextBuffer("first\nsecond")
+        val state = EditorState(buffer)
+        state.setCursor(TextPosition(1, 0))
+
+        val manager = state.completionManager
+        manager.show(listOf(CompletionItem("second")), TextPosition(1, 0))
+        assertTrue(manager.isVisible)
+
+        // Mimic CodeEditor deleting the newline before updating state.cursorPosition
+        state.buffer.delete(TextRange(TextPosition(0, 5), TextPosition(1, 0)))
+
+        assertFalse(manager.isVisible)
     }
 }

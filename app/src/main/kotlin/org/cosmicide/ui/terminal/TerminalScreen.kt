@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,6 +76,8 @@ fun TerminalScreen(
     initialCommand: String = "bash -l +m",
     workingDir: File? = null,
     setup: Boolean = false,
+    initialTitle: String? = null,
+    showCompletionOnSuccess: Boolean = false,
     terminalTextSizeDp: Int = 14,
     terminalFontResId: Int = R.font.firacode_medium,
     onProcessExit: (Int) -> Unit = {},
@@ -99,20 +104,28 @@ fun TerminalScreen(
             ),
         )
     }
+    val fallbackTitle = initialTitle?.takeIf { it.isNotBlank() } ?: initialCommand
     var nextSessionId by remember { mutableIntStateOf(2) }
+    var setupCompleted by remember { mutableStateOf(false) }
 
     fun createSession(id: Int): TerminalUiSession {
         return createTerminalUiSession(
             id = id,
             controllerContext = appContext,
             commandLine = initialCommand,
+            fallbackTitle = fallbackTitle,
             workingDir = terminalWorkingDir,
             setup = setup,
             typeface = terminalTypeface,
             textSizeDp = currentTextSizeDp,
             colorScheme = terminalColorScheme,
             scope = scope,
-            onProcessExit = onProcessExit,
+            onProcessExit = { exitCode ->
+                if (showCompletionOnSuccess && exitCode == 0) {
+                    setupCompleted = true
+                }
+                onProcessExit(exitCode)
+            },
         )
     }
 
@@ -169,7 +182,7 @@ fun TerminalScreen(
         topBar = {
             Column {
                 TerminalTopBar(
-                    title = activeSession?.displayTitle ?: initialCommand,
+                    title = activeSession?.displayTitle ?: fallbackTitle,
                     sessionCount = sessions.size,
                     colorScheme = colorScheme,
                     onNavigateBack = onNavigateBack,
@@ -196,22 +209,60 @@ fun TerminalScreen(
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { padding ->
-        if (activeSession != null) {
-            key(activeSession.id) {
-                TerminalView(
-                    state = activeSession.controller.terminalState,
-                    requestFocusOnMount = true,
-                    onTextSizeChange = { nextSize ->
-                        currentTextSizeDp = nextSize.coerceIn(
-                            TerminalDefaults.MIN_TEXT_SIZE_DP,
-                            TerminalDefaults.MAX_TEXT_SIZE_DP,
-                        )
-                    },
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            if (setupCompleted) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(8.dp, 8.dp, 8.dp, 2.dp),
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Installation finished. You can go back now.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(onClick = onNavigateBack) {
+                            Text("Go Back")
+                        }
+                    }
+                }
+            }
+            if (activeSession != null) {
+                key(activeSession.id) {
+                    TerminalView(
+                        state = activeSession.controller.terminalState,
+                        requestFocusOnMount = true,
+                        onTextSizeChange = { nextSize ->
+                            currentTextSizeDp = nextSize.coerceIn(
+                                TerminalDefaults.MIN_TEXT_SIZE_DP,
+                                TerminalDefaults.MAX_TEXT_SIZE_DP,
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(8.dp, 8.dp, 8.dp, 2.dp),
+                    )
+                }
             }
         }
     }
@@ -350,21 +401,22 @@ private fun TerminalSessionSwitcher(
 
 private class TerminalUiSession(
     val id: Int,
-    val initialCommand: String,
+    val fallbackTitle: String,
 ) {
-    var title by mutableStateOf(initialCommand)
+    var title by mutableStateOf(fallbackTitle)
     var startupError by mutableStateOf<String?>(null)
 
     lateinit var controller: TerminalController
 
     val displayTitle: String
-        get() = startupError ?: title.ifBlank { initialCommand }
+        get() = startupError ?: title.ifBlank { fallbackTitle }
 }
 
 private fun createTerminalUiSession(
     id: Int,
     controllerContext: Context,
     commandLine: String,
+    fallbackTitle: String,
     workingDir: File,
     setup: Boolean,
     typeface: Typeface,
@@ -373,7 +425,7 @@ private fun createTerminalUiSession(
     scope: CoroutineScope,
     onProcessExit: (Int) -> Unit,
 ): TerminalUiSession {
-    val session = TerminalUiSession(id, commandLine)
+    val session = TerminalUiSession(id, fallbackTitle)
 
     val controller = TerminalController(
         context = controllerContext,
@@ -386,7 +438,7 @@ private fun createTerminalUiSession(
         initialTextSizeDp = textSizeDp,
         onTitleChanged = { newTitle ->
             session.startupError = null
-            session.title = newTitle.ifBlank { commandLine }
+            session.title = newTitle.ifBlank { fallbackTitle }
         },
         onFailure = { error ->
             session.startupError = "Terminal fault: ${error.message.orEmpty()}"

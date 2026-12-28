@@ -239,11 +239,23 @@ fun AppDialog(
     dismissible: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val hasActions = (confirmLabel != null && onConfirm != null) ||
+        (dismissLabel != null && onDismissClick != null)
+    val dialogModifier = if (hasActions) {
+        Modifier.fillMaxWidth(0.8f).then(modifier)
+    } else {
+        modifier
+    }
     AlertDialog(
         onDismissRequest = {
             if (dismissible) onDismissRequest()
         },
-        modifier = modifier,
+        modifier = dialogModifier,
+        properties = if (hasActions) {
+            DialogProperties(usePlatformDefaultWidth = false)
+        } else {
+            DialogProperties()
+        },
         icon = icon?.let { vector ->
             {
                 Icon(

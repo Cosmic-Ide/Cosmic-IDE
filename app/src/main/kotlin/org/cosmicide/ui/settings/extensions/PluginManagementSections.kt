@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.Key
@@ -127,6 +128,8 @@ internal fun PluginMarketplaceSection(
     val context = LocalContext.current
     val toolbarColor = MaterialTheme.colorScheme.surface.toArgb()
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var actionErrorTitle by remember { mutableStateOf("Extension Error") }
+    var actionErrorMessage by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var showInstalledOnly by remember { mutableStateOf(false) }
     var filterOnlyUpdates by remember { mutableStateOf(false) }
@@ -146,7 +149,6 @@ internal fun PluginMarketplaceSection(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        errorMessage = null
         scope.launch {
             runCatching { repository.inspectLocalPlugin(uri) }
                 .onSuccess { descriptor ->
@@ -154,7 +156,8 @@ internal fun PluginMarketplaceSection(
                 }
                 .onFailure {
                     it.printStackTrace()
-                    errorMessage = it.message ?: "Could not inspect selected plugin archive"
+                    actionErrorTitle = "Import Failed"
+                    actionErrorMessage = it.message ?: "Could not inspect selected plugin archive"
                 }
         }
     }
@@ -180,7 +183,6 @@ internal fun PluginMarketplaceSection(
     fun install(plugin: PluginRepositoryEntry) {
         if (plugin.id in operatingPluginIds) return
         operatingPluginIds = operatingPluginIds + plugin.id
-        errorMessage = null
         scope.launch {
             runCatching { repository.installPlugin(plugin) }
                 .onSuccess { result ->
@@ -191,7 +193,8 @@ internal fun PluginMarketplaceSection(
                 }
                 .onFailure {
                     it.printStackTrace()
-                    errorMessage = it.message ?: "Could not install ${plugin.name}"
+                    actionErrorTitle = "Installation Failed"
+                    actionErrorMessage = it.message ?: "Could not install ${plugin.name}"
                 }
             operatingPluginIds = operatingPluginIds - plugin.id
         }
@@ -200,7 +203,6 @@ internal fun PluginMarketplaceSection(
     fun uninstall(plugin: PluginRepositoryEntry) {
         if (plugin.id in operatingPluginIds) return
         operatingPluginIds = operatingPluginIds + plugin.id
-        errorMessage = null
         scope.launch {
             runCatching { repository.uninstallPlugin(plugin.id) }
                 .onSuccess {
@@ -209,7 +211,8 @@ internal fun PluginMarketplaceSection(
                 }
                 .onFailure {
                     it.printStackTrace()
-                    errorMessage = it.message ?: "Could not uninstall ${plugin.name}"
+                    actionErrorTitle = "Uninstall Failed"
+                    actionErrorMessage = it.message ?: "Could not uninstall ${plugin.name}"
                 }
             operatingPluginIds = operatingPluginIds - plugin.id
         }
@@ -544,24 +547,6 @@ internal fun PluginMarketplaceSection(
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                errorMessage?.let { message ->
-                    item {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                        ) {
-                            Text(
-                                text = message,
-                                modifier = Modifier.padding(12.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
-                }
                 itemsIndexed(visiblePlugins, key = { _, plugin -> plugin.id }) { index, plugin ->
                     PluginSegmentedItem(
                         plugin = plugin,
@@ -686,7 +671,6 @@ internal fun PluginMarketplaceSection(
             confirmEnabled = !isImportingLocal,
             onConfirm = {
                 isImportingLocal = true
-                errorMessage = null
                 scope.launch {
                     runCatching {
                         repository.importLocalPlugin(
@@ -704,7 +688,8 @@ internal fun PluginMarketplaceSection(
                     }.onFailure {
                         it.printStackTrace()
                         pendingLocalImport = null
-                        errorMessage = it.message ?: "Could not import ${descriptor.name}"
+                        actionErrorTitle = "Import Failed"
+                        actionErrorMessage = it.message ?: "Could not import ${descriptor.name}"
                     }
                     isImportingLocal = false
                 }
@@ -749,6 +734,26 @@ internal fun PluginMarketplaceSection(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+        }
+    }
+
+    actionErrorMessage?.let { message ->
+        AppDialog(
+            title = actionErrorTitle,
+            icon = Icons.Rounded.ErrorOutline,
+            iconTint = MaterialTheme.colorScheme.error,
+            onDismissRequest = { actionErrorMessage = null },
+            confirmLabel = "OK",
+            onConfirm = { actionErrorMessage = null },
+            dismissLabel = null,
+            onDismissClick = null,
+        ) {
+            Text(
+                text = message,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 

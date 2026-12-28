@@ -239,6 +239,7 @@ object LinuxProcessRunner {
             binary.parentFile?.let(::add)
             addAll(extraEntries)
             val root = File(runtime.glibcPath)
+            add(root.resolve("home/.local/bin"))
             add(root.resolve("bin"))
             add(root.resolve("usr/bin"))
             add(File("/system/bin"))
@@ -370,6 +371,7 @@ object LinuxProcessRunner {
             )
         )
         glibcRoot.resolve("home").mkdirs()
+        glibcRoot.resolve("home/.local/bin").mkdirs()
         val glibcPath = glibcRoot.absolutePath
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
 
@@ -399,6 +401,7 @@ object LinuxProcessRunner {
 
     fun getPathEntries(root: File): List<File> {
         return listOf(
+            root.resolve("home/.local/bin"),
             root.resolve("bin"),
             root.resolve("usr/bin")
         ).filter { it.exists() }

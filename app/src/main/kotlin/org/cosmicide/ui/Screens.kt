@@ -45,7 +45,9 @@ data object TerminalSetupScreen : Screen
 @Serializable
 data class TerminalSession(
     val command: String,
-    val workingDirectory: String
+    val workingDirectory: String,
+    val title: String? = null,
+    val showCompletionOnSuccess: Boolean = false,
 ) : Screen
 
 @Serializable

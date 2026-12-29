@@ -42,6 +42,9 @@ nmcpAggregation {
 dependencies {
     nmcpAggregation(projects.pluginApi)
     nmcpAggregation(projects.ideApi)
+    nmcpAggregation(projects.core.editor)
+    nmcpAggregation(projects.core.editorTreesitter)
+    nmcpAggregation(projects.core.markdown)
 }
 
 tasks.register("publishSnapshots") {
@@ -49,4 +52,7 @@ tasks.register("publishSnapshots") {
     description = "Publishes snapshot artifacts for API modules to Maven repository."
     dependsOn(":plugin-api:publishReleasePublicationToSonatypeSnapshotsRepository")
     dependsOn(":ide-api:publishReleasePublicationToSonatypeSnapshotsRepository")
+    dependsOn(":core:editor:publishReleasePublicationToSonatypeSnapshotsRepository")
+    dependsOn(":core:editor-treesitter:publishReleasePublicationToSonatypeSnapshotsRepository")
+    dependsOn(":core:markdown:publishReleasePublicationToSonatypeSnapshotsRepository")
 }

@@ -13,6 +13,7 @@ plugins {
     alias(libs.plugins.kotlinx.serialization)
     id("maven-publish")
     id("signing")
+    alias(libs.plugins.nmcp)
 }
 
 android {

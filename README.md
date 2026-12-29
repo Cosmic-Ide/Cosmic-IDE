@@ -147,7 +147,7 @@ Browse the full [Documentation Hub](docs/README.md) or jump straight to a guide:
 Cosmic IDE is free and open source under GPLv3. If you find it useful, consider supporting its development.
 
 <p align="center">
-  <a href="https://invokevirtual.com/sponsor">
+  <a href="https://invokevirtual.org/sponsor">
     <img src="docs/images/sponsor-button.svg" width="196" height="40" alt="Sponsor Cosmic IDE">
   </a>
 </p>

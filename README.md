@@ -10,7 +10,7 @@ Write, build, and run real applications directly on your Android phone, tablet, 
 [![License](https://img.shields.io/github/license/Cosmic-Ide/Cosmic-IDE)](LICENSE)
 [![Discord](https://img.shields.io/discord/867985135931383809)](https://discord.gg/46wCMRVAre)
 
-[Download Nightly](https://nightly.link/Cosmic-Ide/Cosmic-IDE/workflows/android/main/app-arm64-v8a.zip) · [User Guide](docs/user-guide.md) · [Documentation](docs/README.md) · [Discord](https://discord.gg/46wCMRVAre)
+[Latest Release (v3.0.2)](https://github.com/Cosmic-Ide/Cosmic-IDE/releases/latest) · [Nightly](https://nightly.link/Cosmic-Ide/Cosmic-IDE/workflows/android/main/app-arm64-v8a.zip) · [User Guide](docs/user-guide.md) · [Documentation](docs/README.md) · [Discord](https://discord.gg/46wCMRVAre)
 
 </div>
 
@@ -115,7 +115,7 @@ Core language support and the custom stdio LSP runner are built in. Most additio
 
 ## Quick Start
 
-1. **Download**: Get the [latest nightly APK](https://nightly.link/Cosmic-Ide/Cosmic-IDE/workflows/android/main/app-arm64-v8a.zip).
+1. **Download**: Get the [latest release APK](https://github.com/Cosmic-Ide/Cosmic-IDE/releases/latest) (or the [nightly build](https://nightly.link/Cosmic-Ide/Cosmic-IDE/workflows/android/main/app-arm64-v8a.zip) for unreleased changes).
 2. **Setup**: Follow the initial setup to extract the glibc runtime and bootstrap the Arch Linux ARM userland.
 3. **Install Extensions**: Open **Settings → Extensions** to install optional plugins (such as Git, Gradle, Python, Rust, or AI Agent support).
 4. **Start Coding**: Create a new project, import a ZIP archive, or open local files.
@@ -155,3 +155,5 @@ Cosmic IDE is free and open source under GPLv3. If you find it useful, consider 
 ## License
 
 Cosmic IDE is licensed under the [GNU General Public License v3.0](LICENSE).
+
+Cosmic IDE core and all official plugins in [Cosmic-Ide/plugins-repo](https://github.com/Cosmic-Ide/plugins-repo) are 100% free and open source under the GNU General Public License v3.0 and will remain freely available without paywalls. The license-key install flow in **Settings → Extensions** is solely an optional mechanism for users installing third-party or private/internal extensions from external sources.

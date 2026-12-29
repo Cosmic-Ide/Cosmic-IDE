@@ -1,0 +1,122 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Pranav Purwar",
+    "email": "contact@invokevirtual.org",
+    "description": "Independent open-source developer based in India and creator/lead maintainer of Cosmic IDE. Also builds privacy-first FOSS Android apps including AppLock and Reef, and previously served on the Sketchware Pro core team (2021-2025).",
+    "webpageUrl": {
+      "url": "https://github.com/Cosmic-Ide/Cosmic-IDE",
+      "wellKnown": "https://github.com/Cosmic-Ide/Cosmic-IDE/blob/main/.well-known/funding-manifest-urls"
+    }
+  },
+  "projects": [
+    {
+      "guid": "cosmic-ide",
+      "name": "Cosmic IDE",
+      "description": "Open-source (GPLv3+) Android IDE for building and running code on-device without root or PRoot. Uses a glibc/Arch Linux ARM compatibility layer with pacman/paru package repository support to run compilers, Git, and language servers locally, alongside a Jetpack Compose editor (LSP and Tree-sitter), interactive terminal, Markdown preview, and 29 plugins (https://github.com/Cosmic-Ide/plugins-repo). 21,056 tracked downloads (11,840 on GitHub Releases, latest v3.0.2; 9,216 on F-Droid since 2025, up to v2.0.3; v3.0.2 is not yet on F-Droid). Core and official plugins remain GPLv3+, supported through https://invokevirtual.org/sponsor.",
+      "webpageUrl": {
+        "url": "https://github.com/Cosmic-Ide/Cosmic-IDE",
+        "wellKnown": "https://github.com/Cosmic-Ide/Cosmic-IDE/blob/main/.well-known/funding-manifest-urls"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/Cosmic-Ide/Cosmic-IDE",
+        "wellKnown": "https://github.com/Cosmic-Ide/Cosmic-IDE/blob/main/.well-known/funding-manifest-urls"
+      },
+      "licenses": [
+        "spdx:GPL-3.0-or-later",
+        "GPL-3.0 Linking Exception for unmodified plugin-api and ide-api modules"
+      ],
+      "tags": [
+        "android",
+        "developer-tools",
+        "development",
+        "linux",
+        "mobile",
+        "programming",
+        "software-engineering",
+        "education"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "address": "",
+        "description": "Direct bank transfer. Email contact@invokevirtual.org for details."
+      },
+      {
+        "guid": "sponsor-portal",
+        "type": "payment-provider",
+        "address": "https://invokevirtual.org/sponsor",
+        "description": "Sponsorship page for individual supporters."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "m1-standalone-exec-sdk",
+        "status": "active",
+        "name": "Milestone 1 (Months 1-3): Standalone Linux/glibc Runtime Library for Android",
+        "description": "Extract Cosmic IDE's rootless glibc execution layer (:exec, preload path/exec shims, and PTY JNI) into a standalone Android library with configurable rootfs and environment paths, letting other GPL-compatible FOSS Android apps run arm64 Linux desktop binaries and interactive shells at near-native speed without root or PRoot. Publish on Maven Central with documentation and a minimal sample app.",
+        "amount": 150000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      },
+      {
+        "guid": "m2-compose-libraries-1-0",
+        "status": "active",
+        "name": "Milestone 2 (Months 4-6): Stable 1.0 Compose Editor & Terminal Libraries",
+        "description": "Add Maven Central publishing for the Compose terminal (:core:terminal) alongside the editor, Tree-sitter, and Markdown libraries, clean up public APIs, and cut stable 1.0.0 releases with documentation and minimal sample apps so other GPL-compatible FOSS Android/Compose apps can embed a native code editor and VT/ANSI terminal.",
+        "amount": 150000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      },
+      {
+        "guid": "m3-arm64-runtime-ci",
+        "status": "active",
+        "name": "Milestone 3 (Months 7-9): Automated Host CI & ARM64 Runtime Testing",
+        "description": "Run host unit tests automatically on every push and PR in GitHub Actions, and set up a self-hosted ARM64 runner with physical ARM64 test devices (plus hosted device-lab runs where needed) to test the glibc loader/preload shims, DNS fallback, PTY job control, and pacman setup from Android 9 (API 28) through Android 17+. Fix uncovered Android-version regressions (includes test device and runner costs).",
+        "amount": 150000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      },
+      {
+        "guid": "m4-editor-perf-desktop-ux",
+        "status": "active",
+        "name": "Milestone 4 (Months 10-12): Large-Repo Editor Performance & Large-Screen UX",
+        "description": "Profile and reduce memory use and typing/scroll latency in the Compose editor and LSP sessions on large repositories and low-RAM phones, backed by repeatable benchmarks. Add split-pane editor views and hardware-keyboard shortcuts for Android tablets, Chromebooks, and external monitors.",
+        "amount": 150000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      },
+      {
+        "guid": "community-sponsorship",
+        "status": "active",
+        "name": "Post-Grant & Community Support",
+        "description": "Ongoing community support via invokevirtual.org/sponsor. Voluntary sponsorships help cover long-term hosting and maintenance after the 12-month grant.",
+        "amount": 0,
+        "currency": "INR",
+        "frequency": "other",
+        "channels": [
+          "sponsor-portal"
+        ]
+      }
+    ]
+  }
+}
